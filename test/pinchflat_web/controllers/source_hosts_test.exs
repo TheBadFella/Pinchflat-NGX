@@ -106,7 +106,32 @@ defmodule PinchflatWeb.SourceHostsTest do
     end
   end
 
-  for host <- ["music.youtube.com", "m.youtube.com"], type <- ["automatic", "video"] do
+  for host <- ["music.youtube.com", "m.youtube.com"] do
+    test "creates an automatic source from a #{host} video in a playlist as the playlist", %{conn: conn} do
+      playlist_url = "https://www.youtube.com/playlist?list=#{@playlist_id}"
+
+      expect(YtDlpRunnerMock, :run, fn ^playlist_url, :get_source_details, opts, _, _ ->
+        refute :no_playlist in opts
+        {:ok, source_details_return_fixture(%{playlist_id: @playlist_id, playlist_title: "Album"})}
+      end)
+
+      conn =
+        post(conn, ~p"/sources",
+          source: %{
+            original_url: "https://#{unquote(host)}/watch?v=dQw4w9WgXcQ&list=#{@playlist_id}",
+            source_type: "automatic",
+            media_profile_id: media_profile_fixture().id
+          }
+        )
+
+      assert %{id: id} = redirected_params(conn)
+      source = Sources.get_source!(id)
+      assert source.original_url == playlist_url
+      assert source.collection_type == :playlist
+    end
+  end
+
+  for host <- ["music.youtube.com", "m.youtube.com"], type <- ["video"] do
     test "creates a #{type} video from #{host} without treating its list parameter as a playlist", %{conn: conn} do
       canonical_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=#{@playlist_id}"
 

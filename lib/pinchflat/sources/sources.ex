@@ -963,6 +963,7 @@ defmodule Pinchflat.Sources do
     if is_binary(original_url) and should_enrich_new_source_from_url?(attrs) do
       cookie_behaviour = Keyword.get(opts, :cookie_behaviour, :disabled)
       source_type = enrichment_lookup_source_type(attrs)
+      original_url = Source.normalize_playlist_watch_url(original_url, source_type)
       should_use_cookies = cookie_behaviour == :all_operations and cookie_file_configured?()
       watch_later? = watch_later_source?(original_url, source_type)
 

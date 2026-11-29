@@ -103,6 +103,11 @@ defmodule PinchflatWeb.ApiSpec do
       action = route.plug_opts
 
       cond do
+        # The browser routes remain available to existing callers. Document the management routes.
+        controller == PinchflatWeb.Sources.SourceController and route.path == "/sources" and
+            action in [:index, :create] ->
+          true
+
         # SourceController: force_* actions are HTML-only redirects
         controller == PinchflatWeb.Sources.SourceController and
             action in [

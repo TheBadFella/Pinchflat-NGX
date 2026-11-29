@@ -388,6 +388,7 @@ defmodule Pinchflat.Sources.Source do
     |> clear_video_source_filters()
     |> update_change(:original_url, &normalize_youtube_host/1)
     |> normalize_show_url()
+    |> normalize_playlist_watch_url()
     |> dynamic_default(:custom_name, fn cs -> get_field(cs, :collection_name) end)
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
@@ -592,6 +593,46 @@ defmodule Pinchflat.Sources.Source do
   end
 
   defp normalize_youtube_host(url), do: url
+
+  @doc """
+  Returns the playlist ID in a video URL opened from a playlist, such as
+  `watch?v=abc&list=PLxyz`, or nil. Mixes (`RD...` lists) are generated for
+  each viewer and never count as playlists; YouTube Music's curated
+  `RDCLAK...` playlists do.
+  """
+  def playlist_id_in_video_url(url) when is_binary(url) do
+    with true <- youtube_video_url?(url),
+         list when is_binary(list) <- URI.decode_query(URI.parse(url).query || "")["list"],
+         true <- Regex.match?(~r/\A[A-Za-z0-9_-]+\z/, list),
+         false <- String.starts_with?(list, "RD") and not String.starts_with?(list, "RDCLAK") do
+      list
+    else
+      _ -> nil
+    end
+  end
+
+  def playlist_id_in_video_url(_url), do: nil
+
+  # A new Automatic or Playlist source given a video opened from a playlist
+  # follows the playlist, as the URL's list parameter asks. Video sources keep
+  # the video, and existing sources keep their saved URL.
+  defp normalize_playlist_watch_url(%Ecto.Changeset{data: %{id: nil}} = changeset) do
+    source_type = get_field(changeset, :source_type)
+    update_change(changeset, :original_url, &normalize_playlist_watch_url(&1, source_type))
+  end
+
+  defp normalize_playlist_watch_url(changeset), do: changeset
+
+  @doc false
+  def normalize_playlist_watch_url(url, source_type) when source_type in [:automatic, :playlist] do
+    case playlist_id_in_video_url(url) do
+      nil -> url
+      "WL" when source_type == :automatic -> url
+      playlist_id -> "https://www.youtube.com/playlist?list=#{playlist_id}"
+    end
+  end
+
+  def normalize_playlist_watch_url(url, _source_type), do: url
 
   defp normalize_show_url(changeset) do
     update_change(changeset, :original_url, fn url ->

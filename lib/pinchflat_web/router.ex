@@ -198,6 +198,9 @@ defmodule PinchflatWeb.Router do
     # Search endpoint
     get "/search", Api.SearchController, :search
 
+    get "/sources", Sources.SourceController, :index
+    post "/sources", Sources.SourceController, :create
+
     # Source action endpoints
     post "/sources/:id/actions/download_pending", Api.SourceActionsController, :download_pending
     post "/sources/:id/actions/redownload", Api.SourceActionsController, :redownload

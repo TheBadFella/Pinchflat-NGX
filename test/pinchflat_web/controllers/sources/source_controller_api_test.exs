@@ -23,6 +23,35 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
     end
   end
 
+  test "lists sources under the management API", %{conn: conn} do
+    source = source_fixture()
+    response = conn |> get("/api/sources") |> json_response(200)
+    assert [%{"id" => id}] = response["data"]
+    assert id == source.id
+  end
+
+  test "creates a source from a JSON request without a browser session", %{conn: conn} do
+    profile = media_profile_fixture()
+    url = "https://www.youtube.com/playlist?list=PLtest"
+
+    expect(YtDlpRunnerMock, :run, fn ^url, :get_source_details, _opts, _template, _runner_opts ->
+      {:ok, source_details_return_fixture(%{playlist_id: "PLtest", playlist_title: "Test playlist"})}
+    end)
+
+    response =
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/sources", Jason.encode!(%{"source" => %{"original_url" => url, "media_profile_id" => profile.id}}))
+      |> json_response(201)
+
+    assert Sources.get_source!(response["id"]).original_url == url
+  end
+
+  test "validates malformed source creation requests", %{conn: conn} do
+    assert %{"errors" => %{"original_url" => _}} =
+             conn |> post("/api/sources", %{"source" => "invalid"}) |> json_response(422)
+  end
+
   describe "show/2 JSON API" do
     test "returns source details as JSON", %{conn: conn} do
       source = source_fixture() |> Repo.preload(:media_profile)

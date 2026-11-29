@@ -190,7 +190,7 @@ defmodule PinchflatWeb.Sources.SourceController do
     ]
   )
 
-  def create(conn, %{"source" => source_params} = params) do
+  def create(conn, %{"source" => source_params} = params) when is_map(source_params) do
     format = get_format(conn)
     source_params = normalize_sponsorblock_source_params(source_params, format)
     params = Map.put(params, "source", source_params)
@@ -220,6 +220,8 @@ defmodule PinchflatWeb.Sources.SourceController do
         source_create_error(conn, changeset, params, reason)
     end
   end
+
+  def create(conn, params), do: create(conn, Map.put(params, "source", %{}))
 
   operation(:show,
     operation_id: "Sources.SourceController.show",
