@@ -112,14 +112,11 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       base_indexing_options(source) ++
         build_download_archive_options(source, was_forced, :all) ++ build_index_cutoff_options(source, :all)
 
-    result =
-      MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts,
-        raw_metadata: true,
-        use_cookies: Sources.use_cookies?(source, :indexing),
-        expected_exit_codes: [1]
-      )
+    runner_opts = [raw_metadata: true, use_cookies: Sources.use_cookies?(source, :indexing), expected_exit_codes: [1]]
+    result = MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
 
-    with {:ok, metadata} <- handle_removed_source(source, result) do
+    with {:ok, metadata} <-
+           handle_removed_source(source, check_video_placeholder(source, result, command_opts, runner_opts)) do
       persist_single_video_index(source, metadata, command_opts)
     end
   end
@@ -136,6 +133,22 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       persist_indexed_media(Repo.reload!(source), media_attributes, translated_titles)
     end
   end
+
+  # With --ignore-no-formats-error, yt-dlp can return a placeholder and hide the
+  # removal error. Check again only for that response, keeping the existing
+  # indexing behavior for temporary failures and access restrictions.
+  defp check_video_placeholder(source, {:ok, [%{"title" => "youtube video #" <> _}]} = result, command_opts, opts) do
+    checked =
+      MediaCollection.get_media_attributes_for_collection(
+        source.original_url,
+        command_opts,
+        Keyword.put(opts, :strict_availability, true)
+      )
+
+    if SourceRemoval.removal_message(checked), do: checked, else: result
+  end
+
+  defp check_video_placeholder(_source, result, _command_opts, _opts), do: result
 
   # When YouTube says the content is gone, the source is turned off and
   # `:source_removed` is returned. Any other failure raises as before, so the

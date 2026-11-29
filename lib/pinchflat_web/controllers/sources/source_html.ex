@@ -508,7 +508,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
             class="rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-4 py-3"
           >
             <figcaption class="text-xs font-semibold uppercase tracking-wide text-theme-on-surface-muted">
-              YouTube said
+              Removal reason
             </figcaption>
             <blockquote class="mt-1 break-words text-sm text-theme-on-surface">{@source.removed_reason}</blockquote>
           </figure>
