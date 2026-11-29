@@ -11,8 +11,14 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       assert response["info"]["version"] == "1.0.0"
       assert response["paths"]["/healthcheck"]["get"]["summary"] == "Health check"
       assert response["paths"]["/api/media/recent_downloads"]["get"]["summary"] == "Recent downloads"
-      assert response["paths"]["/sources"]["get"]["summary"] == "List sources"
-      assert response["paths"]["/sources"]["post"]["summary"] == "Create source"
+
+      for {method, summary} <- [{"get", "List sources"}, {"post", "Create source"}] do
+        operation = response["paths"]["/api/sources"][method]
+        assert operation["summary"] == summary
+        assert operation["security"] == [%{"basicAuth" => []}]
+      end
+
+      refute response["paths"]["/sources"]
       assert response["paths"]["/sources/{id}"]["get"]["summary"] == "Get source"
       assert response["paths"]["/sources/{id}"]["put"]["summary"] == "Update source"
       assert response["paths"]["/sources/{id}"]["delete"]["summary"] == "Delete source"
@@ -84,7 +90,7 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       response = conn |> get("/api/spec") |> json_response(200)
 
       create_ref =
-        response["paths"]["/sources"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        response["paths"]["/api/sources"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
 
       update_ref =
         response["paths"]["/sources/{id}"]["put"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
