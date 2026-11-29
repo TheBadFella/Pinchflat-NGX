@@ -109,6 +109,48 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert media_item.media_filepath != nil
     end
 
+    @tag :tmp_dir
+    test "finishes a staged episode download without overwriting its indexed date", %{
+      media_item: item,
+      tmp_dir: staging
+    } do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.put_env(:pinchflat, :download_staging_directory, staging)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      relative_path = "podcast-#{item.id}/episode.mp3"
+      destination = Path.join(Application.fetch_env!(:pinchflat, :media_directory), relative_path)
+
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :download, opts, _template, _addl ->
+          [stage] = File.ls!(staging)
+          staged_home = Path.join(staging, stage)
+          assert String.starts_with?(Keyword.fetch!(opts, :output), staged_home <> "/")
+          staged_file = Path.join(staged_home, relative_path)
+          File.mkdir_p!(Path.dirname(staged_file))
+          File.write!(staged_file, "episode audio")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{"id" => item.media_id, "original_url" => item.original_url, "filepath" => staged_file})
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id})
+      downloaded = Repo.reload!(item)
+      assert downloaded.uploaded_at == item.uploaded_at
+      assert downloaded.upload_date_index == item.upload_date_index
+      assert downloaded.media_filepath == destination
+      assert %DateTime{} = downloaded.media_downloaded_at
+      assert File.read!(destination) == "episode audio"
+    end
+
     test "finalized downloads enqueue a library refresh", %{media_item: media_item} do
       {:ok, _} =
         Settings.update_setting(Settings.record(), %{

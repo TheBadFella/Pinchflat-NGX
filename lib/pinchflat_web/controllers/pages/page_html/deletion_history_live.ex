@@ -28,7 +28,7 @@ defmodule Pinchflat.Pages.DeletionHistoryLive do
   def render(%{events: []} = assigns) do
     ~H"""
     <div class="flex flex-wrap items-center gap-3">
-      <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
+      <.icon_button icon_name="hero-arrow-path" class="h-11 w-11 sm:h-10 sm:w-10" phx-click="reload_page" tooltip="Refresh" />
       <p class="ml-2">No deletions recorded yet. Deleted sources and media files will be listed here.</p>
     </div>
     """
@@ -37,33 +37,60 @@ defmodule Pinchflat.Pages.DeletionHistoryLive do
   def render(assigns) do
     ~H"""
     <div class="mb-4 flex flex-wrap items-center gap-3">
-      <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
+      <.icon_button icon_name="hero-arrow-path" class="h-11 w-11 sm:h-10 sm:w-10" phx-click="reload_page" tooltip="Refresh" />
       <p class="text-sm text-theme-on-surface-muted">
         Deleted sources and media files, newest first. A deleted source's URL is kept so you can add it again.
       </p>
     </div>
+
     <.table rows={@events} compact>
-      <:col :let={event} label="Deleted At">{format_datetime(event.inserted_at)}</:col>
+      <:col :let={event} label="Deleted At" column_class="hidden sm:table-cell">
+        {format_datetime(event.inserted_at)}
+      </:col>
+
       <:col :let={event} label="What" class="max-w-sm">
         <span class="block break-words font-medium">{subject(event)}</span>
         <span class="block text-sm text-theme-on-surface-muted">{detail(event)}</span>
+        <div class="mt-2 space-y-1 text-sm sm:hidden">
+          <p>{format_datetime(event.inserted_at)}</p>
+          <p>{reason_label(event.reason)}</p>
+          <.source_reference
+            event={event}
+            existing?={event.source_id in @existing_source_ids}
+            show_name={event.kind != :source}
+          />
+        </div>
       </:col>
-      <:col :let={event} label="Cause">{reason_label(event.reason)}</:col>
-      <:col :let={event} label="Source" class="max-w-sm">
-        <.subtle_link :if={event.source_id in @existing_source_ids} href={~p"/sources/#{event.source_id}"}>
-          {event.source_name}
-        </.subtle_link>
-        <span :if={event.source_id not in @existing_source_ids} class="block break-words">
-          {event.source_name}
-          <span :if={event.source_url} class="block break-all text-sm text-theme-on-surface-muted">
-            {event.source_url}
-          </span>
-        </span>
+
+      <:col :let={event} label="Cause" column_class="hidden sm:table-cell">
+        {reason_label(event.reason)}
+      </:col>
+
+      <:col :let={event} label="Source" column_class="hidden sm:table-cell" class="max-w-sm">
+        <.source_reference event={event} existing?={event.source_id in @existing_source_ids} />
       </:col>
     </.table>
+
     <section class="mt-6 flex justify-center">
       <.live_pagination_controls page_number={@page} total_pages={@total_pages} />
     </section>
+    """
+  end
+
+  attr :event, :map, required: true
+  attr :existing?, :boolean, required: true
+  attr :show_name, :boolean, default: true
+
+  defp source_reference(assigns) do
+    ~H"""
+    <.subtle_link :if={@existing?} href={~p"/sources/#{@event.source_id}"}>{@event.source_name}</.subtle_link>
+
+    <span :if={!@existing?} class="block break-words">
+      <span :if={@show_name}>{@event.source_name}</span>
+      <span :if={@event.source_url} class="block break-all text-sm text-theme-on-surface-muted">
+        {@event.source_url}
+      </span>
+    </span>
     """
   end
 
@@ -84,10 +111,10 @@ defmodule Pinchflat.Pages.DeletionHistoryLive do
 
   defp detail(%{kind: :source} = event) do
     type = if event.collection_type, do: String.capitalize(event.collection_type), else: "Source"
-    items = "#{event.item_count || 0} #{if event.item_count == 1, do: "media item", else: "media items"}"
-    files = if event.files_deleted, do: "files deleted", else: "files kept on disk"
+    items = "#{event.item_count || 0} #{if event.item_count == 1, do: "media record", else: "media records"}"
+    files = if event.files_deleted, do: "File deletion was selected.", else: "Files were kept on disk."
 
-    "#{type} source deleted with #{items}, #{files}"
+    "#{type} source deleted. #{items} removed from the library. #{files}"
   end
 
   defp detail(_event), do: "Media files deleted; the media item is kept"

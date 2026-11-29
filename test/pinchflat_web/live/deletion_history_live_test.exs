@@ -23,6 +23,8 @@ defmodule PinchflatWeb.DeletionHistoryLiveTest do
 
   test "lists deleted sources with their URL and deleted files with a source link", %{conn: conn} do
     deleted = source_fixture(%{custom_name: "Gone Channel", original_url: "https://www.youtube.com/@gone"})
+    deleted_item = media_item_with_attachments(%{source_id: deleted.id})
+    {:ok, _} = Media.delete_media_files(deleted_item)
     {:ok, _} = Sources.delete_source(deleted)
 
     media_item = media_item_with_attachments(%{title: "Old Video"})
@@ -31,6 +33,7 @@ defmodule PinchflatWeb.DeletionHistoryLiveTest do
     {:ok, _view, html} = live_isolated(conn, DeletionHistoryLive)
 
     assert html =~ "Gone Channel"
+    assert html =~ "1 media record removed from the library. Files were kept on disk."
     assert html =~ "https://www.youtube.com/@gone"
     assert html =~ "You deleted it"
     assert html =~ "Old Video"
