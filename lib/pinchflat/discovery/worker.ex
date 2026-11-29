@@ -13,6 +13,8 @@ defmodule Pinchflat.Discovery.Worker do
     max_attempts: 3,
     tags: ["channel_discovery", "local_data"]
 
+  require Logger
+
   alias Pinchflat.Discovery
   alias Pinchflat.Repo
   alias Pinchflat.Settings
@@ -54,8 +56,18 @@ defmodule Pinchflat.Discovery.Worker do
 
   defp run_scan(opts) do
     case Discovery.scan(Keyword.put(opts, :broadcast, true)) do
-      {:ok, _result} -> :ok
-      {:error, _reason} -> {:error, :discovery_scan_failed}
+      {:ok, result} ->
+        Logger.info(
+          "discovery_scan_completed generated=#{result.generated_count} candidates=#{result.candidate_count} " <>
+            "validated=#{result.validated_count} " <>
+            "suggestions=#{result.inserted_count} generator_errors=#{inspect(result.generator_errors)} " <>
+            "validation_rejections=#{inspect(result.validation_rejections)}"
+        )
+
+        :ok
+
+      {:error, _reason} ->
+        {:error, :discovery_scan_failed}
     end
   end
 end

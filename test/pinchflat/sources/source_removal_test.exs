@@ -81,6 +81,34 @@ defmodule Pinchflat.Sources.SourceRemovalTest do
     end
   end
 
+  test "turns off a Video source when a placeholder hides a permanent removal" do
+    stub(AppriseRunnerMock, :run, fn _servers, _opts -> {:error, :no_servers} end)
+
+    for {reason, indexed?} <- [
+          {"Video unavailable. This video has been removed by the uploader", true},
+          {"Video unavailable. The uploader has closed their YouTube account.", false}
+        ] do
+      source = source_fixture(%{collection_type: :video, collection_id: "abc123def45"})
+
+      if indexed? do
+        Pinchflat.MediaFixtures.media_item_fixture(source_id: source.id)
+      end
+
+      stub(YtDlpRunnerMock, :run, fn _url, :get_media_attributes_for_collection, opts, _template, _addl ->
+        if :ignore_no_formats_error in opts do
+          {:ok, Jason.encode!(%{"id" => "abc123def45", "title" => "youtube video #abc123def45"})}
+        else
+          {:error, "ERROR: [youtube] abc123def45: YouTube said: #{reason}", 1}
+        end
+      end)
+
+      assert {:ok, :source_removed} = perform_job(MediaCollectionIndexingWorker, %{id: source.id})
+      removed = Sources.get_source!(source.id)
+      refute removed.enabled
+      assert removed.removed_reason == reason
+    end
+  end
+
   describe "turning a removed source back on" do
     setup do
       stub(AppriseRunnerMock, :run, fn _servers, _opts -> {:error, :no_servers} end)

@@ -38,7 +38,7 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     if result.candidates == [] and result.errors != [] do
       {:error, :featured_unavailable}
     else
-      {:ok, result.candidates |> Candidate.deduplicate() |> Enum.take(max_candidates(opts))}
+      {:ok, result.candidates}
     end
   end
 
@@ -68,13 +68,13 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     |> Enum.reduce(%{candidates: [], errors: []}, fn source, result ->
       case fetch_source(fetch_fun, source, opts, timeout) do
         {:ok, candidates} ->
-          %{result | candidates: Enum.take(result.candidates ++ candidates, max_candidates(opts))}
+          unique_candidates = Candidate.deduplicate(result.candidates ++ candidates)
+          %{result | candidates: Enum.take(unique_candidates, max_candidates(opts))}
 
         {:error, reason} ->
           %{result | errors: [%{source_id: source_id(source), reason: safe_reason(reason)} | result.errors]}
       end
     end)
-    |> Map.update!(:candidates, &Candidate.deduplicate/1)
     |> Map.update!(:errors, &Enum.reverse/1)
   end
 
@@ -153,7 +153,7 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
          {:ok, output} <- runner.run(url, :channel_discovery_featured, command_opts, "playlist:%()j", addl_opts),
          {:ok, bounded_output} <- bounded_output(output, max_output_bytes),
          {:ok, records} <- decode_records(bounded_output, max_entries) do
-      {:ok, records |> Enum.flat_map(&candidate_from_record/1) |> Enum.take(max_entries)}
+      {:ok, records |> Enum.flat_map(&candidates_from_page/1) |> Enum.take(max_entries)}
     else
       false -> {:error, :source_url_missing}
       {:error, _reason, _status} -> {:error, :runner_failed}
@@ -240,6 +240,13 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
 
   defp strip_output_prefix("playlist:" <> json), do: json
   defp strip_output_prefix(json), do: json
+
+  # yt-dlp wraps the featured shelves in a playlist whose own metadata
+  # describes the subscribed channel. Only its entries are recommendations.
+  defp candidates_from_page(%{"_type" => "playlist", "entries" => entries}) when is_list(entries),
+    do: Enum.flat_map(entries, &candidate_from_record/1)
+
+  defp candidates_from_page(record), do: candidate_from_record(record)
 
   defp candidate_from_record(record) when is_map(record) do
     own_candidate = candidate_from_map(record)

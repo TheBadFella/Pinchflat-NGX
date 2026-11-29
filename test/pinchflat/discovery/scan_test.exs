@@ -79,6 +79,27 @@ defmodule Pinchflat.Discovery.ScanTest do
     refute_received :unexpected_validation
   end
 
+  test "recent suggestions do not fill the validation budget ahead of new candidates" do
+    recent = candidate(@channel_id, :mention)
+    fresh = candidate(@existing_id, :mention)
+    assert {:ok, [_suggestion]} = Discovery.persist_suggestions([recent], now: ~U[2026-09-10 00:00:00Z])
+
+    assert {:ok, %{suggestions: [%Suggestion{external_channel_id: @existing_id}]}} =
+             Discovery.scan(
+               enabled: true,
+               mentions_enabled: true,
+               featured_enabled: false,
+               max_candidates: 1,
+               now: ~U[2026-09-10 01:00:00Z],
+               generator_funs: %{mention: fn _opts -> [recent, fresh] end},
+               validation_opts: [
+                 validate_fun: fn candidate ->
+                   {:ok, %{channel_id: candidate.external_channel_id, channel_name: "New channel"}}
+                 end
+               ]
+             )
+  end
+
   test "a failed generator does not erase candidates from another generator" do
     Settings.set(channel_discovery_enabled: false)
 

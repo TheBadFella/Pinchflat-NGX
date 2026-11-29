@@ -343,8 +343,8 @@ defmodule Pinchflat.Discovery do
       generator_candidates
       |> Candidate.deduplicate()
       |> exclude_candidates(opts)
-      |> Enum.take(max_candidates)
       |> exclude_recently_validated(opts)
+      |> Enum.take(max_candidates)
 
     validation_opts = Keyword.get(opts, :validation_opts, [])
     validation = Validator.validate(candidates, validation_opts)
@@ -361,6 +361,7 @@ defmodule Pinchflat.Discovery do
       {:ok,
        %{
          status: :completed,
+         generated_count: length(generator_candidates),
          candidate_count: length(candidates),
          validated_count: length(validated_candidates),
          inserted_count: length(suggestions),
@@ -720,6 +721,7 @@ defmodule Pinchflat.Discovery do
   defp disabled_result do
     %{
       status: :disabled,
+      generated_count: 0,
       candidate_count: 0,
       validated_count: 0,
       inserted_count: 0,

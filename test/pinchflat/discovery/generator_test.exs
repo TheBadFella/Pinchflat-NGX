@@ -133,6 +133,9 @@ defmodule Pinchflat.Discovery.GeneratorTest do
 
         {:ok,
          Phoenix.json_library().encode!(%{
+           "_type" => "playlist",
+           "id" => @channel_id,
+           "channel_id" => @channel_id,
            "entries" => [%{"id" => @other_channel_id, "title" => "Featured channel"}]
          })}
       end)

@@ -98,6 +98,7 @@ defmodule Pinchflat.Sources.SourceRemoval do
     line
     |> String.replace(~r/^\s*ERROR:\s*/, "")
     |> String.replace(~r/^\[[^\]]+\]\s*[^:\s]+:\s*/, "")
+    |> String.replace(~r/^YouTube said:\s*/i, "")
     |> String.trim()
   end
 end
