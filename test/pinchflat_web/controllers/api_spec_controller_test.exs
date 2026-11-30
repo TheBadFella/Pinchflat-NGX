@@ -15,6 +15,7 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       for {method, summary} <- [{"get", "List sources"}, {"post", "Create source"}] do
         operation = response["paths"]["/api/sources"][method]
         assert operation["summary"] == summary
+        assert operation["tags"] == ["Sources"]
         assert operation["security"] == [%{"basicAuth" => []}]
       end
 
@@ -22,6 +23,19 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       assert response["paths"]["/sources/{id}"]["get"]["summary"] == "Get source"
       assert response["paths"]["/sources/{id}"]["put"]["summary"] == "Update source"
       assert response["paths"]["/sources/{id}"]["delete"]["summary"] == "Delete source"
+    end
+
+    test "omits browser source actions without OpenAPI operation definitions", %{conn: conn} do
+      paths = conn |> get("/api/spec") |> json_response(200) |> Map.fetch!("paths")
+
+      for path <- [
+            "/sources/channel_playlists",
+            "/sources/{source_id}/check_removed",
+            "/sources/{source_id}/relink",
+            "/sources/{source_id}/upgrade_resolution"
+          ] do
+        refute Map.has_key?(paths, path)
+      end
     end
 
     test "documents translated title fields", %{conn: conn} do

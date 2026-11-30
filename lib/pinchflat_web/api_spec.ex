@@ -4,7 +4,7 @@ defmodule PinchflatWeb.ApiSpec do
   Collects operations from controller @operation decorators.
   """
 
-  alias OpenApiSpex.{Components, Info, OpenApi, SecurityScheme, Server}
+  alias OpenApiSpex.{Components, Info, OpenApi, Operation, SecurityScheme, Server}
 
   @behaviour OpenApi
 
@@ -49,19 +49,16 @@ defmodule PinchflatWeb.ApiSpec do
       method = verb_to_operation_key(route.verb)
 
       case {method, get_operation(route.plug, route.plug_opts)} do
-        {nil, _operation} ->
-          acc
-
-        {_method, nil} ->
-          acc
-
-        {method, operation} ->
+        {method, %Operation{} = operation} when not is_nil(method) ->
           operation =
             if String.starts_with?(path, "/api/") and path not in ["/api/spec", "/api/share/intake"],
               do: %{operation | security: [%{"basicAuth" => []}]},
               else: operation
 
           Map.update(acc, path, %{method => operation}, &Map.put(&1, method, operation))
+
+        _ ->
+          acc
       end
     end)
     |> Enum.into(%{}, fn {path, operations} ->
