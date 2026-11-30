@@ -2,6 +2,7 @@ defmodule Pinchflat.Sources.PlaylistMembershipsTest do
   use Pinchflat.DataCase
 
   import Mox
+  import Pinchflat.MediaFixtures
   import Pinchflat.SourcesFixtures
 
   alias Pinchflat.Sources.PlaylistMembership
@@ -65,6 +66,27 @@ defmodule Pinchflat.Sources.PlaylistMembershipsTest do
       assert {:error, "HTTP Error 429", 1} = PlaylistMemberships.refresh(source)
       assert Repo.aggregate(PlaylistMembership, :count, :id) == 1
       assert PlaylistMemberships.playlist_title_for(source.id, "vid1") == "First"
+    end
+
+    test "applies a new exclusion only after refreshing the selected playlists" do
+      source = source_fixture(excluded_playlist_ids: ["PLskip"])
+      excluded = media_item_fixture(source_id: source.id, media_id: "blocked", media_filepath: nil)
+      eligible = media_item_fixture(source_id: source.id, media_id: "eligible", media_filepath: nil)
+
+      refute source.playlist_exclusions_synced
+      assert [] == Pinchflat.Media.list_pending_media_items_for(source)
+
+      expect(YtDlpRunnerMock, :run, fn
+        "https://www.youtube.com/playlist?list=PLskip", :get_playlist_memberships, _, "%(.{id})j", _ ->
+          {:ok, Jason.encode!(%{"id" => excluded.media_id})}
+      end)
+
+      assert {:ok, 1} = PlaylistMemberships.refresh(source)
+      assert Repo.reload!(source).playlist_exclusions_synced
+      assert [eligible] == Pinchflat.Media.list_pending_media_items_for(source)
+
+      {:ok, source} = Pinchflat.Sources.update_source(source, %{excluded_playlist_ids: []})
+      assert [excluded, eligible] == Pinchflat.Media.list_pending_media_items_for(source)
     end
 
     test "does nothing for non-channel sources" do

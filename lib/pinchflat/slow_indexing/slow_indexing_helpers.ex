@@ -167,13 +167,15 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   defp maybe_refresh_playlist_memberships(%Source{collection_type: :channel} = source)
-       when source.playlist_subfolders or source.playlist_files do
+       when source.playlist_subfolders or source.playlist_files or source.excluded_playlist_ids != [] do
     case PlaylistMemberships.refresh(source) do
       {:ok, count} ->
         Logger.info("Recorded #{count} playlist memberships for source #{source.id}")
 
+      error when not source.playlist_exclusions_synced ->
+        raise "Could not load the selected playlists for source #{source.id}: #{inspect(error)}"
+
       error ->
-        # Keeps the previous memberships; indexing and downloads continue regardless.
         Logger.warning("Could not refresh playlist memberships for source #{source.id}: #{inspect(error)}")
     end
 

@@ -68,6 +68,7 @@ defmodule Pinchflat.Sources.Source do
     only_owner_uploads
     playlist_subfolders
     playlist_files
+    excluded_playlist_ids
     last_indexed_at
     original_url
     download_cutoff_date
@@ -75,6 +76,7 @@ defmodule Pinchflat.Sources.Source do
     index_cutoff_date
     retention_period_days
     title_filter_regex
+    description_filter_regex
     download_subdirectory
     media_profile_id
     output_path_template_override
@@ -224,6 +226,8 @@ defmodule Pinchflat.Sources.Source do
     field :playlist_subfolders, :boolean, default: false
     # Channel sources only: write an .m3u file per channel playlist. See Pinchflat.Sources.PlaylistFiles.
     field :playlist_files, :boolean, default: false
+    field :excluded_playlist_ids, {:array, :string}, default: []
+    field :playlist_exclusions_synced, :boolean, default: true
     # Set by Pinchflat.Sources.SourceRemoval when YouTube reports the content removed.
     field :removed_at, :utc_datetime
     field :removed_reason, :string
@@ -262,6 +266,7 @@ defmodule Pinchflat.Sources.Source do
     field :sponsorblock_remove_categories, {:array, :string}
     field :original_url, :string
     field :title_filter_regex, :string
+    field :description_filter_regex, :string
     # nil disables translated titles for this source
     field :title_language, :string
     field :download_subdirectory, :string
@@ -386,6 +391,7 @@ defmodule Pinchflat.Sources.Source do
     |> cast(attrs, @allowed_fields)
     |> clear_removed_when_enabled()
     |> clear_video_source_filters()
+    |> normalize_playlist_exclusions()
     |> update_change(:original_url, &normalize_youtube_host/1)
     |> normalize_show_url()
     |> normalize_playlist_watch_url()
@@ -393,9 +399,11 @@ defmodule Pinchflat.Sources.Source do
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
     |> validate_original_url()
-    |> validate_title_regex()
+    |> validate_filter_regex(:title_filter_regex)
+    |> validate_filter_regex(:description_filter_regex)
     |> normalize_title_language()
     |> validate_title_language()
+    |> validate_playlist_exclusions()
     |> normalize_download_subdirectory()
     |> validate_download_subdirectory()
     |> validate_min_and_max_durations()
@@ -522,7 +530,7 @@ defmodule Pinchflat.Sources.Source do
 
   @doc false
   def json_exluded_fields do
-    ~w(__meta__ __struct__ metadata tasks media_items custom_poster_filename source_type)a
+    ~w(__meta__ __struct__ metadata tasks media_items custom_poster_filename source_type playlist_exclusions_synced)a
   end
 
   @doc false
@@ -725,14 +733,43 @@ defmodule Pinchflat.Sources.Source do
       !String.starts_with?(segment, "@")
   end
 
-  defp validate_title_regex(%{changes: %{title_filter_regex: regex}} = changeset) when is_binary(regex) do
-    case validate_regex(regex) do
-      {:ok, _} -> changeset
-      _ -> add_error(changeset, :title_filter_regex, "is invalid")
+  defp normalize_playlist_exclusions(changeset) do
+    changeset =
+      case get_field(changeset, :collection_type) do
+        type when type in [:playlist, :video] ->
+          put_change(changeset, :excluded_playlist_ids, [])
+
+        _ ->
+          update_change(changeset, :excluded_playlist_ids, fn ids ->
+            ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
+          end)
+      end
+
+    if changed?(changeset, :excluded_playlist_ids) or changed?(changeset, :collection_id) do
+      force_change(changeset, :playlist_exclusions_synced, get_field(changeset, :excluded_playlist_ids) == [])
+    else
+      changeset
     end
   end
 
-  defp validate_title_regex(changeset), do: changeset
+  defp validate_playlist_exclusions(changeset) do
+    changeset
+    |> validate_length(:excluded_playlist_ids, max: 100)
+    |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
+      if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
+        do: [],
+        else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
+    end)
+  end
+
+  defp validate_filter_regex(changeset, field) do
+    validate_change(changeset, field, fn _, regex ->
+      case validate_regex(regex) do
+        {:ok, _} -> []
+        _ -> [{field, "is invalid"}]
+      end
+    end)
+  end
 
   @doc """
   Returns `{label, code}` options for the source title language selector.
@@ -756,7 +793,7 @@ defmodule Pinchflat.Sources.Source do
 
   defp validate_regex(regex) do
     if Pinchflat.Database.postgres?() do
-      Repo.query("SELECT '' ~ $1", [regex])
+      Repo.query("SELECT '' ~ $1", [regex], mode: :savepoint)
     else
       Repo.query("SELECT regexp_like('', ?)", [regex])
     end
@@ -783,6 +820,7 @@ defmodule Pinchflat.Sources.Source do
     :download_cutoff_date,
     :download_cutoff_days,
     :title_filter_regex,
+    :description_filter_regex,
     :min_duration_seconds,
     :max_duration_seconds
   ]

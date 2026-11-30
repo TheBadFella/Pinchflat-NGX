@@ -12,6 +12,7 @@ defmodule Pinchflat.Media.MediaQuery do
 
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Sources.AvailabilityPolicy
+  alias Pinchflat.Sources.PlaylistMembership
   alias Pinchflat.Tasks.Task
 
   # Mirrors DownloadingHelpers' active job states so the keep-newest cleanup
@@ -187,24 +188,73 @@ defmodule Pinchflat.Media.MediaQuery do
     )
   end
 
-  def matches_source_title_regex do
+  def matches_source_text_filters do
+    dynamic(
+      [mi, source],
+      (is_nil(source.title_filter_regex) and is_nil(source.description_filter_regex)) or
+        (not is_nil(source.title_filter_regex) and ^matches_source_title_regex()) or
+        (not is_nil(source.description_filter_regex) and not is_nil(mi.description) and
+           ^matches_source_description_regex())
+    )
+  end
+
+  defp matches_source_description_regex do
+    if Pinchflat.Database.postgres?() do
+      dynamic([mi, source], fragment("? ~ ?", mi.description, source.description_filter_regex))
+    else
+      dynamic([mi, source], fragment("regexp_like(?, ?)", mi.description, source.description_filter_regex))
+    end
+  end
+
+  defp matches_source_title_regex do
     if Pinchflat.Database.postgres?() do
       dynamic(
         [mi, source],
-        is_nil(source.title_filter_regex) or
-          fragment("? ~ ?", mi.title, source.title_filter_regex) or
+        fragment("? ~ ?", mi.title, source.title_filter_regex) or
           (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
              fragment("? ~ ?", mi.translated_title, source.title_filter_regex))
       )
     else
       dynamic(
         [mi, source],
-        is_nil(source.title_filter_regex) or
-          fragment("regexp_like(?, ?)", mi.title, source.title_filter_regex) or
+        fragment("regexp_like(?, ?)", mi.title, source.title_filter_regex) or
           (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
              fragment("regexp_like(?, ?)", mi.translated_title, source.title_filter_regex))
       )
     end
+  end
+
+  def outside_excluded_playlists do
+    membership = excluded_playlist_membership()
+
+    dynamic(
+      [_, source],
+      source.playlist_exclusions_synced and
+        (source.excluded_playlist_ids == ^[] or not exists(subquery(membership)))
+    )
+  end
+
+  defp excluded_playlist_membership do
+    matches_selection =
+      if Pinchflat.Database.postgres?() do
+        dynamic([m, source], fragment("? = ANY(?)", m.playlist_id, source.excluded_playlist_ids))
+      else
+        dynamic(
+          [m, source],
+          fragment(
+            "EXISTS (SELECT 1 FROM json_each(?) WHERE value = ?)",
+            source.excluded_playlist_ids,
+            m.playlist_id
+          )
+        )
+      end
+
+    from(m in PlaylistMembership,
+      join: source in assoc(m, :source),
+      where: m.source_id == parent_as(:media_item).source_id and m.media_id == parent_as(:media_item).media_id,
+      where: ^matches_selection,
+      select: 1
+    )
   end
 
   def meets_min_and_max_duration do
@@ -373,9 +423,9 @@ defmodule Pinchflat.Media.MediaQuery do
         ^AvailabilityPolicy.query_condition() and
         ^upload_date_after_source_cutoff(today) and
         ^format_matching_profile_preference() and
-        ^matches_source_title_regex() and
+        ^matches_source_text_filters() and
         ^meets_min_and_max_duration() and
-        ^uploaded_by_source_owner()
+        ^uploaded_by_source_owner() and ^outside_excluded_playlists()
     )
   end
 
@@ -470,6 +520,48 @@ defmodule Pinchflat.Media.MediaQuery do
     kept = dynamic(^pending() or ^download_prevented() or ^download_failed())
 
     dynamic([mi], not (^downloaded()) and fragment("(CASE WHEN ? THEN 0 ELSE 1 END) = 1", ^kept))
+  end
+
+  @doc """
+  Returns the first rule excluding an item, for display and sorting on the
+  Excluded tab. Uses the same predicates as download eligibility.
+  """
+  def exclusion_reason do
+    dynamic(
+      [mi, source],
+      fragment(
+        """
+        CASE
+          WHEN NOT COALESCE(?, FALSE) THEN 'Availability'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Download cutoff'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Shorts or livestream setting'
+          WHEN NOT COALESCE(?, FALSE) THEN
+            CASE
+              WHEN ? IS NULL THEN 'Title filter'
+              WHEN ? IS NULL THEN 'Description filter'
+              ELSE 'Title or description filter'
+            END
+          WHEN NOT COALESCE(?, FALSE) THEN 'Duration limit'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Playlist owner'
+          WHEN NOT ? THEN 'Playlist exclusions awaiting full index'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Excluded playlist'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Keep newest limit'
+          ELSE 'Source rules'
+        END
+        """,
+        ^AvailabilityPolicy.query_condition(),
+        ^upload_date_after_source_cutoff(),
+        ^format_matching_profile_preference(),
+        ^matches_source_text_filters(),
+        source.description_filter_regex,
+        source.title_filter_regex,
+        ^meets_min_and_max_duration(),
+        ^uploaded_by_source_owner(),
+        source.playlist_exclusions_synced,
+        ^outside_excluded_playlists(),
+        ^within_keep_newest_count()
+      )
+    )
   end
 
   def download_failed do

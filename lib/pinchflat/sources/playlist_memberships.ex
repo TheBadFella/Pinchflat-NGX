@@ -32,13 +32,36 @@ defmodule Pinchflat.Sources.PlaylistMemberships do
   def refresh(%Source{collection_type: :channel, collection_id: channel_id} = source) when is_binary(channel_id) do
     addl_opts = [use_cookies: Sources.use_cookies?(source, :indexing)]
 
-    with {:ok, playlists} <- list_entries(playlists_url(channel_id), "%(.{id,title})j", addl_opts),
-         {:ok, memberships} <- collect_memberships(Enum.take(playlists, @max_playlists), addl_opts) do
+    with {:ok, playlists} <- playlists_for_index(source, channel_id, addl_opts),
+         {:ok, memberships} <- collect_memberships(playlists, addl_opts) do
       replace_memberships(source, memberships)
     end
   end
 
   def refresh(_source), do: {:error, :not_a_channel}
+
+  @doc "Lists playlists for a validated YouTube channel ID."
+  def list_channel_playlists(channel_id, addl_opts) do
+    with {:ok, playlists} <- list_entries(playlists_url(channel_id), "%(.{id,title})j", addl_opts) do
+      {:ok,
+       playlists
+       |> Enum.filter(&(is_binary(&1["id"]) and is_binary(&1["title"])))
+       |> Enum.uniq_by(& &1["id"])
+       |> Enum.take(@max_playlists)}
+    end
+  end
+
+  defp playlists_for_index(source, channel_id, addl_opts) do
+    selected = Enum.map(source.excluded_playlist_ids, &%{"id" => &1, "title" => &1})
+
+    if source.playlist_subfolders or source.playlist_files or selected == [] do
+      with {:ok, playlists} <- list_channel_playlists(channel_id, addl_opts) do
+        {:ok, Enum.uniq_by(playlists ++ selected, & &1["id"])}
+      end
+    else
+      {:ok, selected}
+    end
+  end
 
   @doc """
   Returns the playlist title a source's video is filed under, or nil.
@@ -101,6 +124,15 @@ defmodule Pinchflat.Sources.PlaylistMemberships do
       end)
 
     Repo.transaction(fn ->
+      {updated, _} =
+        from(s in Source,
+          where:
+            s.id == ^source.id and s.collection_id == ^source.collection_id and
+              s.excluded_playlist_ids == ^source.excluded_playlist_ids
+        )
+        |> Repo.update_all(set: [playlist_exclusions_synced: true])
+
+      if updated == 0, do: Repo.rollback(:source_changed)
       Repo.delete_all(from m in PlaylistMembership, where: m.source_id == ^source.id)
 
       rows

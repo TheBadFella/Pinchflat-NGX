@@ -708,6 +708,31 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_pending_media_items_for/1 when filtering descriptions" do
+    test "accepts a title match or a description match and excludes missing descriptions" do
+      source = source_fixture(%{title_filter_regex: "^Keep$", description_filter_regex: "(?i)#cycling"})
+
+      title_match =
+        media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Keep", description: nil})
+
+      description_match =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_filepath: nil,
+          title: "Other",
+          description: "New #Cycling route"
+        })
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: nil})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Cooking"})
+
+      assert Media.list_pending_media_items_for(source) == [title_match, description_match]
+
+      {:ok, source} = Pinchflat.Sources.update_source(source, %{title_filter_regex: nil})
+      assert Media.list_pending_media_items_for(source) == [description_match]
+    end
+  end
+
   describe "list_pending_media_items_for/1 when testing title regex" do
     test "returns only media items that match the title regex" do
       source = source_fixture(%{title_filter_regex: "(?i)^FOO$"})

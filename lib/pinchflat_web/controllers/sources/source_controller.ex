@@ -11,6 +11,8 @@ defmodule PinchflatWeb.Sources.SourceController do
   alias Pinchflat.Media.Relink
   alias Pinchflat.Sources
   alias Pinchflat.Sources.CustomPoster
+  alias Pinchflat.Sources.PlaylistMemberships
+  alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.Reconciliation
   alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.SourceImport
@@ -371,6 +373,27 @@ defmodule PinchflatWeb.Sources.SourceController do
 
   Returns JSON %{samples: [...], indexed: [...]} or a 422 with %{error: binary()}
   """
+  def channel_playlists(conn, params) do
+    url = params["url"]
+
+    with true <- Source.supported_youtube_url?(url) and not Source.youtube_video_url?(url),
+         {:ok, %URI{path: path}} when is_binary(path) <- URI.new(url),
+         false <- String.trim_trailing(path, "/") in ["/playlist", "/watch"],
+         use_cookies <- params["cookies"] in ["all_operations", "when_needed"],
+         options <- [use_cookies: use_cookies, source_type: :channel],
+         {:ok, %{detected_type: :channel, channel_id: channel_id}} when is_binary(channel_id) <-
+           MediaCollection.get_source_details(url, [], options),
+         true <- Regex.match?(~r/\AUC[A-Za-z0-9_-]+\z/, channel_id),
+         {:ok, playlists} <- PlaylistMemberships.list_channel_playlists(channel_id, use_cookies: use_cookies) do
+      json(conn, %{playlists: playlists})
+    else
+      _ ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Could not list playlists. Check the YouTube channel URL and its cookie settings."})
+    end
+  end
+
   def test_title_filter(conn, params) do
     regex = params |> Map.get("regex", "") |> to_string() |> String.trim()
 

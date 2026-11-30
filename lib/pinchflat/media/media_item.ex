@@ -131,6 +131,7 @@ defmodule Pinchflat.Media.MediaItem do
     field :unavailable_reason, :string
 
     field :matching_search_term, :string, virtual: true
+    field :exclusion_reason, :string, virtual: true
 
     belongs_to :source, Source
 
@@ -173,7 +174,7 @@ defmodule Pinchflat.Media.MediaItem do
 
   @doc false
   def json_exluded_fields do
-    ~w(__meta__ __struct__ metadata tasks media_items_search_index)a
+    ~w(__meta__ __struct__ metadata tasks media_items_search_index exclusion_reason)a
   end
 
   @doc false

@@ -263,6 +263,11 @@ defmodule PinchflatWeb.Schemas do
             "Maximum number of newest videos to keep downloaded or pending for this source. Nil disables the limit."
         },
         title_filter_regex: %Schema{type: :string, nullable: true, description: "Regex to filter media titles"},
+        description_filter_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Regex to match descriptions as an alternative to the title filter"
+        },
         title_language: %Schema{
           type: :string,
           nullable: true,
@@ -281,6 +286,11 @@ defmodule PinchflatWeb.Schemas do
         only_owner_uploads: %Schema{
           type: :boolean,
           description: "Only download playlist videos uploaded by owner_channel_id"
+        },
+        excluded_playlist_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description: "YouTube playlist IDs to exclude from a channel source"
         },
         playlist_subfolders: %Schema{
           type: :boolean,
@@ -622,6 +632,10 @@ defmodule PinchflatWeb.Schemas do
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
             title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            description_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to match descriptions as an alternative to the title filter"
+            },
             title_language: %Schema{
               type: :string,
               nullable: true,
@@ -637,6 +651,11 @@ defmodule PinchflatWeb.Schemas do
             only_owner_uploads: %Schema{
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
+            },
+            excluded_playlist_ids: %Schema{
+              type: :array,
+              items: %Schema{type: :string},
+              description: "YouTube playlist IDs to exclude from a channel source"
             },
             playlist_subfolders: %Schema{
               type: :boolean,
@@ -766,6 +785,10 @@ defmodule PinchflatWeb.Schemas do
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
             title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            description_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to match descriptions as an alternative to the title filter"
+            },
             title_language: %Schema{
               type: :string,
               nullable: true,
@@ -781,6 +804,11 @@ defmodule PinchflatWeb.Schemas do
             only_owner_uploads: %Schema{
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
+            },
+            excluded_playlist_ids: %Schema{
+              type: :array,
+              items: %Schema{type: :string},
+              description: "YouTube playlist IDs to exclude from a channel source"
             },
             playlist_subfolders: %Schema{
               type: :boolean,
