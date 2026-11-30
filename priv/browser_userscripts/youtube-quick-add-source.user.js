@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pinchflat-NGX: YouTube quick add
 // @namespace    https://github.com/TheBadFella/Pinchflat-NGX
-// @version      1.4.0-pinchflat-ngx
+// @version      1.5.0-pinchflat-ngx
 // @description  Add Pinchflat-NGX sources from YouTube with the full New Source form prefilled.
 // @author       Adapted by TheBadFella; contributed originally by Asinin3 (https://github.com/Asinin3)
 // @downloadURL  __PINCHFLAT_BASE__/browser/userscripts/youtube-quick-add-source.user.js
@@ -286,7 +286,8 @@
       ? {
           url: yt(m[0]),
           type: 'channel',
-          name: channelName()
+          name: channelName(),
+          pagePath: m[0]
         }
       : null
   }
@@ -295,6 +296,11 @@
 
   const send = async (info) => {
     if (!info?.url) return
+    const sourceId = sourceIdOf(info)
+    if (sourceId) {
+      GM_openInTab(`${BASE}/sources/${sourceId}`, { active: true })
+      return
+    }
     if (info.type === 'playlist') {
       try {
         const r = await fetch('/oembed?format=json&url=' + encodeURIComponent(info.url))
@@ -315,7 +321,9 @@
   }
 
   const SOURCES_TTL = 5 * 60 * 1000
-  let known = new Set()
+  const RETRY_DELAY = 60 * 1000
+  let known = new Map()
+  let owners = new Set()
   let fetchedAt = 0
 
   const keyOf = (href) => {
@@ -342,33 +350,93 @@
       Boolean
     )
 
-  const isAdded = (info) => cfg.markAdded && !!info && known.has(keyOf(info.url))
+  const channelIds = new Map()
+
+  const channelId = (path) => {
+    const direct = path.match(/^\/channel\/([^/]+)/)
+    if (direct) return direct[1]
+    const hit = channelIds.get(path)
+    if (hit && (hit.id || Date.now() < hit.retryAt)) return hit.id
+    channelIds.set(path, { id: '', retryAt: Infinity })
+    fetch(path)
+      .then((r) => (r.ok ? r.text() : ''))
+      .catch(() => '')
+      .then((html) => {
+        const m =
+          html.match(
+            /<link rel="canonical" href="https:\/\/(?:www|m)\.youtube\.com\/channel\/(UC[\w-]{22})"/
+          ) || html.match(/"externalId":"(UC[\w-]{22})"/)
+        channelIds.set(path, { id: m ? m[1] : '', retryAt: Date.now() + RETRY_DELAY })
+        if (m) tick()
+      })
+    return ''
+  }
+
+  const sourceIdOf = (info) => {
+    const key = cfg.markAdded && info ? keyOf(info.url) : null
+    if (!key) return null
+    if (known.has(key)) return known.get(key)
+    const id = info.pagePath && owners.size ? channelId(info.pagePath) : ''
+    return (id && known.get(`channel:${id}`)) || null
+  }
+
+  const statusOf = (info) => {
+    const key = cfg.markAdded && info ? keyOf(info.url) : null
+    if (!key) return ''
+    if (sourceIdOf(info)) return 'added'
+    if (info.pagePath && owners.size) {
+      const id = channelId(info.pagePath)
+      if (id && owners.has(id)) return 'partial'
+    }
+    return ''
+  }
+
+  let fetchingSources = false
+  let retrySourcesAt = 0
+
+  const sourcesFailed = () => {
+    fetchingSources = false
+    retrySourcesAt = Date.now() + RETRY_DELAY
+  }
 
   const fetchSources = (maxAge = SOURCES_TTL) => {
     if (!cfg.markAdded) return
     if (!fetchedAt) {
       const cache = GM_getValue('sourceCache')
-      if (cache?.base === PINCHFLAT_BASE) {
-        known = new Set(cache.keys)
+      if (cache?.base === PINCHFLAT_BASE && cache.sources) {
+        known = new Map(cache.sources)
+        owners = new Set(cache.owners)
         fetchedAt = cache.at
       }
     }
-    if (Date.now() - fetchedAt < maxAge) return
+    if (fetchingSources || Date.now() < retrySourcesAt || Date.now() - fetchedAt < maxAge) return
+    fetchingSources = true
     GM_xmlhttpRequest({
       method: 'GET',
       url: `${BASE}/sources`,
       headers: { Accept: 'application/json' },
+      timeout: 30000,
+      onerror: sourcesFailed,
+      onabort: sourcesFailed,
+      ontimeout: sourcesFailed,
       onload: (r) => {
         let list
         try {
           list = JSON.parse(r.responseText).data
         } catch {
-          return
+          return sourcesFailed()
         }
-        if (r.status !== 200 || !Array.isArray(list)) return
-        known = new Set(list.flatMap(sourceKeys))
+        if (r.status !== 200 || !Array.isArray(list)) return sourcesFailed()
+        fetchingSources = false
+        known = new Map(list.flatMap((s) => sourceKeys(s).map((key) => [key, s.id])))
+        owners = new Set(list.map((s) => s.owner_channel_id).filter(Boolean))
         fetchedAt = Date.now()
-        GM_setValue('sourceCache', { base: PINCHFLAT_BASE, at: fetchedAt, keys: [...known] })
+        GM_setValue('sourceCache', {
+          base: PINCHFLAT_BASE,
+          at: fetchedAt,
+          sources: [...known],
+          owners: [...owners]
+        })
         paintFloat()
         tick()
       }
@@ -380,6 +448,8 @@
   const BG_HOVER = '#3a3a3a'
   const BADGE = '#e62117'
   const GREEN = '#34a853'
+  const PURPLE = '#a855f7'
+  const STATUS_COLOR = { added: GREEN, partial: PURPLE }
   const NS = 'http://www.w3.org/2000/svg'
 
   const iconSvg = (d, size) => {
@@ -404,7 +474,10 @@
     'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z'
   const PLAY = 'M8 5v14l11-7z'
   const CHECK = 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z'
-  const ADDED = 'Already in Pinchflat'
+  const statusLabel = (status, info, fallback) => {
+    if (status === 'added') return 'Already in Pinchflat, click to view'
+    return status === 'partial' ? 'Some content from this channel is in Pinchflat' : fallback
+  }
   const SPRING = 'cubic-bezier(.34,1.56,.64,1)'
 
   const plusSvg = (size) => {
@@ -434,12 +507,12 @@
     return wrap
   }
 
-  const markAdded = (el, added) => {
-    if (el.dataset.pfAdded === String(added)) return
-    el.dataset.pfAdded = String(added)
+  const markStatus = (el, status) => {
+    if (el.dataset.pfStatus === status) return
+    el.dataset.pfStatus = status
     const badge = Q('[data-pf-badge]', el)
-    badge.style.background = added ? GREEN : BADGE
-    badge.firstElementChild.firstElementChild.setAttribute('d', added ? CHECK : PLUS)
+    badge.style.background = STATUS_COLOR[status] || BADGE
+    badge.firstElementChild.firstElementChild.setAttribute('d', status ? CHECK : PLUS)
   }
 
   const makeBtn = (label) => {
@@ -534,15 +607,17 @@
 
   const paintFloat = () => {
     if (!cur) return
-    const added = isAdded(cur.info)
-    const label = added
-      ? ADDED
-      : cur.info.type === 'playlist'
+    const status = statusOf(cur.info)
+    const label = statusLabel(
+      status,
+      cur.info,
+      cur.info.type === 'playlist'
         ? 'Add this entire playlist to Pinchflat'
         : 'Add this video to Pinchflat'
+    )
     fb.title = label
     fb.setAttribute('aria-label', label)
-    markAdded(fb, added)
+    markStatus(fb, status)
   }
 
   const place = (rect) =>
@@ -675,10 +750,10 @@
       if (restoreFocus) toggle.focus()
     }
 
-    const markSeg = (b, d, title, added) => {
-      b.firstElementChild.firstElementChild.setAttribute('d', added ? CHECK : d)
-      b.firstElementChild.style.color = added ? GREEN : ''
-      b.title = added ? ADDED : title
+    const markSeg = (b, d, title, status, info) => {
+      b.firstElementChild.firstElementChild.setAttribute('d', status ? CHECK : d)
+      b.firstElementChild.style.color = STATUS_COLOR[status] || ''
+      b.title = statusLabel(status, info, title)
       b.setAttribute('aria-label', b.title)
     }
 
@@ -718,10 +793,10 @@
       chBtn.style.display = ch ? 'inline-flex' : 'none'
       vdBtn.style.display = vd ? 'inline-flex' : 'none'
       if (!ch && !vd) return
-      const chAdded = isAdded(ch)
-      const vdAdded = isAdded(vd)
-      markSeg(chBtn, PERSON, 'Add this channel to Pinchflat', chAdded)
-      markSeg(vdBtn, PLAY, 'Add this video to Pinchflat', vdAdded)
+      const chStatus = statusOf(ch)
+      const vdStatus = statusOf(vd)
+      markSeg(chBtn, PERSON, 'Add this channel to Pinchflat', chStatus, ch)
+      markSeg(vdBtn, PLAY, 'Add this video to Pinchflat', vdStatus, vd)
       open = true
       root.style.width = BTN + opts.offsetWidth + 'px'
       root.style.borderRadius = BTN / 2 + 'px'
@@ -733,7 +808,7 @@
         c.style.opacity = '1'
         c.style.transform = 'none'
       })
-      spin.style.transform = chAdded || vdAdded ? '' : 'rotate(45deg)'
+      spin.style.transform = chStatus || vdStatus ? '' : 'rotate(45deg)'
       setLabel()
     }
 
@@ -756,7 +831,7 @@
       key: 'watch',
       make: makeWatchCombo,
       get: () => (onWatch() ? watchVideo() || watchChannel() : null),
-      added: () => isAdded(watchVideo()) || isAdded(watchChannel()),
+      status: () => statusOf(watchVideo()) || statusOf(watchChannel()),
       host: () => Q('ytd-watch-metadata h1, #title h1')?.parentElement
     },
     {
@@ -789,7 +864,52 @@
     }
   ]
 
+  const CARD_LINK = 'a[href*="list="],a[href*="/watch?v="],a[href*="/shorts/"],a[href*="/live/"]'
+  let pinned = new Map()
+
+  const pinButton = (card, thumb) => {
+    const b = makeBtn(statusLabel('added'))
+    b.dataset.pfPin = '1'
+    Object.assign(b.style, { position: 'absolute', left: '9px', bottom: '9px', zIndex: '10' })
+    markStatus(b, 'added')
+    b.onclick = (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      send(cardInfo(card))
+    }
+    if (getComputedStyle(thumb).position === 'static') thumb.style.position = 'relative'
+    thumb.append(b)
+    return b
+  }
+
+  const pinAdded = () => {
+    if (document.hidden) return
+    const next = new Map()
+    if (cfg.markAdded && CHAN.test(location.pathname)) {
+      for (const card of document.querySelectorAll(CARD)) {
+        if (Q(CARD, card)) continue
+        const href = Q(CARD_LINK, card)?.getAttribute('href')
+        const thumb = href && Q(THUMB, card)
+        if (!thumb) continue
+        const old = pinned.get(card)
+        if (
+          old?.href === href &&
+          old.known === known &&
+          (!old.button || thumb.contains(old.button))
+        ) {
+          next.set(card, old)
+          continue
+        }
+        const added = statusOf(cardInfo(card)) === 'added'
+        next.set(card, { href, known, button: added ? pinButton(card, thumb) : null })
+      }
+    }
+    for (const [card, old] of pinned) if (next.get(card) !== old) old.button?.remove()
+    pinned = next
+  }
+
   const tick = () => {
+    pinAdded()
     for (const combo of combos) {
       if (!combo.root.isConnected) combos.delete(combo)
     }
@@ -821,11 +941,14 @@
           }
         host.append(b)
       }
-      const added = s.added ? s.added() : isAdded(info)
+      const status = s.status ? s.status() : statusOf(info)
       document.querySelectorAll(`[data-pf-key="${s.key}"]`).forEach((b) => {
         b.style.display = info ? 'inline-flex' : 'none'
-        markAdded(b, added)
-        if (!s.make) b.title = added ? ADDED : s.label
+        markStatus(b, status)
+        if (!s.make) {
+          b.title = statusLabel(status, info, s.label)
+          b.setAttribute('aria-label', b.title)
+        }
       })
     })
   }
@@ -850,6 +973,8 @@
         GM_setValue(key, cfg[key])
         toast(`Pinchflat: ${label} — ${cfg[key] ? 'on' : 'off'}`)
         hide()
+        pinned = new Map()
+        document.querySelectorAll('[data-pf-pin]').forEach((b) => b.remove())
         fetchSources()
         tick()
         if (canRebuildMenu) buildMenu()
