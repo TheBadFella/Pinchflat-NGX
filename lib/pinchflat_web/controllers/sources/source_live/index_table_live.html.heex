@@ -117,11 +117,17 @@
 
           <div :if={@source_type != :videos} id="selected-source-frequency">
             <.button_dropdown
-              text={if @done_action == :frequency, do: "Frequency Changed", else: "Index Frequency"}
-              text_class={if @done_action == :frequency, do: "", else: "max-sm:sr-only"}
+              text={
+                case @done_action do
+                  :frequency -> "Frequency Changed"
+                  :fast_index -> "Fast Indexing Changed"
+                  _ -> "Index Frequency"
+                end
+              }
+              text_class={if @done_action in [:frequency, :fast_index], do: "", else: "max-sm:sr-only"}
               leading_icon="hero-clock"
               aria_label="Index frequency for the selected sources"
-              variant={if @done_action == :frequency, do: "success", else: "outline"}
+              variant={if @done_action in [:frequency, :fast_index], do: "success", else: "outline"}
               size="compact"
               disabled={MapSet.size(@selected_ids) == 0}
             >
@@ -137,6 +143,22 @@
                   {if armed_for?(@armed, {:frequency, to_string(minutes)}, @selected_ids),
                     do: "Use #{label} for #{MapSet.size(@selected_ids)}?",
                     else: label}
+                </button>
+              </:option>
+
+              <:option :for={enabled <- [true, false]} :if={@fast_index_available}>
+                <button
+                  type="button"
+                  phx-click="bulk_fast_index"
+                  phx-value-enabled={to_string(enabled)}
+                  data-armed={to_string(armed_for?(@armed, {:fast_index, enabled}, @selected_ids))}
+                  x-on:click="if ($el.dataset.armed === 'true') dropdownOpen = false"
+                  class={armed_for?(@armed, {:fast_index, enabled}, @selected_ids) && "theme-status-warning"}
+                >
+                  {if enabled, do: "Enable Fast Indexing", else: "Disable Fast Indexing"}
+                  <span :if={armed_for?(@armed, {:fast_index, enabled}, @selected_ids)}>
+                    for {MapSet.size(@selected_ids)}?
+                  </span>
                 </button>
               </:option>
             </.button_dropdown>
