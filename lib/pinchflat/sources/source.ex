@@ -787,7 +787,8 @@ defmodule Pinchflat.Sources.Source do
 
   defp validate_regex(regex) do
     if Pinchflat.Database.postgres?() do
-      Repo.query("SELECT '' ~ $1", [regex], mode: :savepoint)
+      opts = if Repo.in_transaction?(), do: [mode: :savepoint], else: []
+      Repo.query("SELECT '' ~ $1", [regex], opts)
     else
       Repo.query("SELECT regexp_like('', ?)", [regex])
     end
