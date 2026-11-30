@@ -19,6 +19,8 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorkerTest do
   end
 
   test "re-downloads only videos where a resolution closer to the preference is now offered", %{source: source} do
+    Pinchflat.Settings.set(video_codec_preference: "")
+    Pinchflat.Settings.set(audio_codec_preference: "")
     closer_offered = downloaded_item(source, %{video_height: 1080})
     nothing_better = downloaded_item(source, %{video_height: 1080})
     already_at_target = downloaded_item(source, %{video_height: 2160})
@@ -32,9 +34,11 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorkerTest do
       older_download.original_url => [720, 1080]
     }
 
-    expect(YtDlpRunnerMock, :run, 3, fn url, :check_formats, _opts, "%(.{formats})j", _addl ->
-      formats = Enum.map(Map.fetch!(offered, url), &%{"height" => &1, "vcodec" => "avc1.640028"})
-      {:ok, Phoenix.json_library().encode!(%{"formats" => formats})}
+    expect(YtDlpRunnerMock, :run, 3, fn url, :check_formats, opts, "%(.{height,vcodec,acodec,formats})j", _addl ->
+      assert :simulate in opts
+      heights = Map.fetch!(offered, url)
+      formats = Enum.map(heights, &%{"height" => &1, "vcodec" => "avc1.640028"})
+      {:ok, Phoenix.json_library().encode!(%{"formats" => formats, "height" => Enum.max(heights)})}
     end)
 
     perform_job(ResolutionUpgradeWorker, %{id: source.id})
@@ -48,6 +52,36 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorkerTest do
 
     assert Repo.reload!(closer_offered).max_available_height == 1440
     assert Repo.reload!(older_download).video_height == 720
+    assert Repo.reload!(nothing_better).max_available_height == 1080
+  end
+
+  test "uses the selected codec at the same resolution and skips no-op or worse selections", %{source: source} do
+    Pinchflat.Settings.set(video_codec_preference: "vp9,avc,av1")
+    initial_dir = Application.get_env(:pinchflat, :yt_dlp_app_plugin_dir)
+    Application.put_env(:pinchflat, :yt_dlp_app_plugin_dir, Path.expand("docker/yt-dlp-app-plugins"))
+
+    on_exit(fn ->
+      if initial_dir,
+        do: Application.put_env(:pinchflat, :yt_dlp_app_plugin_dir, initial_dir),
+        else: Application.delete_env(:pinchflat, :yt_dlp_app_plugin_dir)
+    end)
+
+    older = downloaded_item(source, %{video_height: 2160, video_codec: "av01.0.08M.08"})
+    already_preferred = downloaded_item(source, %{video_height: 2160, video_codec: "avc1.640028"})
+    not_selected = downloaded_item(source, %{video_height: 2160, video_codec: "vp09.00.51.08"})
+
+    expect(YtDlpRunnerMock, :run, 3, fn _url, :check_formats, opts, "%(.{height,vcodec,acodec,formats})j", _addl ->
+      assert opts[:format_sort] == "res:2160"
+      assert opts[:use_postprocessor] =~ "video=vp9,avc,av1"
+
+      selected = %{"height" => 2160, "vcodec" => "avc1.640028", "acodec" => "mp4a.40.2"}
+      {:ok, Phoenix.json_library().encode!(Map.put(selected, "formats", [selected]))}
+    end)
+
+    assert :ok = perform_job(ResolutionUpgradeWorker, %{id: source.id})
+    assert_enqueued(worker: MediaDownloadWorker, args: %{id: older.id, quality_upgrade?: true})
+    refute_enqueued(worker: MediaDownloadWorker, args: %{id: already_preferred.id})
+    refute_enqueued(worker: MediaDownloadWorker, args: %{id: not_selected.id})
   end
 
   test "keeps a video when its formats cannot be checked", %{source: source} do

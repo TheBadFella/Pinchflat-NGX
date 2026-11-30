@@ -12,6 +12,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   alias Pinchflat.Tasks
   alias Pinchflat.Tasks.Task
   alias Pinchflat.Utils.NumberUtils
+  alias PinchflatWeb.MediaItems.MediaItemHTML
   alias PinchflatWeb.Helpers.JobActionHelpers
   alias PinchflatWeb.Helpers.MediaCleanupHelpers
 
@@ -50,6 +51,24 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
         inputclass="min-h-10 w-full min-w-0 text-sm sm:w-auto"
       />
     </form>
+    """
+  end
+
+  attr :media_item, :map, required: true
+
+  defp download_format(assigns) do
+    assigns =
+      assign(assigns,
+        downloaded: MediaItemHTML.downloaded_format(assigns.media_item),
+        offered: MediaItemHTML.offered_format(assigns.media_item)
+      )
+
+    ~H"""
+    <div :if={@downloaded || @offered} class="mt-1 space-y-0.5 break-words text-xs text-theme-on-surface-muted">
+      <p :if={@downloaded}>Downloaded as {@downloaded}</p>
+
+      <p :if={@offered}>YouTube offered {@offered}</p>
+    </div>
     """
   end
 
@@ -245,6 +264,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                             {media_item.title}
                           </span>
                         </.subtle_link>
+                        <.download_format :if={@media_state == "downloaded"} media_item={media_item} />
                       </div>
                     </div>
                   </div>
@@ -409,7 +429,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                           <span class="block whitespace-normal break-words">{media_item.title}</span>
                         </.subtle_link>
                       </div>
-
+                      <.download_format :if={@media_state == "downloaded"} media_item={media_item} />
                       <.download_failure
                         :if={media_item.last_error}
                         media_item={media_item}
@@ -885,8 +905,10 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   end
 
   defp generate_base_query_for_state(source, "downloaded") do
+    format_fields = [:video_height, :video_codec, :audio_codec, :max_available_height, :available_video_codecs]
+
     MediaQuery.new()
-    |> select(^select_fields())
+    |> select(^(select_fields() ++ format_fields))
     |> where(^dynamic(^MediaQuery.for_source(source) and ^MediaQuery.downloaded()))
   end
 

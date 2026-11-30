@@ -22,6 +22,24 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
     {:ok, source: source}
   end
 
+  test "shows downloaded and offered formats in the Downloads tab", %{conn: conn} do
+    source = source_fixture()
+
+    media_item_fixture(
+      source_id: source.id,
+      video_height: 1080,
+      video_codec: "avc1.640028",
+      audio_codec: "mp4a.40.2",
+      max_available_height: 2160,
+      available_video_codecs: "av01,avc1"
+    )
+
+    {:ok, _view, html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+    assert html =~ "Downloaded as 1080p, avc1 video, mp4a audio"
+    assert html =~ "YouTube offered up to 2160p, video codecs av01, avc1"
+  end
+
   describe "job state refreshes" do
     test "a burst of job changes refreshes at once and then once more", %{conn: conn, source: source} do
       {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
