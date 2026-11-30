@@ -138,6 +138,33 @@ defmodule PinchflatWeb.SourceControllerTest do
     assert html =~ "Every indexed item was published before this source&#39;s download cutoff date"
   end
 
+  describe "channel playlists" do
+    test "lists the playlists for a YouTube channel", %{conn: conn} do
+      url = "https://www.youtube.com/@example"
+      channel_id = "UC" <> String.duplicate("a", 22)
+
+      expect(YtDlpRunnerMock, :run, fn ^url, :get_source_details, _, _, opts ->
+        assert opts[:use_cookies]
+        {:ok, Jason.encode!(%{"channel_id" => channel_id, "playlist_id" => channel_id})}
+      end)
+
+      list_url = "https://www.youtube.com/channel/#{channel_id}/playlists"
+
+      expect(YtDlpRunnerMock, :run, fn ^list_url, :get_playlist_memberships, _, _, opts ->
+        assert opts[:use_cookies]
+        {:ok, Jason.encode!(%{"id" => "PLskip", "title" => "Past streams"})}
+      end)
+
+      response = post(conn, ~p"/sources/channel_playlists", %{url: url, cookies: "when_needed"})
+      assert json_response(response, 200) == %{"playlists" => [%{"id" => "PLskip", "title" => "Past streams"}]}
+    end
+
+    test "rejects non-YouTube channel URLs before running yt-dlp", %{conn: conn} do
+      response = post(conn, ~p"/sources/channel_playlists", %{url: "https://example.com/channel/demo"})
+      assert %{"error" => _} = json_response(response, 422)
+    end
+  end
+
   describe "index" do
     # Most of the tests are in `index_table_list_test.exs`
     test "returns 200", %{conn: conn} do

@@ -80,6 +80,7 @@ defmodule PinchflatWeb.Router do
 
     post "/sources/cookies/upload", Sources.SourceController, :upload_cookies
     post "/sources/cookies/save", Sources.SourceController, :save_cookies
+    post "/sources/channel_playlists", Sources.SourceController, :channel_playlists
     post "/sources/title_filter/test", Sources.SourceController, :test_title_filter
     get "/sources/title_filters", Sources.SourceController, :list_title_filters
     post "/sources/title_filters", Sources.SourceController, :create_title_filter

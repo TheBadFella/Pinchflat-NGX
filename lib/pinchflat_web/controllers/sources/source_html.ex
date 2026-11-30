@@ -1364,8 +1364,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   defp collection_filter_fields(source) do
     [
-      field("Title filter", source.title_filter_regex, "Only media whose title matches this regex is downloaded",
+      field("Title filter", source.title_filter_regex, "A match in either configured text filter qualifies",
         type: :code
+      ),
+      field("Description filter", source.description_filter_regex, "Matches the video description", type: :code),
+      field(
+        "Excluded playlists",
+        Enum.join(source.excluded_playlist_ids, ", "),
+        "Automatic downloads skip matching playlist members after a full index"
       ),
       field(
         "Minimum duration",

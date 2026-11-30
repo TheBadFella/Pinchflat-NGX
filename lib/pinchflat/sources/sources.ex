@@ -2087,10 +2087,14 @@ defmodule Pinchflat.Sources do
         {%{enabled: false}, _} ->
           DownloadingHelpers.dequeue_pending_download_tasks(source)
 
+        {%{excluded_playlist_ids: []}, %{enabled: true, download_media: true}} ->
+          DownloadingHelpers.enqueue_pending_download_tasks(source)
+
         # A relaxed or cleared cutoff or filter can make indexed media eligible again.
         {changes, %{enabled: true, download_media: true}}
         when is_map_key(changes, :download_cutoff_date) or is_map_key(changes, :download_cutoff_days) or
-               is_map_key(changes, :title_filter_regex) or is_map_key(changes, :min_duration_seconds) or
+               is_map_key(changes, :title_filter_regex) or is_map_key(changes, :description_filter_regex) or
+               is_map_key(changes, :min_duration_seconds) or
                is_map_key(changes, :max_duration_seconds) ->
           DownloadingHelpers.enqueue_pending_download_tasks(source)
 
@@ -2180,6 +2184,12 @@ defmodule Pinchflat.Sources do
     applied_changes = Ecto.Changeset.apply_changes(changeset)
 
     case {current_changes, applied_changes} do
+      {%{playlist_exclusions_synced: false}, %{enabled: true}} ->
+        SlowIndexingHelpers.kickoff_indexing_task(source, %{force: true})
+
+      {%{enabled: true}, %{playlist_exclusions_synced: false}} ->
+        SlowIndexingHelpers.kickoff_indexing_task(source, %{force: true})
+
       # Widening the index cutoff further into the past means videos that were
       # previously out of range are now in range, so we need to re-crawl. This
       # must be a *forced* index: a normal scheduled index builds a

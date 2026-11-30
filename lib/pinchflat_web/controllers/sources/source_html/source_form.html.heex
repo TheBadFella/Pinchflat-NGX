@@ -27,7 +27,7 @@
         const policy = days === 0 ? 'No age-based cleanup' : days + (days === 1 ? ' day' : ' days');
         return policy + ' (' + origin + ')';
       },
-      sourceUrl: '',
+      sourceUrl: #{Jason.encode!(f[:original_url].value || "")},
       sourceType: '#{Ecto.Changeset.get_field(@changeset, :source_type, :automatic)}',
       isNewSource: #{@new_source == true},
       collectionType: '#{Ecto.Changeset.get_field(@changeset, :collection_type)}',
@@ -702,7 +702,111 @@
               help="Channel sources only. Writes an .m3u file for each of the channel's playlists in the folder that holds this source's downloads, listing its downloaded videos in playlist order. A video in several playlists is listed in each. Files are updated after each index and download, and removed when this is turned off."
             />
           </section>
+
+          <section
+            id="source-playlist-exclusions"
+            class="mt-5"
+            x-cloak
+            x-show="collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)"
+            data-setting
+            data-setting-keywords="exclude skip channel playlists"
+            x-effect="resetPlaylists(sourceUrl.trim())"
+            x-data={"""
+            {
+              selectedPlaylists: #{Phoenix.json_library().encode!(f[:excluded_playlist_ids].value || [])},
+              channelPlaylists: [],
+              playlistUrl: #{Phoenix.json_library().encode!(f[:original_url].value || "")},
+              playlistMessage: '',
+              loadingPlaylists: false,
+              async loadChannelPlaylists() {
+                const url = this.sourceUrl.trim()
+                this.loadingPlaylists = true
+                this.playlistMessage = ''
+                try {
+                  const response = await fetch('#{~p"/sources/channel_playlists"}', {
+                    method: 'POST',
+                    headers: {
+                      'content-type': 'application/json',
+                      'x-csrf-token': document.querySelector('meta[name=csrf-token]').content
+                    },
+                    body: JSON.stringify({
+                      url,
+                      cookies: this.$el.closest('form')?.elements.namedItem('source[cookie_behaviour]')?.value
+                    })
+                  })
+                  const body = await response.json()
+                  if (url !== this.sourceUrl.trim()) return
+                  if (!response.ok) throw new Error(body.error)
+                  this.channelPlaylists = body.playlists
+                  if (body.playlists.length === 0) this.playlistMessage = 'No playlists found.'
+                } catch (error) {
+                  if (url === this.sourceUrl.trim()) this.playlistMessage = error.message || 'Could not list playlists.'
+                } finally {
+                  this.loadingPlaylists = false
+                }
+              },
+              resetPlaylists(url) {
+                if (url === this.playlistUrl.trim()) return
+                this.playlistUrl = url
+                this.selectedPlaylists = []
+                this.channelPlaylists = []
+                this.playlistMessage = ''
+              },
+              playlistChoices() {
+                const available = new Set(this.channelPlaylists.map(playlist => playlist.id))
+                const saved = this.selectedPlaylists.filter(id => !available.has(id)).map(id => ({id, title: id}))
+                return [...saved, ...this.channelPlaylists]
+              },
+              togglePlaylist(id, checked) {
+                this.selectedPlaylists = checked
+                  ? [...new Set([...this.selectedPlaylists, id])]
+                  : this.selectedPlaylists.filter(selected => selected !== id)
+              }
+            }
+            """}
+          >
+            <p class="text-sm font-medium text-theme-on-surface">Exclude channel playlists</p>
+
+            <p class="my-2 text-sm text-theme-on-surface-muted">
+              Skip automatic downloads for videos in the selected playlists. Membership updates on a full index.
+              Fast indexing can download a new video before it appears in a playlist. Existing files are kept.
+            </p>
+
+            <.button
+              type="button"
+              variant="secondary"
+              x-on:click="loadChannelPlaylists()"
+              x-bind:disabled="loadingPlaylists || !sourceUrl.trim()"
+            >
+              <span x-text="loadingPlaylists ? 'Loading playlists…' : 'Load channel playlists'"></span>
+            </.button>
+
+            <p class="mt-2 text-sm text-theme-on-surface-muted" role="status" x-text="playlistMessage"></p>
+
+            <fieldset
+              aria-label="Playlists to exclude"
+              x-bind:disabled="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist))"
+              class="mt-2 max-h-72 min-w-0 overflow-y-auto"
+            >
+              <input type="hidden" name={f[:excluded_playlist_ids].name <> "[]"} value="" />
+              <template x-for="playlist in playlistChoices()" x-bind:key="playlist.id">
+                <label class="flex min-h-11 items-center gap-2 py-1 text-sm">
+                  <input
+                    type="checkbox"
+                    class="h-4 w-4 shrink-0 accent-theme-primary"
+                    name={f[:excluded_playlist_ids].name <> "[]"}
+                    x-bind:value="playlist.id"
+                    x-bind:checked="selectedPlaylists.includes(playlist.id)"
+                    x-on:change="togglePlaylist(playlist.id, $event.target.checked)"
+                  /> <span class="break-all" x-text="playlist.title"></span>
+                </label>
+              </template>
+            </fieldset>
+
+            <.error :for={error <- f[:excluded_playlist_ids].errors}>{translate_error(error)}</.error>
+          </section>
         </section>
+
         <section
           id="source-cleanup"
           data-setting-group
@@ -972,6 +1076,26 @@
           <h3 class="text-2xl text-theme-on-surface">Advanced Options</h3>
 
           <p class="mt-2 text-sm text-theme-on-surface-muted">Tread carefully</p>
+
+          <fieldset
+            id="source-description-filter"
+            x-cloak
+            x-show="!isVideoSource"
+            x-bind:disabled="isVideoSource"
+            x-bind:data-setting-inapplicable="isVideoSource ? 'true' : false"
+            x-effect="isVideoSource; $nextTick(() => filterSettings && filterSettings())"
+            class="min-w-0 border-0 p-0 m-0"
+          >
+            <section data-setting data-setting-keywords="description filter regex pattern">
+              <.input
+                field={f[:description_filter_regex]}
+                type="text"
+                inputclass="font-mono"
+                label="Description Filter Regex"
+                help="Match text in the video description. If you set both filters, a match in either the title or the description qualifies. Leave blank to skip this filter."
+              />
+            </section>
+          </fieldset>
 
           <fieldset
             id="source-title-filter"
@@ -1287,7 +1411,7 @@
                       <div x-show="tested && !error && group.results.length > 0" class="mt-4">
                         <p class="text-sm font-medium text-theme-on-surface">
                           <span x-text="group.label"></span>:
-                          <span x-text="matched(group.results) + ' of ' + group.results.length + ' would download'"></span>
+                          <span x-text="matched(group.results) + ' of ' + group.results.length + ' match the title filter'"></span>
                         </p>
                         <ul class="mt-2 space-y-1 text-sm">
                           <template x-for="result in group.results">

@@ -245,10 +245,34 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       assert html =~ short.title
       refute html =~ video.title
       refute html =~ prevented_short.title
-      assert has_element?(excluded, "#excluded-explanation", "shorts or")
+      assert has_element?(excluded, "#excluded-explanation", "Excluded items stay indexed")
 
       {:ok, pending, _} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "pending"})
       refute render(pending) =~ short.title
+    end
+
+    test "shows and sorts exclusion reasons from the current rules", %{conn: conn} do
+      title_source = source_fixture(title_filter_regex: "^Match")
+      cutoff_source = source_fixture(download_cutoff_date: ~D[2026-11-04])
+
+      media_item_fixture(source_id: title_source.id, title: "Excluded title", media_filepath: nil)
+
+      media_item_fixture(
+        source_id: cutoff_source.id,
+        title: "Older than cutoff",
+        media_filepath: nil,
+        uploaded_at: ~U[2026-11-01 12:00:00Z]
+      )
+
+      {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "excluded"})
+      assert has_element?(view, "article", "Title filter")
+      assert has_element?(view, "article", "Publication date 2026-11-01 falls before the download cutoff")
+      assert has_element?(view, "article", "2026-11-04")
+
+      view |> element("#sort-exclusion-reason") |> render_click()
+      assert has_element?(view, "tbody tr:first-child", "Older than cutoff")
+      view |> element("#sort-exclusion-reason") |> render_click()
+      assert has_element?(view, "tbody tr:first-child", "Excluded title")
     end
 
     test "groups sources by their latest indexed item before paginating", %{conn: conn} do

@@ -603,7 +603,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       media_profile.livestream_behaviour == :only && !media_item.livestream ->
         :format_or_profile_mismatch
 
-      is_binary(source.title_filter_regex) ->
+      is_binary(source.title_filter_regex) or is_binary(source.description_filter_regex) ->
         :format_or_profile_mismatch
 
       true ->
