@@ -30,12 +30,4 @@ defmodule Pinchflat.Downloading.FormatDetailsTest do
     assert %{video_height: nil, video_codec: nil, audio_codec: "opus", max_available_height: nil} =
              FormatDetails.from_info(info)
   end
-
-  test "picks the tallest offered height within the target" do
-    assert FormatDetails.best_height_within(@formats, 4320) == 2160
-    # A 4K preference on a video offering 1440p at most still finds 1440p.
-    assert FormatDetails.best_height_within(Enum.drop(@formats, 1), 2160) == 1440
-    assert FormatDetails.best_height_within(@formats, 1080) == 1080
-    assert FormatDetails.best_height_within(@formats, 480) == nil
-  end
 end

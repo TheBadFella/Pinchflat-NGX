@@ -24,20 +24,6 @@ defmodule Pinchflat.Downloading.FormatDetails do
 
   def from_info(_info), do: %{}
 
-  @doc """
-  Returns the tallest height offered that does not exceed `target_height`,
-  which is the height yt-dlp's `res:` sort picks, or nil if none is offered.
-
-  Returns integer() | nil
-  """
-  def best_height_within(formats, target_height) when is_integer(target_height) do
-    formats
-    |> video_formats()
-    |> Enum.map(& &1.height)
-    |> Enum.filter(&(&1 <= target_height))
-    |> Enum.max(fn -> nil end)
-  end
-
   defp video_formats(formats) when is_list(formats) do
     Enum.flat_map(formats, fn
       %{"height" => height} = format ->

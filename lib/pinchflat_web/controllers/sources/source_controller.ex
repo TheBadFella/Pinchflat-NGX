@@ -728,7 +728,7 @@ defmodule PinchflatWeb.Sources.SourceController do
       conn,
       params,
       id,
-      "Checking downloaded videos for a resolution closer to the media profile's preference.",
+      "Checking downloaded videos for a closer match to your preferred resolution and codecs.",
       &SourceActions.kickoff(:upgrade_resolution, &1)
     )
   end

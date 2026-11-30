@@ -1,7 +1,7 @@
 defmodule Pinchflat.Sources.SourceActions do
   @moduledoc """
   Queues a source page's background actions (Download Pending, Redownload Existing,
-  Upgrade Resolution, Force Index, Refresh Metadata and Sync Files on Disk) for several sources at once,
+  Upgrade Video Quality, Force Index, Refresh Metadata and Sync Files on Disk) for several sources at once,
   and starts, pauses or stops one source's downloads.
   """
 
@@ -21,7 +21,7 @@ defmodule Pinchflat.Sources.SourceActions do
   @jobs [
     {:download_pending, "Download Pending"},
     {:redownload_existing, "Redownload Existing"},
-    {:upgrade_resolution, "Upgrade Resolution"},
+    {:upgrade_resolution, "Upgrade Video Quality"},
     {:force_index, "Force Index"},
     {:refresh_metadata, "Refresh Metadata"},
     {:sync_files, "Sync Files on Disk"}
@@ -43,7 +43,7 @@ defmodule Pinchflat.Sources.SourceActions do
   @doc """
   Queues `action` for each selected source, using the same jobs as the source page.
   The selection is checked like the other bulk actions (see `Sources.get_selected_sources/2`).
-  Download Pending, Redownload Existing and Upgrade Resolution skip sources with Download Media off, which is
+  Download Pending, Redownload Existing and Upgrade Video Quality skip sources with Download Media off, which is
   when the source page hides them.
 
   Returns {:ok, %{sources: integer(), queued: integer(), duplicates: integer(), failed: integer(),
