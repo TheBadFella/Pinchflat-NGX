@@ -330,15 +330,13 @@
             x-bind:disabled="isVideoSource"
             class="min-w-0 border-0 p-0 m-0"
           >
-            <section x-data={"{ fastIndexingEnabled: #{Ecto.Changeset.get_field(@changeset, :fast_index, false)} }"}>
+            <section>
               <.input
                 field={f[:index_frequency_minutes]}
                 options={friendly_index_frequencies()}
                 type="select"
-                label="Index Frequency"
-                x-bind:disabled="isVideoSource || fastIndexingEnabled == true"
-                x-init="$watch('fastIndexingEnabled', v => v && ($el.value = 30 * 24 * 60, $el.dispatchEvent(new Event('change', { bubbles: true }))))"
-                help="Indexing is the process of checking for media to download. For best results, set this to the longest delay you can tolerate for this source"
+                label="Full Index Frequency"
+                help="How often Pinchflat-ngx reads the entire channel or playlist, including when Fast Indexing is on."
               />
               <div phx-click={show_modal("upgrade-modal")}>
                 <.input
@@ -346,8 +344,7 @@
                   type="toggle"
                   label="Use Fast Indexing"
                   label_suffix="(pro)"
-                  help="Not recommended for playlists. Single video sources always disable this option. Overrides 'Index Frequency'. Read 'What is fast indexing?' below before turning this on."
-                  x-model="fastIndexingEnabled"
+                  help="Checks for new channel uploads every 10 minutes. Read 'What is fast indexing?' below before turning this on."
                 />
               </div>
               <.form_disclosure title="What is fast indexing?" data-setting>

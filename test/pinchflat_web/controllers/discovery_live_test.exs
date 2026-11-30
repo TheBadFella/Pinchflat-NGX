@@ -68,6 +68,32 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
     refute has_element?(view, "#dismissed-#{suggestion.external_channel_id}")
   end
 
+  test "loads another page and keeps blocked channels out of the results", %{conn: conn} do
+    suggestions =
+      for i <- 1..14 do
+        channel_id = "UC" <> String.pad_leading(Integer.to_string(i), 22, "0")
+        suggestion_fixture(%{external_channel_id: channel_id, score: 100 - i})
+      end
+
+    [first | _tail] = suggestions
+    last = List.last(suggestions)
+    {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
+    assert has_element?(view, ~s([data-suggestion-count="12"]))
+
+    view |> element("#dismiss-suggestion-#{first.external_channel_id}") |> render_click()
+    assert has_element?(view, "#discovery-dismissed-heading", "Blocked channels")
+    assert has_element?(view, ~s([data-suggestion-count="12"]))
+    refute has_element?(view, "#discovery-suggestion-#{first.external_channel_id}")
+
+    view |> element("#discovery-load-more") |> render_click()
+    assert has_element?(view, "#discovery-suggestion-#{last.external_channel_id}")
+    assert has_element?(view, ~s([data-suggestion-count="13"]))
+    view |> element("#discovery-load-more") |> render_click()
+    assert has_element?(view, ~s(#discovery-load-more[disabled]))
+    assert_enqueued(worker: Pinchflat.Discovery.Worker, args: %{"manual" => true})
+    refute has_element?(view, "#discovery-suggestion-#{first.external_channel_id}")
+  end
+
   test "accepting a suggestion redirects to a channel source form", %{conn: conn} do
     original_url = "https://www.youtube.com/channel/#{@channel_id}"
     suggestion = suggestion_fixture(%{canonical_url: original_url})

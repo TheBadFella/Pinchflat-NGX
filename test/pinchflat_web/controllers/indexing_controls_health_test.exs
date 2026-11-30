@@ -9,14 +9,15 @@ defmodule PinchflatWeb.IndexingControlsHealthTest do
     :ok
   end
 
-  test "new, edit and clone bind the native checkbox and not obsolete enabled state", %{conn: conn} do
+  test "new, edit and clone expose the full index interval alongside the fast toggle", %{conn: conn} do
     source = source_fixture(%{fast_index: true, download_subdirectory: "Saved/Owned"})
 
     for path <- ["/sources/new", "/sources/#{source.id}/edit", "/sources/new?template_id=#{source.id}"] do
       html = conn |> recycle() |> get(path) |> html_response(200)
-      assert html =~ ~s(x-model="fastIndexingEnabled")
-      assert html =~ "fastIndexingEnabled:"
-      refute html =~ "fastIndexingEnabled = enabled"
+      inputs = Regex.scan(~r/<input\b[^>]*>/, html) |> List.flatten()
+      assert Enum.any?(inputs, &(&1 =~ ~s(type="checkbox") and &1 =~ ~s(name="source[fast_index]")))
+      assert html =~ "Full Index Frequency"
+      refute html =~ ~s(x-bind:disabled="fastIndexingEnabled")
     end
   end
 

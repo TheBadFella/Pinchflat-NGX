@@ -712,21 +712,40 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert render_element(view, "#source-indexing-#{source.id}") =~ "6 Hours"
     end
 
-    test "leaves the index frequency read-only with fast indexing or for a single video", %{conn: conn} do
+    test "changes the full interval with fast indexing and skips single videos", %{conn: conn} do
       fast = source_fixture(custom_name: "Fast", fast_index: true)
       video = source_fixture(custom_name: "Video", collection_type: :video, index_frequency_minutes: 0)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
-      refute has_element?(view, ~s(button[phx-click="set_source_index_frequency"][phx-value-id="#{fast.id}"]))
+      assert has_element?(view, ~s(button[phx-click="set_source_index_frequency"][phx-value-id="#{fast.id}"]))
 
       render_hook(view, "set_source_index_frequency", %{"id" => to_string(fast.id), "minutes" => "360"})
-      assert Repo.reload!(fast).index_frequency_minutes == fast.index_frequency_minutes
+      assert %{index_frequency_minutes: 360, fast_index: true} = Repo.reload!(fast)
 
       session = Map.put(create_session(), "source_type", "videos")
       {:ok, videos, _html} = live_isolated(conn, IndexTableLive, session: session)
       refute has_element?(videos, ~s(button[phx-click="set_source_index_frequency"]))
       render_hook(videos, "set_source_index_frequency", %{"id" => to_string(video.id), "minutes" => "60"})
       assert Repo.reload!(video).index_frequency_minutes == 0
+    end
+
+    test "bulk-enables fast indexing without changing the full index interval", %{conn: conn} do
+      Pinchflat.Settings.set(pro_enabled: true)
+      source = source_fixture(index_frequency_minutes: 360, fast_index: false)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      render_click(view, "toggle_select_all")
+
+      option = ~s(button[phx-click="bulk_fast_index"][phx-value-enabled="true"])
+      view |> element(option) |> render_click()
+      assert has_element?(view, ~s(#{option}[data-armed="true"]))
+      refute Repo.reload!(source).fast_index
+
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert %{fast_index: true, index_frequency_minutes: 360} = Repo.reload!(source)
+      assert has_element?(view, "#selected-source-frequency button", "Fast Indexing Changed")
     end
 
     test "leaves index frequency and the download cutoff off the Individual Videos tab", %{conn: conn} do
@@ -1242,8 +1261,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       view |> element(option) |> render_click()
 
       assert Repo.reload!(daily).index_frequency_minutes == 360
-      assert Repo.reload!(fast).index_frequency_minutes == 30 * 24 * 60
-      assert render(view) =~ "Index frequency changed for 1 source. 1 with fast indexing or a single video"
+      assert %{index_frequency_minutes: 360, fast_index: true} = Repo.reload!(fast)
+      assert render(view) =~ "with a full index every 6 hours"
     end
   end
 

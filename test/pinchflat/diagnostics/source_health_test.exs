@@ -126,7 +126,7 @@ defmodule Pinchflat.Diagnostics.SourceHealthTest do
     assert before == {Repo.all(Pinchflat.Sources.Source), Repo.all(Oban.Job), Repo.all(Task)}
   end
 
-  test "ordinary partial updates retain frequency rules and single-video restrictions" do
+  test "ordinary partial updates retain the schedule and allow an explicit full index interval" do
     saved = source_fixture(%{fast_index: true, index_frequency_minutes: 43_200})
     assert Ecto.Changeset.get_field(Sources.change_source(saved, %{custom_name: "Renamed"}), :fast_index)
 
@@ -134,13 +134,14 @@ defmodule Pinchflat.Diagnostics.SourceHealthTest do
     assert unchanged.fast_index
     assert unchanged.index_frequency_minutes == 43_200
 
-    {:ok, normalized} =
+    {:ok, fast_source} =
       Sources.update_source(unchanged, %{fast_index: true, index_frequency_minutes: 60}, run_post_commit_tasks: false)
 
-    assert normalized.index_frequency_minutes == 43_200
+    assert fast_source.index_frequency_minutes == 60
+    assert fast_source.fast_index
 
     {:ok, normal} =
-      Sources.update_source(normalized, %{fast_index: false, index_frequency_minutes: 180},
+      Sources.update_source(fast_source, %{fast_index: false, index_frequency_minutes: 180},
         run_post_commit_tasks: false
       )
 

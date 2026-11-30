@@ -504,12 +504,6 @@ defmodule Pinchflat.Sources.Source do
   def source_type_options, do: @source_type_options
 
   @doc false
-  def index_frequency_when_fast_indexing do
-    # 30 days in minutes
-    60 * 24 * 30
-  end
-
-  @doc false
   def fast_index_frequency do
     # minutes
     10

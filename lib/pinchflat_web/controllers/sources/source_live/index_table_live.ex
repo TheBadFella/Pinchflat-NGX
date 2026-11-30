@@ -46,8 +46,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
 
   Returns `{short_label, full_label}`.
   """
-  def index_frequency_labels(%{fast_index: true}),
-    do: {"10 Min", "Fast indexing checks for new uploads every 10 minutes, with a full index monthly"}
+  def index_frequency_labels(%{fast_index: true, index_frequency_minutes: minutes}) do
+    full_index =
+      if minutes > 0,
+        do: "a full index every #{index_frequency_phrase(minutes)}",
+        else: "a full index when the source is added"
+
+    {"10 Min", "Fast indexing checks for new uploads every 10 minutes, with #{full_index}"}
+  end
 
   def index_frequency_labels(%{index_frequency_minutes: minutes}) when is_integer(minutes) and minutes > 0 do
     short =
@@ -408,7 +414,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
       tooltip={"#{@full}."}
       tooltip_position="top"
       tooltip_class="text-center"
-      class={"w-fit #{@class}"}
+      class={"w-fit #{@class} [&:has(button[aria-expanded=true])_[role=tooltip]]:hidden!"}
       chevron_class={@chevron_class}
     >
       <:trigger>
@@ -440,8 +446,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
     """
   end
 
-  # Fast indexing fixes the full index at monthly, and individual videos are only indexed once.
-  defp index_frequency_locked?(%{fast_index: true}), do: true
+  # Individual video sources only run one index.
   defp index_frequency_locked?(%{collection_type: :video}), do: true
   defp index_frequency_locked?(_source), do: false
 
@@ -699,6 +704,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
           notice: nil,
           armed: nil,
           done_action: nil,
+          fast_index_available: Pinchflat.Settings.get!(:pro_enabled),
           delete_ids: [],
           delete_names: [],
           job_running: nil,
@@ -860,6 +866,12 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
   def handle_event("bulk_frequency", %{"minutes" => minutes}, socket) do
     if minutes in Enum.map(SourceHTML.friendly_index_frequencies(), fn {_label, value} -> to_string(value) end),
       do: bulk_click(socket, {:frequency, minutes}),
+      else: {:noreply, socket}
+  end
+
+  def handle_event("bulk_fast_index", %{"enabled" => enabled}, socket) when enabled in ["true", "false"] do
+    if Pinchflat.Settings.get!(:pro_enabled),
+      do: bulk_click(socket, {:fast_index, enabled == "true"}),
       else: {:noreply, socket}
   end
 
@@ -1134,30 +1146,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
   end
 
   defp run_bulk_action(socket, {:frequency, minutes}, ids) do
-    case Sources.set_selected_sources_index_frequency(ids, String.to_integer(minutes)) do
-      {:ok, %{updated: updated, skipped: skipped}} ->
-        Process.send_after(self(), {:clear_done, :frequency}, @bulk_done_ms)
-        socket = socket |> assign(:done_action, :frequency) |> set_sources()
+    result = Sources.set_selected_sources_index_frequency(ids, String.to_integer(minutes))
+    respond_to_bulk_indexing(socket, result, :frequency, "Index frequency changed")
+  end
 
-        if skipped > 0 do
-          noun = if updated == 1, do: "source", else: "sources"
-
-          notice =
-            {:success,
-             "Index frequency changed for #{updated} #{noun}. #{skipped} with fast indexing or a single video " <>
-               "kept their fixed schedule."}
-
-          {:noreply, put_notice(socket, notice)}
-        else
-          {:noreply, socket}
-        end
-
-      {:error, _reason} ->
-        notice =
-          {:error, "Nothing changed. Refresh and select up to #{Sources.selection_limit()} available sources."}
-
-        {:noreply, put_notice(socket, notice)}
-    end
+  defp run_bulk_action(socket, {:fast_index, enabled}, ids) do
+    result = Sources.set_selected_sources_fast_index(ids, enabled)
+    label = if enabled, do: "Fast Indexing enabled", else: "Fast Indexing disabled"
+    respond_to_bulk_indexing(socket, result, :fast_index, label)
   end
 
   defp run_bulk_action(socket, action, ids) do
@@ -1175,6 +1171,30 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
       {:ok, _sources} ->
         Process.send_after(self(), {:clear_done, done}, @bulk_done_ms)
         {:noreply, socket |> assign(:done_action, done) |> set_sources()}
+
+      {:error, _reason} ->
+        notice =
+          {:error, "Nothing changed. Refresh and select up to #{Sources.selection_limit()} available sources."}
+
+        {:noreply, put_notice(socket, notice)}
+    end
+  end
+
+  defp respond_to_bulk_indexing(socket, result, action, label) do
+    case result do
+      {:ok, %{updated: updated, skipped: skipped}} ->
+        Process.send_after(self(), {:clear_done, action}, @bulk_done_ms)
+        socket = socket |> assign(:done_action, action) |> set_sources()
+
+        if skipped > 0 do
+          noun = if updated == 1, do: "source", else: "sources"
+
+          notice = {:success, "#{label} for #{updated} #{noun}. #{skipped} single-video sources kept their schedule."}
+
+          {:noreply, put_notice(socket, notice)}
+        else
+          {:noreply, socket}
+        end
 
       {:error, _reason} ->
         notice =

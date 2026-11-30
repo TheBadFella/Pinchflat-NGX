@@ -163,19 +163,33 @@ defmodule Pinchflat.Sources do
   end
 
   @doc """
-  Sets how often up to #{@selection_limit} selected sources are indexed. Sources with fast
-  indexing, and single videos, keep their fixed schedule and are counted as skipped.
+  Sets the full-index interval for up to #{@selection_limit} selected sources.
+  Single video sources keep their fixed schedule and are counted as skipped.
 
   Returns {:ok, %{updated: integer(), skipped: integer()}} | {:error, term()}
   """
   def set_selected_sources_index_frequency(ids, minutes) when is_integer(minutes) do
+    update_selected_collection_indexing(ids, %{index_frequency_minutes: minutes})
+  end
+
+  @doc """
+  Turns fast indexing on or off for selected channels and playlists.
+  Single-video sources are skipped.
+
+  Returns {:ok, %{updated: integer(), skipped: integer()}} | {:error, term()}
+  """
+  def set_selected_sources_fast_index(ids, enabled) when is_boolean(enabled) do
+    update_selected_collection_indexing(ids, %{fast_index: enabled})
+  end
+
+  defp update_selected_collection_indexing(ids, attrs) do
     Repo.transaction(fn ->
       case get_selected_sources(ids, lock: true) do
         {:ok, sources} ->
-          {fixed, changeable} = Enum.split_with(sources, &(&1.fast_index or &1.collection_type == :video))
+          {fixed, changeable} = Enum.split_with(sources, &(&1.collection_type == :video))
 
           Enum.each(changeable, fn source ->
-            case update_source(source, %{index_frequency_minutes: minutes}) do
+            case update_source(source, attrs) do
               {:ok, _updated} -> :ok
               {:error, changeset} -> Repo.rollback(changeset)
             end
@@ -934,7 +948,7 @@ defmodule Pinchflat.Sources do
       %Ecto.Changeset{valid?: true} ->
         %Source{}
         |> maybe_change_source_from_url(attrs)
-        |> maybe_change_indexing_frequency()
+        |> maybe_disable_recurring_indexing_for_single_video()
         |> maybe_enable_manual_selection(opts)
         |> commit_and_handle_tasks(opts)
 
@@ -1022,7 +1036,7 @@ defmodule Pinchflat.Sources do
       %Ecto.Changeset{valid?: true} ->
         source
         |> maybe_change_source_from_url(attrs)
-        |> maybe_change_indexing_frequency()
+        |> maybe_disable_recurring_indexing_for_single_video()
         |> maybe_change_source_directory_paths()
         |> commit_and_handle_tasks(opts)
 
@@ -1453,12 +1467,6 @@ defmodule Pinchflat.Sources do
   defp source_type_label(:playlist), do: "Playlist"
   defp source_type_label(:video), do: "Video"
 
-  defp maybe_change_indexing_frequency(changeset) do
-    changeset
-    |> maybe_disable_recurring_indexing_for_single_video()
-    |> maybe_change_fast_index_frequency()
-  end
-
   defp maybe_change_source_directory_paths(
          %{
            data: %{__meta__: %{state: :loaded}, series_directory: old_series_directory},
@@ -1573,20 +1581,6 @@ defmodule Pinchflat.Sources do
       changeset
       |> Ecto.Changeset.put_change(:fast_index, false)
       |> Ecto.Changeset.put_change(:index_frequency_minutes, 0)
-    else
-      changeset
-    end
-  end
-
-  defp maybe_change_fast_index_frequency(changeset) do
-    fast_index = Ecto.Changeset.get_field(changeset, :fast_index)
-
-    if fast_index do
-      Ecto.Changeset.put_change(
-        changeset,
-        :index_frequency_minutes,
-        Source.index_frequency_when_fast_indexing()
-      )
     else
       changeset
     end

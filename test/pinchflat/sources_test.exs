@@ -794,19 +794,19 @@ defmodule Pinchflat.SourcesTest do
       assert_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
     end
 
-    test "fast_index forces the index frequency to be a default value" do
+    test "fast indexing preserves the requested full-index interval" do
       expect(YtDlpRunnerMock, :run, &channel_mock/5)
 
       valid_attrs = %{
         media_profile_id: media_profile_fixture().id,
         original_url: "https://www.youtube.com/channel/abc123",
         fast_index: true,
-        index_frequency_minutes: 0
+        index_frequency_minutes: 360
       }
 
-      assert {:ok, %Source{} = source} = Sources.create_source(valid_attrs)
-
-      assert source.index_frequency_minutes == Source.index_frequency_when_fast_indexing()
+      assert {:ok, %Source{index_frequency_minutes: 360} = source} = Sources.create_source(valid_attrs)
+      assert_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
+      assert_enqueued(worker: FastIndexingWorker, args: %{"id" => source.id})
     end
 
     test "disabling fast index will not change the index frequency" do
@@ -1336,13 +1336,19 @@ defmodule Pinchflat.SourcesTest do
       refute_enqueued(worker: FastIndexingWorker)
     end
 
-    test "fast_index forces the index frequency to be a default value" do
-      source = source_fixture(%{fast_index: true})
-      update_attrs = %{index_frequency_minutes: 0}
+    test "fast indexing preserves the requested full-index interval" do
+      source = source_fixture(%{fast_index: true, index_frequency_minutes: 43_200})
+      {:ok, fast_job} = Oban.insert(FastIndexingWorker.new(%{"id" => source.id}))
+      task_fixture(source_id: source.id, job_id: fast_job.id)
+      {:ok, full_job} = Oban.insert(MediaCollectionIndexingWorker.new(%{"id" => source.id}))
+      task_fixture(source_id: source.id, job_id: full_job.id)
 
-      assert {:ok, source} = Sources.update_source(source, update_attrs)
+      assert {:ok, %{index_frequency_minutes: 360, fast_index: true}} =
+               Sources.update_source(source, %{index_frequency_minutes: 360})
 
-      assert source.index_frequency_minutes == Source.index_frequency_when_fast_indexing()
+      assert Oban.Job |> Repo.get!(fast_job.id) |> Map.fetch!(:state) == "available"
+      assert [replacement] = all_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
+      assert replacement.id != full_job.id
     end
 
     test "disabling fast index will not change the index frequency" do
