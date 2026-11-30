@@ -21,6 +21,7 @@
 // @grant        GM_unregisterMenuCommand
 // @connect      __PINCHFLAT_HOST__
 // @run-at       document-idle
+// @noframes
 // ==/UserScript==
 //
 // PINCHFLAT_BASE, @match and @connect are set by your Pinchflat-ngx instance when you install from its hosted URL.
@@ -207,7 +208,7 @@
 
   const isUpcoming = (card) => {
     if (Q('[overlay-style="UPCOMING"]', card)) return true
-    for (const el of card.querySelectorAll('button, [aria-label]')) {
+    for (const el of card.querySelectorAll('button')) {
       if (REMINDER_RE.test(el.getAttribute('aria-label') || '')) return true
     }
     for (const n of card.querySelectorAll(BADGES)) {
@@ -293,6 +294,7 @@
   }
 
   const quickTabs = new Map()
+  let refreshOnReturn = false
 
   const send = async (info) => {
     if (!info?.url) return
@@ -313,6 +315,7 @@
     const token = cfg.closeAfterSave ? Math.random().toString(36).slice(2) : ''
     const openUrl = newSourceUrl(info, token)
     if (!openUrl) return
+    refreshOnReturn = true
     const tab = GM_openInTab(openUrl, { active: true, setParent: !!token })
     if (token && tab) {
       quickTabs.set(token, tab)
@@ -347,17 +350,22 @@
 
   const sourceKeys = (s) =>
     [keyOf(s.original_url), s.collection_id && `${s.collection_type}:${s.collection_id}`].filter(
-      Boolean
+      (key) => key?.startsWith(`${s.collection_type}:`)
     )
 
-  const channelIds = new Map()
+  const CHANNEL_CACHE_SIZE = 500
+  const CHANNEL_LOOKUP_TRIES = 3
+  const channelIds = new Map(Object.entries(GM_getValue('channelIds', {})))
+  const channelLookups = new Map()
 
   const channelId = (path) => {
     const direct = path.match(/^\/channel\/([^/]+)/)
     if (direct) return direct[1]
-    const hit = channelIds.get(path)
-    if (hit && (hit.id || Date.now() < hit.retryAt)) return hit.id
-    channelIds.set(path, { id: '', retryAt: Infinity })
+    const id = channelIds.get(path)
+    if (id) return id
+    const { tries, retryAt } = channelLookups.get(path) || { tries: 0, retryAt: 0 }
+    if (document.hidden || tries >= CHANNEL_LOOKUP_TRIES || Date.now() < retryAt) return ''
+    channelLookups.set(path, { tries: tries + 1, retryAt: Infinity })
     fetch(path)
       .then((r) => (r.ok ? r.text() : ''))
       .catch(() => '')
@@ -366,8 +374,14 @@
           html.match(
             /<link rel="canonical" href="https:\/\/(?:www|m)\.youtube\.com\/channel\/(UC[\w-]{22})"/
           ) || html.match(/"externalId":"(UC[\w-]{22})"/)
-        channelIds.set(path, { id: m ? m[1] : '', retryAt: Date.now() + RETRY_DELAY })
-        if (m) tick()
+        if (!m) {
+          channelLookups.set(path, { tries: tries + 1, retryAt: Date.now() + RETRY_DELAY })
+          return
+        }
+        channelIds.set(path, m[1])
+        const saved = Object.entries({ ...GM_getValue('channelIds', {}), [path]: m[1] })
+        GM_setValue('channelIds', Object.fromEntries(saved.slice(-CHANNEL_CACHE_SIZE)))
+        tick()
       })
     return ''
   }
@@ -401,15 +415,14 @@
 
   const fetchSources = (maxAge = SOURCES_TTL) => {
     if (!cfg.markAdded) return
-    if (!fetchedAt) {
-      const cache = GM_getValue('sourceCache')
-      if (cache?.base === PINCHFLAT_BASE && cache.sources) {
-        known = new Map(cache.sources)
-        owners = new Set(cache.owners)
-        fetchedAt = cache.at
-      }
+    if (fetchingSources || Date.now() - fetchedAt < maxAge) return
+    const cache = GM_getValue('sourceCache')
+    if (cache?.base === PINCHFLAT_BASE && cache.sources && cache.at > fetchedAt) {
+      known = new Map(cache.sources)
+      owners = new Set(cache.owners)
+      fetchedAt = cache.at
     }
-    if (fetchingSources || Date.now() < retrySourcesAt || Date.now() - fetchedAt < maxAge) return
+    if (Date.now() < retrySourcesAt || Date.now() - fetchedAt < maxAge) return
     fetchingSources = true
     GM_xmlhttpRequest({
       method: 'GET',
@@ -901,10 +914,13 @@
           continue
         }
         const added = statusOf(cardInfo(card)) === 'added'
-        next.set(card, { href, known, button: added ? pinButton(card, thumb) : null })
+        const kept = old?.button && thumb.contains(old.button) ? old.button : null
+        next.set(card, { href, known, button: added ? kept || pinButton(card, thumb) : null })
       }
     }
-    for (const [card, old] of pinned) if (next.get(card) !== old) old.button?.remove()
+    for (const [card, { button }] of pinned) {
+      if (next.get(card)?.button !== button) button?.remove()
+    }
     pinned = next
   }
 
@@ -984,13 +1000,19 @@
   buildMenu()
 
   GM_addValueChangeListener('quickAddSaved', (_name, _old, value, remote) => {
-    if (remote) quickTabs.get(String(value).split(':')[0])?.close()
+    const tab = remote && quickTabs.get(String(value).split(':')[0])
+    if (!tab) return
+    refreshOnReturn = false
+    fetchSources(0)
+    tab.close()
   })
 
   fetchSources()
   setInterval(tick, 1000)
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) fetchSources(15000)
+    if (document.hidden) return
+    fetchSources(refreshOnReturn ? 0 : 15000)
+    refreshOnReturn = false
   })
   document.addEventListener('yt-navigate-finish', () => {
     hide()
