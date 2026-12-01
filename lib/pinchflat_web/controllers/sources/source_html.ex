@@ -1940,6 +1940,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   """
   def relink_match_label(:video_id), do: "Matched by the video ID in the file name"
   def relink_match_label(:info_json), do: "Matched by the video ID in an .info.json file beside it"
+  def relink_match_label(:nfo), do: "Matched by the video ID in an .nfo file beside it"
   def relink_match_label(:title), do: "Matched by a file name equal to the title"
   def relink_match_label(_match), do: ""
 

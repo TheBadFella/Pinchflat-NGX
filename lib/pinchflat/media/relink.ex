@@ -5,9 +5,9 @@ defmodule Pinchflat.Media.Relink do
 
   A scan covers a source's downloaded items whose recorded media file is
   missing. It walks the media directory once and matches each item by its
-  video ID in a filename, then by the ID in an `.info.json` sidecar, and only
-  then by a filename equal to the title when exactly one file has it. Items
-  with no match or several candidates are reported and left unchanged.
+  video ID in a filename, then by the ID in an `.info.json` or `.nfo` sidecar,
+  and only then by a filename equal to the title when exactly one file has it.
+  Items with no match or several candidates are reported and left unchanged.
   """
 
   use Pinchflat.Media.MediaQuery
@@ -21,12 +21,13 @@ defmodule Pinchflat.Media.Relink do
   @thumbnail_extensions ~w(.jpg .jpeg .webp .png)
   @subtitle_extensions ~w(.srt .vtt .ass)
   @max_files 500_000
+  @max_nfo_bytes 1_048_576
 
   @doc """
   Plans relinks for a source's items whose media file is missing.
 
   Each entry is `%{media_item: item, status: :matched | :ambiguous | :not_found,
-  match: :video_id | :info_json | :title | nil, new_path: path | nil,
+  match: :video_id | :info_json | :nfo | :title | nil, new_path: path | nil,
   candidates: [path], attrs: map()}`.
 
   Returns {:ok, [map()]} | {:error, :too_many_files}
@@ -101,7 +102,9 @@ defmodule Pinchflat.Media.Relink do
     %{
       files: MapSet.new(files),
       media_files: media_files,
+      by_rootname: Enum.group_by(media_files, &Path.rootname/1),
       info_ids: info_json_ids(files),
+      nfo_ids: nfo_ids(files),
       by_title: Enum.group_by(media_files, &normalize(Path.rootname(Path.basename(&1))))
     }
   end
@@ -121,13 +124,39 @@ defmodule Pinchflat.Media.Relink do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
+  # Maps each .nfo sidecar's YouTube uniqueid to the media files sharing its base name.
+  defp nfo_ids(files) do
+    files
+    |> Enum.filter(&(String.downcase(Path.extname(&1)) == ".nfo"))
+    |> Enum.flat_map(fn path ->
+      with {:ok, %File.Stat{size: size}} when size <= @max_nfo_bytes <- File.stat(path),
+           {:ok, contents} <- File.read(path) do
+        base = Path.rootname(path)
+
+        ~r/<uniqueid\b([^>]*)>\s*([^<\s]+)\s*<\/uniqueid>/i
+        |> Regex.scan(contents)
+        |> Enum.flat_map(fn
+          [_, attrs, id] ->
+            if Regex.match?(~r/\btype\s*=\s*["']youtube["']/i, attrs), do: [{id, base}], else: []
+
+          _ ->
+            []
+        end)
+      else
+        _ -> []
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
   defp plan_item(item, index, taken) do
     available? = &(not MapSet.member?(taken, &1) or &1 == item.media_filepath)
 
     {match, candidates} =
       [
         {:video_id, Enum.filter(index.media_files, &contains_id?(&1, item.media_id))},
-        {:info_json, info_json_candidates(item, index)},
+        {:info_json, sidecar_candidates(index.info_ids, item, index)},
+        {:nfo, sidecar_candidates(index.nfo_ids, item, index)},
         {:title, title_candidates(item, index)}
       ]
       |> Enum.map(fn {match, paths} -> {match, paths |> Enum.filter(available?) |> Enum.uniq()} end)
@@ -152,10 +181,10 @@ defmodule Pinchflat.Media.Relink do
     end
   end
 
-  defp info_json_candidates(item, index) do
-    index.info_ids
+  defp sidecar_candidates(id_map, item, index) do
+    id_map
     |> Map.get(item.media_id, [])
-    |> Enum.flat_map(fn base -> Enum.filter(index.media_files, &(Path.rootname(&1) == base)) end)
+    |> Enum.flat_map(&Map.get(index.by_rootname, &1, []))
   end
 
   defp title_candidates(item, index) do

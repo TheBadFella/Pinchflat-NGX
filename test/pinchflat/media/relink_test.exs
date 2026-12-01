@@ -39,17 +39,55 @@ defmodule Pinchflat.Media.RelinkTest do
     assert {:ok, [%{status: :not_found}]} = Relink.plan(source, root)
   end
 
-  test "uses an info.json sidecar, then a unique title", %{root: root, source: source} do
+  test "uses an info.json sidecar, then an nfo sidecar, then a unique title", %{root: root, source: source} do
     by_info = missing_item(source, %{media_id: "infoID00001", title: "Renamed"})
     touch(root, "a/episode 1.mp4")
     File.write!(Path.join(root, "a/episode 1.info.json"), ~s({"id": "infoID00001"}))
+
+    by_nfo = missing_item(source, %{media_id: "nfoID000001", title: "Episode Title"})
+    plex_video = touch(root, "Show/Season 2300/S2300E2301 - Episode Title.mp4")
+    plex_thumb = touch(root, "Show/Season 2300/S2300E2301 - Episode Title.jpg")
+
+    plex_nfo =
+      write_file(
+        root,
+        "Show/Season 2300/S2300E2301 - Episode Title.nfo",
+        """
+        <?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+        <episodedetails>
+          <title>Episode Title</title>
+          <uniqueid type="tvdb">99999</uniqueid>
+          <uniqueid default="true" type='youtube'> nfoID000001 </uniqueid>
+        </episodedetails>
+        """
+      )
+
+    ignored_nfo_item = missing_item(source, %{media_id: "99999", title: "Other"})
+    touch(root, "Show/Season 2300/S2300E2302.mp4")
+
+    write_file(
+      root,
+      "Show/Season 2300/S2300E2302.nfo",
+      "<episodedetails><uniqueid type=\"tvdb\">99999</uniqueid></episodedetails>"
+    )
 
     by_title = missing_item(source, %{media_id: "titleID0001", title: "Cats: The Movie"})
     touch(root, "b/Cats - The Movie.webm")
 
     assert {:ok, entries} = Relink.plan(source, root)
     assert %{match: :info_json, status: :matched} = Enum.find(entries, &(&1.media_item.id == by_info.id))
+
+    assert %{match: :nfo, status: :matched, new_path: ^plex_video} =
+             Enum.find(entries, &(&1.media_item.id == by_nfo.id))
+
+    assert %{status: :not_found} = Enum.find(entries, &(&1.media_item.id == ignored_nfo_item.id))
     assert %{match: :title, status: :matched} = Enum.find(entries, &(&1.media_item.id == by_title.id))
+
+    assert {:ok, 1} = Relink.apply(source, [by_nfo.id], root)
+    reloaded = Repo.reload!(by_nfo)
+    assert reloaded.media_filepath == plex_video
+    assert reloaded.thumbnail_filepath == plex_thumb
+    assert reloaded.nfo_filepath == plex_nfo
   end
 
   test "leaves items with several candidates unchanged", %{root: root, source: source} do
@@ -86,10 +124,12 @@ defmodule Pinchflat.Media.RelinkTest do
     )
   end
 
-  defp touch(root, relative) do
+  defp touch(root, relative), do: write_file(root, relative, "")
+
+  defp write_file(root, relative, contents) do
     path = Path.join(root, relative)
     File.mkdir_p!(Path.dirname(path))
-    File.write!(path, "")
+    File.write!(path, contents)
     path
   end
 end
