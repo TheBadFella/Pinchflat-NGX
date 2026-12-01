@@ -198,11 +198,22 @@ defmodule Pinchflat.Media.MediaQuery do
     )
   end
 
+  # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason.
+  # Guard regexp_like at the call site because it raises on a NULL pattern.
   defp matches_source_description_regex do
     if Pinchflat.Database.postgres?() do
       dynamic([mi, source], fragment("? ~ ?", mi.description, source.description_filter_regex))
     else
-      dynamic([mi, source], fragment("regexp_like(?, ?)", mi.description, source.description_filter_regex))
+      dynamic(
+        [mi, source],
+        fragment(
+          "CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN regexp_like(?, ?) ELSE FALSE END",
+          source.description_filter_regex,
+          mi.description,
+          mi.description,
+          source.description_filter_regex
+        )
+      )
     end
   end
 
@@ -217,9 +228,21 @@ defmodule Pinchflat.Media.MediaQuery do
     else
       dynamic(
         [mi, source],
-        fragment("regexp_like(?, ?)", mi.title, source.title_filter_regex) or
-          (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
-             fragment("regexp_like(?, ?)", mi.translated_title, source.title_filter_regex))
+        fragment(
+          """
+          CASE WHEN ? IS NOT NULL THEN
+            regexp_like(?, ?) OR
+            CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN regexp_like(?, ?) ELSE FALSE END
+          ELSE FALSE END
+          """,
+          source.title_filter_regex,
+          mi.title,
+          source.title_filter_regex,
+          source.title_language,
+          mi.translated_title,
+          mi.translated_title,
+          source.title_filter_regex
+        )
       )
     end
   end
@@ -515,7 +538,7 @@ defmodule Pinchflat.Media.MediaQuery do
   # the owner lock for other channels' uploads), rather than prevented by the user or held back by a
   # failure. Requires the media_profile assoc.
   # CASE turns a NULL (e.g. from a NULL error_type) into "excluded" so this and its negation never both
-  # drop an item. It also keeps SQLite short-circuiting, so regexp_like never sees a NULL pattern.
+  # drop an item.
   def excluded do
     kept = dynamic(^pending() or ^download_prevented() or ^download_failed())
 
