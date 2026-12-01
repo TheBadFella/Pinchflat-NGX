@@ -2656,6 +2656,56 @@ defmodule PinchflatWeb.SourceControllerTest do
     end
   end
 
+  describe "title episode naming fields" do
+    test "creates a source via JSON with episode_number_regex and episode_season_block_size and round-trips them", %{
+      conn: conn
+    } do
+      media_profile = media_profile_fixture()
+
+      stub(YtDlpRunnerMock, :run, &runner_function_mock/5)
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      response =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> post(~p"/sources", %{
+          source: %{
+            source_type: "playlist",
+            original_url: "https://www.youtube.com/playlist?list=PLexample",
+            media_profile_id: media_profile.id,
+            episode_number_regex: ~S"Part\s+(\d+)",
+            episode_season_block_size: 50
+          }
+        })
+        |> json_response(201)
+
+      assert response["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert response["episode_season_block_size"] == 50
+
+      fetched =
+        conn
+        |> recycle()
+        |> put_req_header("accept", "application/json")
+        |> get(~p"/sources/#{response["id"]}")
+        |> json_response(200)
+
+      assert fetched["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert fetched["episode_season_block_size"] == 50
+    end
+
+    test "invalid episode_number_regex on HTML submit re-renders with error and disclosure open", %{conn: conn} do
+      source = source_fixture()
+
+      html =
+        conn
+        |> put(~p"/sources/#{source}", %{source: %{episode_number_regex: "["}})
+        |> html_response(200)
+
+      assert html =~ "is not a valid regular expression"
+      assert html =~ ~r/<details[^>]*open[^>]*>.*?Output path template overrides/s
+    end
+  end
+
   defp position(response, text) do
     {index, _length} = :binary.match(response, text)
     index

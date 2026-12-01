@@ -81,6 +81,8 @@ defmodule Pinchflat.Sources.Source do
     media_profile_id
     output_path_template_override
     output_path_template_shorts_override
+    episode_number_regex
+    episode_season_block_size
     marked_for_deletion_at
     min_duration_seconds
     max_duration_seconds
@@ -272,6 +274,8 @@ defmodule Pinchflat.Sources.Source do
     field :download_subdirectory, :string
     field :output_path_template_override, :string
     field :output_path_template_shorts_override, :string
+    field :episode_number_regex, :string
+    field :episode_season_block_size, :integer
 
     field :min_duration_seconds, :integer
     field :max_duration_seconds, :integer
@@ -401,6 +405,9 @@ defmodule Pinchflat.Sources.Source do
     |> validate_original_url()
     |> validate_filter_regex(:title_filter_regex)
     |> validate_filter_regex(:description_filter_regex)
+    |> normalize_episode_number_regex()
+    |> validate_episode_number_regex()
+    |> validate_number(:episode_season_block_size, greater_than_or_equal_to: 1, less_than_or_equal_to: 100_000)
     |> normalize_title_language()
     |> validate_title_language()
     |> validate_playlist_exclusions()
@@ -821,6 +828,26 @@ defmodule Pinchflat.Sources.Source do
   ]
 
   # Turning a removed source back on is how the user says to check it again.
+  defp normalize_episode_number_regex(changeset) do
+    case get_change(changeset, :episode_number_regex) do
+      value when is_binary(value) ->
+        trimmed = String.trim(value)
+        put_change(changeset, :episode_number_regex, if(trimmed == "", do: nil, else: trimmed))
+
+      _ ->
+        changeset
+    end
+  end
+
+  defp validate_episode_number_regex(changeset) do
+    validate_change(changeset, :episode_number_regex, fn :episode_number_regex, pattern ->
+      case Regex.compile(pattern, "iu") do
+        {:ok, _} -> []
+        {:error, _} -> [episode_number_regex: "is not a valid regular expression"]
+      end
+    end)
+  end
+
   defp clear_removed_when_enabled(changeset) do
     if get_change(changeset, :enabled) == true do
       changeset |> put_change(:removed_at, nil) |> put_change(:removed_reason, nil)

@@ -1552,16 +1552,24 @@
               title="Output path template overrides"
               open={
                 Enum.any?(
-                  [:output_path_template_override, :output_path_template_shorts_override],
+                  [
+                    :output_path_template_override,
+                    :output_path_template_shorts_override,
+                    :episode_number_regex,
+                    :episode_season_block_size
+                  ],
                   &Keyword.has_key?(@changeset.errors, &1)
-                )
+                ) || f[:episode_number_regex].value not in [nil, ""] ||
+                  f[:episode_season_block_size].value not in [nil, ""]
               }
               data-setting-group
             >
               <:status>
-                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value,
-                  do: "Customized for this source",
-                  else: "Using the media profile templates"}
+                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value ||
+                      f[:episode_number_regex].value not in [nil, ""] ||
+                      f[:episode_season_block_size].value not in [nil, ""],
+                    do: "Customized for this source",
+                    else: "Using the media profile templates"}
               </:status>
               <.input
                 field={f[:output_path_template_override]}
@@ -1603,6 +1611,25 @@
                   duration/aspect-ratio detection, which can misclassify short vertical videos.
                 </p>
               </details>
+
+              <.input
+                field={f[:episode_number_regex]}
+                type="text"
+                inputclass="font-mono"
+                label="Episode number regex (optional)"
+                placeholder={Pinchflat.Downloading.TitleEpisode.default_pattern()}
+                help="Custom PCRE pattern used by {{ title_episode }} and {{ title_episode_season }}. Leave blank for the default Ep/Episode pattern (for example, Taarak Mehta - Episode 2301 -> Season 2300/S2300E2301). Uses a named episode group if present, or the first capture group."
+              />
+
+              <.input
+                field={f[:episode_season_block_size]}
+                type="number"
+                min="1"
+                max="100000"
+                placeholder="100"
+                label="Season block size (optional)"
+                help="Number of episodes per season block for {{ title_episode_season }}. Blank defaults to 100 (episodes 1-100 map to Season 0, 2301-2400 map to Season 2300)."
+              />
             </.form_disclosure>
           </section>
           <.yt_dlp_options_editor

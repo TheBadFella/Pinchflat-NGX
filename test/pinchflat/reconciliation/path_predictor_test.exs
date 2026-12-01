@@ -181,6 +181,28 @@ defmodule Pinchflat.Reconciliation.PathPredictorTest do
     assert {:ok, "/tmp/test/media/audio.mp4"} = PathPredictor.predict_media_filepath(item)
   end
 
+  test "predicts Season 2300/S2300E2301 path from stored metadata when title has Episode 2301", %{media_item: item} do
+    profile = %{
+      item.source.media_profile
+      | output_path_template:
+          "Season {{ title_episode_season }}/S{{ title_episode_season }}E{{ title_episode }} - {{ title }}.{{ ext }}"
+    }
+
+    item = %{
+      item
+      | title: "Taarak Mehta - Episode 2301",
+        source: %{item.source | media_profile: profile}
+    }
+
+    expect(YtDlpRunnerMock, :run, fn _, :predict_filepath_from_metadata, opts, _, _ ->
+      assert opts[:output] == "/tmp/test/media/Season 2300/S2300E2301 - %(title)S.%(ext)S"
+      {:ok, ~s({"filename":"/tmp/test/media/Season 2300/S2300E2301 - Taarak Mehta - Episode 2301.mp4"})}
+    end)
+
+    assert {:ok, "/tmp/test/media/Season 2300/S2300E2301 - Taarak Mehta - Episode 2301.mp4"} =
+             PathPredictor.predict_media_filepath(item)
+  end
+
   defp downloaded_media_item_with_stored_metadata do
     media_item = Repo.preload(media_item_with_attachments(), :metadata)
 

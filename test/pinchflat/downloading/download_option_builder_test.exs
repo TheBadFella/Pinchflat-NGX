@@ -88,6 +88,68 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
       assert {:output, "/tmp/test/media/Original Title.%(ext)s"} in res
     end
 
+    test "builds title_episode and title_episode_season for matched, translated, fallback, and nil titles", %{
+      media_item: media_item
+    } do
+      template =
+        "Season {{ title_episode_season }}/S{{ title_episode_season }}E{{ title_episode }} - {{ title }}.{{ ext }}"
+
+      media_item = update_media_profile_attribute(media_item, %{output_path_template: template})
+
+      matched = Repo.update!(Ecto.Changeset.change(media_item, title: "TMKOC - Episode 2301 - Full Episode"))
+
+      assert {:ok, res} = DownloadOptionBuilder.build(matched)
+      assert {:output, "/tmp/test/media/Season 2300/S2300E2301 - %(title)S.%(ext)S"} in res
+
+      padded =
+        update_media_profile_attribute(matched, %{
+          output_path_template: "S{{ title_episode_season:4 }}E{{ title_episode:4 }}.{{ ext }}"
+        })
+
+      padded = Repo.update!(Ecto.Changeset.change(padded, title: "Ep 7"))
+      assert {:ok, res} = DownloadOptionBuilder.build(padded)
+      assert {:output, "/tmp/test/media/S0000E0007.%(ext)S"} in res
+
+      translated_only =
+        Repo.update!(Ecto.Changeset.change(media_item, title: "Promo", translated_title: "Episode 5"))
+
+      assert {:ok, res} = DownloadOptionBuilder.build(translated_only)
+      assert {:output, "/tmp/test/media/Season 00/S00E05 - %(title)S.%(ext)S"} in res
+
+      unmatched = Repo.update!(Ecto.Changeset.change(media_item, title: "Promo - Coming soon", translated_title: nil))
+      assert {:ok, res} = DownloadOptionBuilder.build(unmatched)
+
+      assert {:output,
+              "/tmp/test/media/Season %(upload_date>%Y)S/S%(upload_date>%Y)SE%(upload_date>%m%d)S - %(title)S.%(ext)S"} in res
+
+      source_with_block =
+        Repo.update!(
+          Ecto.Changeset.change(matched.source, %{
+            episode_number_regex: ~S"Part\s+(\d+)",
+            episode_season_block_size: 1000
+          })
+        )
+
+      custom_item = %{
+        Repo.update!(Ecto.Changeset.change(matched, title: "Part 2301"))
+        | source: %{source_with_block | media_profile: matched.source.media_profile}
+      }
+
+      assert {:ok, res} = DownloadOptionBuilder.build(custom_item)
+      assert {:output, "/tmp/test/media/Season 2000/S2000E2301 - %(title)S.%(ext)S"} in res
+
+      preview_source = %Pinchflat.Sources.Source{
+        media_profile: media_item.source.media_profile,
+        custom_name: "Preview",
+        collection_name: "Preview",
+        collection_id: "UC123",
+        collection_type: :channel
+      }
+
+      assert "/tmp/test/media/Season %(upload_date>%Y)S/S%(upload_date>%Y)SE%(upload_date>%m%d)S - %(title)S.%(ext)S" =
+               DownloadOptionBuilder.build_output_path_for(preview_source)
+    end
+
     test "escapes a path-unsafe translated title as a literal component", %{media_item: media_item} do
       media_item = Repo.update!(Ecto.Changeset.change(media_item, translated_title: "Titel/Eins"))
 

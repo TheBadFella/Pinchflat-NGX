@@ -1260,4 +1260,127 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert is_nil(reloaded.error_type)
     end
   end
+
+  describe "perform/1 with title_episode and title_episode_season template" do
+    test "persists Season 2300/S2300E2301 paths and matching NFO tags for matched titles, and date fallback for unmatched" do
+      profile =
+        media_profile_fixture(%{
+          output_path_template:
+            "Season {{ title_episode_season }}/S{{ title_episode_season }}E{{ title_episode }} - {{ title }}.{{ ext }}",
+          download_thumbnail: true,
+          download_nfo: true
+        })
+
+      source = source_fixture(%{media_profile_id: profile.id})
+
+      matched =
+        %{
+          media_filepath: nil,
+          source_id: source.id,
+          title: "Taarak Mehta Ka Ooltah Chashmah - Episode 2301"
+        }
+        |> media_item_fixture()
+
+      unmatched =
+        %{
+          media_filepath: nil,
+          source_id: source.id,
+          title: "Promo - Coming soon"
+        }
+        |> media_item_fixture()
+
+      stub(UserScriptRunnerMock, :run, fn _event, _data -> {:ok, "", 0} end)
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, "thumb"} end)
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl ->
+          {:ok, "{}"}
+
+        _url, :download_thumbnail, _opts, _ot, _addl ->
+          {:ok, ""}
+
+        _url, :download, opts, _ot, _addl ->
+          output_template = Keyword.fetch!(opts, :output)
+
+          if String.contains?(output_template, "Season 2300/S2300E2301") do
+            target =
+              String.replace(
+                output_template,
+                ["%(title)S", "%(ext)S"],
+                fn
+                  "%(title)S" -> "Taarak Mehta Ka Ooltah Chashmah - Episode 2301"
+                  "%(ext)S" -> "mp4"
+                end
+              )
+
+            thumb_target = Path.rootname(target) <> ".jpg"
+            File.mkdir_p!(Path.dirname(target))
+            File.write!(target, "video")
+            File.write!(thumb_target, "thumb")
+
+            {:ok,
+             render_parsed_metadata(:media_metadata)
+             |> Map.merge(%{
+               "id" => matched.media_id,
+               "title" => matched.title,
+               "uploader" => "SAB TV",
+               "description" => "desc",
+               "upload_date" => "20210309",
+               "filepath" => target,
+               "thumbnails" => [%{"filepath" => thumb_target}]
+             })
+             |> Jason.encode!()}
+          else
+            target =
+              String.replace(
+                output_template,
+                ["%(upload_date>%Y)S", "%(upload_date>%m%d)S", "%(title)S", "%(ext)S"],
+                fn
+                  "%(upload_date>%Y)S" -> "2021"
+                  "%(upload_date>%m%d)S" -> "0309"
+                  "%(title)S" -> "Promo - Coming soon"
+                  "%(ext)S" -> "mp4"
+                end
+              )
+
+            thumb_target = Path.rootname(target) <> ".jpg"
+            File.mkdir_p!(Path.dirname(target))
+            File.write!(target, "video")
+            File.write!(thumb_target, "thumb")
+
+            {:ok,
+             render_parsed_metadata(:media_metadata)
+             |> Map.merge(%{
+               "id" => unmatched.media_id,
+               "title" => unmatched.title,
+               "uploader" => "SAB TV",
+               "description" => "desc",
+               "upload_date" => "20210309",
+               "filepath" => target,
+               "thumbnails" => [%{"filepath" => thumb_target}]
+             })
+             |> Jason.encode!()}
+          end
+      end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: matched.id})
+      reloaded_matched = Repo.reload!(matched)
+
+      assert String.ends_with?(
+               reloaded_matched.media_filepath,
+               "Season 2300/S2300E2301 - Taarak Mehta Ka Ooltah Chashmah - Episode 2301.mp4"
+             )
+
+      assert Path.rootname(reloaded_matched.thumbnail_filepath) == Path.rootname(reloaded_matched.media_filepath)
+      assert Path.rootname(reloaded_matched.nfo_filepath) == Path.rootname(reloaded_matched.media_filepath)
+
+      nfo = File.read!(reloaded_matched.nfo_filepath)
+      assert nfo =~ "<season>2300</season>"
+      assert nfo =~ "<episode>2301</episode>"
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: unmatched.id})
+      reloaded_unmatched = Repo.reload!(unmatched)
+      assert String.ends_with?(reloaded_unmatched.media_filepath, "Season 2021/S2021E0309 - Promo - Coming soon.mp4")
+    end
+  end
 end
