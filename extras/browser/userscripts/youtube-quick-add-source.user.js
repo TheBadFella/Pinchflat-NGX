@@ -844,7 +844,7 @@
       key: 'watch',
       make: makeWatchCombo,
       get: () => (onWatch() ? watchVideo() || watchChannel() : null),
-      status: () => statusOf(watchVideo()) || statusOf(watchChannel()),
+      status: () => statusOf(watchVideo()) || (statusOf(watchChannel()) && 'partial'),
       host: () => Q('ytd-watch-metadata h1, #title h1')?.parentElement
     },
     {
