@@ -272,7 +272,8 @@
     return {
       url: path.startsWith('http') ? path : yt(path),
       type: 'channel',
-      name: txt(Q('ytd-watch-metadata #owner ytd-channel-name a')) || txt(a)
+      name: txt(Q('ytd-watch-metadata #owner ytd-channel-name a')) || txt(a),
+      pagePath: path
     }
   }
 
@@ -298,7 +299,12 @@
 
   const send = async (info) => {
     if (!info?.url) return
-    const sourceId = sourceIdOf(info)
+    let sourceId = sourceIdOf(info)
+    const pendingLookup = info.pagePath && channelLookups.get(info.pagePath)?.pending
+    if (!sourceId && pendingLookup) {
+      await pendingLookup
+      sourceId = sourceIdOf(info)
+    }
     if (sourceId) {
       GM_openInTab(`${BASE}/sources/${sourceId}`, { active: true })
       return
@@ -355,6 +361,7 @@
 
   const CHANNEL_CACHE_SIZE = 500
   const CHANNEL_LOOKUP_TRIES = 3
+  const CHANNEL_LOOKUP_TIMEOUT = 5000
   const channelIds = new Map(Object.entries(GM_getValue('channelIds', {})))
   const channelLookups = new Map()
 
@@ -365,8 +372,7 @@
     if (id) return id
     const { tries, retryAt } = channelLookups.get(path) || { tries: 0, retryAt: 0 }
     if (document.hidden || tries >= CHANNEL_LOOKUP_TRIES || Date.now() < retryAt) return ''
-    channelLookups.set(path, { tries: tries + 1, retryAt: Infinity })
-    fetch(path)
+    const pending = fetch(path, { signal: AbortSignal.timeout(CHANNEL_LOOKUP_TIMEOUT) })
       .then((r) => (r.ok ? r.text() : ''))
       .catch(() => '')
       .then((html) => {
@@ -379,10 +385,12 @@
           return
         }
         channelIds.set(path, m[1])
+        channelLookups.delete(path)
         const saved = Object.entries({ ...GM_getValue('channelIds', {}), [path]: m[1] })
         GM_setValue('channelIds', Object.fromEntries(saved.slice(-CHANNEL_CACHE_SIZE)))
         tick()
       })
+    channelLookups.set(path, { tries: tries + 1, retryAt: Infinity, pending })
     return ''
   }
 
@@ -390,7 +398,7 @@
     const key = cfg.markAdded && info ? keyOf(info.url) : null
     if (!key) return null
     if (known.has(key)) return known.get(key)
-    const id = info.pagePath && owners.size ? channelId(info.pagePath) : ''
+    const id = info.pagePath && known.size ? channelId(info.pagePath) : ''
     return (id && known.get(`channel:${id}`)) || null
   }
 
