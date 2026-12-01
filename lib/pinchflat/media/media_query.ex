@@ -188,68 +188,70 @@ defmodule Pinchflat.Media.MediaQuery do
     )
   end
 
+  # A filter without a regex lets everything through. AND needs every filter with a regex to
+  # match, OR any of them.
   def matches_source_text_filters do
+    title_filter_applies = dynamic([_, source], not is_nil(source.title_filter_regex))
+
+    description_filter_applies = dynamic([_, source], not is_nil(source.description_filter_regex))
+
+    title_passes = dynamic(not (^title_filter_applies) or ^matches_source_title_regex())
+    description_passes = dynamic(not (^description_filter_applies) or ^matches_source_description_regex())
+
+    any_passes =
+      dynamic(
+        (not (^title_filter_applies) and not (^description_filter_applies)) or
+          (^title_filter_applies and ^matches_source_title_regex()) or
+          (^description_filter_applies and ^matches_source_description_regex())
+      )
+
     dynamic(
-      [mi, source],
-      (is_nil(source.title_filter_regex) and is_nil(source.description_filter_regex)) or
-        (not is_nil(source.title_filter_regex) and ^matches_source_title_regex()) or
-        (not is_nil(source.description_filter_regex) and not is_nil(mi.description) and
-           ^matches_source_description_regex())
+      [_, source],
+      (fragment("? = 'and'", source.text_filter_operator) and ^title_passes and ^description_passes) or
+        (fragment("? <> 'and'", source.text_filter_operator) and ^any_passes)
     )
   end
 
-  # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason.
-  # Guard regexp_like at the call site because it raises on a NULL pattern.
-  # Match PostgreSQL's default treatment of newlines while preserving leading PCRE directives.
   defp matches_source_description_regex do
+    matches_regex(
+      dynamic([mi], fragment("COALESCE(?, '')", mi.description)),
+      dynamic([_, source], source.description_filter_regex)
+    )
+  end
+
+  defp matches_source_title_regex do
+    regex = dynamic([_, source], source.title_filter_regex)
+    title_matches = matches_regex(dynamic([mi], mi.title), regex)
+    translated_title_matches = matches_regex(dynamic([mi], mi.translated_title), regex)
+
+    dynamic(
+      [mi, source],
+      ^title_matches or
+        (not is_nil(source.title_language) and not is_nil(mi.translated_title) and ^translated_title_matches)
+    )
+  end
+
+  # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason, and
+  # regexp_like raises on a NULL pattern. (?s) matches PostgreSQL's treatment of line breaks;
+  # it is left off a regex that starts with a PCRE directive such as (*UTF), which must come first.
+  defp matches_regex(text, regex) do
     if Pinchflat.Database.postgres?() do
-      dynamic([mi, source], fragment("? ~ ?", mi.description, source.description_filter_regex))
+      dynamic(fragment("? ~ ?", ^text, ^regex))
     else
       dynamic(
-        [mi, source],
         fragment(
           """
           CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN
             regexp_like(?, CASE WHEN substr(?, 1, 2) = '(*' THEN ? ELSE ? || ? END)
           ELSE FALSE END
           """,
-          source.description_filter_regex,
-          mi.description,
-          mi.description,
-          source.description_filter_regex,
-          source.description_filter_regex,
-          "(?s)",
-          source.description_filter_regex
-        )
-      )
-    end
-  end
-
-  defp matches_source_title_regex do
-    if Pinchflat.Database.postgres?() do
-      dynamic(
-        [mi, source],
-        fragment("? ~ ?", mi.title, source.title_filter_regex) or
-          (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
-             fragment("? ~ ?", mi.translated_title, source.title_filter_regex))
-      )
-    else
-      dynamic(
-        [mi, source],
-        fragment(
-          """
-          CASE WHEN ? IS NOT NULL THEN
-            regexp_like(?, ?) OR
-            CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN regexp_like(?, ?) ELSE FALSE END
-          ELSE FALSE END
-          """,
-          source.title_filter_regex,
-          mi.title,
-          source.title_filter_regex,
-          source.title_language,
-          mi.translated_title,
-          mi.translated_title,
-          source.title_filter_regex
+          ^regex,
+          ^text,
+          ^text,
+          ^regex,
+          ^regex,
+          type(^"(?s)", :string),
+          ^regex
         )
       )
     end
@@ -570,7 +572,9 @@ defmodule Pinchflat.Media.MediaQuery do
             CASE
               WHEN ? IS NULL THEN 'Title filter'
               WHEN ? IS NULL THEN 'Description filter'
-              ELSE 'Title or description filter'
+              WHEN ? <> 'and' THEN 'Title or description filter'
+              WHEN NOT COALESCE(?, FALSE) THEN 'Title filter'
+              ELSE 'Description filter'
             END
           WHEN NOT COALESCE(?, FALSE) THEN 'Duration limit'
           WHEN NOT COALESCE(?, FALSE) THEN 'Playlist owner'
@@ -586,6 +590,8 @@ defmodule Pinchflat.Media.MediaQuery do
         ^matches_source_text_filters(),
         source.description_filter_regex,
         source.title_filter_regex,
+        source.text_filter_operator,
+        ^matches_source_title_regex(),
         ^meets_min_and_max_duration(),
         ^uploaded_by_source_owner(),
         source.playlist_exclusions_synced,

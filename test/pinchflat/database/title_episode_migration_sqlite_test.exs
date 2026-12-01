@@ -1,11 +1,19 @@
 defmodule Pinchflat.Database.TitleEpisodeMigrationSqliteTest do
   use ExUnit.Case, async: false
 
+  import Ecto.Query
+
   @moduletag :sqlite_only
 
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Sources.Source
+
+  @source_fields_at_migration ~w(
+    id media_profile_id custom_name collection_id collection_name collection_type download_subdirectory
+    playlist_subfolders output_path_template_override output_path_template_shorts_override
+    episode_number_regex episode_season_block_size
+  )a
 
   defmodule FixtureRepo do
     use Ecto.Repo, otp_app: :pinchflat, adapter: Ecto.Adapters.SQLite3
@@ -48,7 +56,11 @@ defmodule Pinchflat.Database.TitleEpisodeMigrationSqliteTest do
 
     assert [20_261_201_164_500] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, to: 20_261_201_164_500)
 
-    source = FixtureRepo.get!(Source, source_id) |> FixtureRepo.preload(:media_profile)
+    source =
+      from(s in Source, where: s.id == ^source_id, select: struct(s, ^@source_fields_at_migration))
+      |> FixtureRepo.one!()
+      |> FixtureRepo.preload(:media_profile)
+
     assert is_nil(source.episode_number_regex)
     assert is_nil(source.episode_season_block_size)
 

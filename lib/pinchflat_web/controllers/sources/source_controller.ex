@@ -370,10 +370,10 @@ defmodule PinchflatWeb.Sources.SourceController do
   @title_filter_test_limit 50
 
   @doc """
-  Tests a title filter regex against pasted sample titles and, for a saved
-  source, its most recent indexed titles.
+  Tests the title and description filters against pasted samples and, for a
+  saved source, its most recent indexed media.
 
-  Returns JSON %{samples: [...], indexed: [...]} or a 422 with %{error: binary()}
+  Returns JSON %{samples: [...], videos: [...], indexed: [...]} or a 422 with %{error: binary()}
   """
   def channel_playlists(conn, params) do
     url = params["url"]
@@ -397,27 +397,13 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def test_title_filter(conn, params) do
-    regex = params |> Map.get("regex", "") |> to_string() |> String.trim()
+    settings = text_filter_test_settings(params)
 
-    samples =
-      params
-      |> Map.get("titles", "")
-      |> to_string()
-      |> String.split(["\r\n", "\n"], trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.take(@title_filter_test_limit)
-
-    indexed =
-      case Integer.parse(to_string(params["source_id"])) do
-        {source_id, ""} -> Sources.recent_media_titles(source_id, @title_filter_test_limit)
-        _ -> []
-      end
-
-    with false <- regex == "",
-         {:ok, sample_results} <- Sources.test_title_filter(regex, samples),
-         {:ok, indexed_results} <- Sources.test_title_filter(regex, indexed) do
-      json(conn, %{samples: sample_results, indexed: indexed_results})
+    with false <- is_nil(settings.title_filter_regex) and is_nil(settings.description_filter_regex),
+         {:ok, samples} <- test_filter_samples(settings.title_filter_regex, params["titles"]),
+         {:ok, videos} <- test_sample_video(settings, params["video_title"], params["video_description"]),
+         {:ok, indexed} <- test_indexed_media(settings, params["source_id"]) do
+      json(conn, %{samples: samples, videos: videos, indexed: indexed})
     else
       true ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: "Enter a regex to test."})
@@ -1462,6 +1448,57 @@ defmodule PinchflatWeb.Sources.SourceController do
     |> order_by([source], asc: source.download_subdirectory)
     |> limit(200)
     |> Repo.all()
+  end
+
+  defp text_filter_test_settings(params) do
+    %{
+      title_filter_regex: blank_to_nil(params["regex"]),
+      description_filter_regex: blank_to_nil(params["description_regex"]),
+      text_filter_operator: if(params["operator"] == "and", do: "and", else: "or")
+    }
+  end
+
+  defp blank_to_nil(value) do
+    case value |> to_string() |> String.trim() do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp test_filter_samples(nil, _samples), do: {:ok, []}
+
+  defp test_filter_samples(regex, samples) do
+    samples =
+      samples
+      |> to_string()
+      |> String.split(["\r\n", "\n"], trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.take(@title_filter_test_limit)
+
+    Sources.test_title_filter(regex, samples)
+  end
+
+  defp test_sample_video(settings, title, description) do
+    title = title |> to_string() |> String.trim()
+    description = description |> to_string() |> String.trim()
+
+    if title == "" and description == "" do
+      {:ok, []}
+    else
+      label = if title == "", do: description |> String.split(["\r\n", "\n"]) |> hd(), else: title
+
+      with {:ok, match} <- Sources.test_text_filter_sample(settings, title, blank_to_nil(description)) do
+        {:ok, [%{title: label, match: match}]}
+      end
+    end
+  end
+
+  defp test_indexed_media(settings, source_id) do
+    case Integer.parse(to_string(source_id)) do
+      {source_id, ""} -> Sources.test_text_filters(source_id, settings, @title_filter_test_limit)
+      _ -> {:ok, []}
+    end
   end
 
   defp saved_title_filter_response({:ok, saved_title_filter}, conn) do

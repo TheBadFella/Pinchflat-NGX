@@ -262,11 +262,21 @@ defmodule PinchflatWeb.Schemas do
           description:
             "Maximum number of newest videos to keep downloaded or pending for this source. Nil disables the limit."
         },
-        title_filter_regex: %Schema{type: :string, nullable: true, description: "Regex to filter media titles"},
+        title_filter_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Regex to filter media titles"
+        },
         description_filter_regex: %Schema{
           type: :string,
           nullable: true,
-          description: "Regex to match descriptions as an alternative to the title filter"
+          description: "Regex to filter media descriptions"
+        },
+        text_filter_operator: %Schema{
+          type: :string,
+          enum: ["and", "or"],
+          description:
+            "With both a title and a description filter: and downloads media that matches both, or media that matches either"
         },
         episode_number_regex: %Schema{
           type: :string,
@@ -643,10 +653,19 @@ defmodule PinchflatWeb.Schemas do
               minimum: 1,
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
-            title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            title_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media titles"
+            },
             description_filter_regex: %Schema{
               type: :string,
-              description: "Regex to match descriptions as an alternative to the title filter"
+              description: "Regex to filter media descriptions"
+            },
+            text_filter_operator: %Schema{
+              type: :string,
+              enum: ["and", "or"],
+              description:
+                "With both a title and a description filter: and downloads media that matches both, or media that matches either"
             },
             episode_number_regex: %Schema{
               type: :string,
@@ -808,10 +827,19 @@ defmodule PinchflatWeb.Schemas do
               minimum: 1,
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
-            title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            title_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media titles"
+            },
             description_filter_regex: %Schema{
               type: :string,
-              description: "Regex to match descriptions as an alternative to the title filter"
+              description: "Regex to filter media descriptions"
+            },
+            text_filter_operator: %Schema{
+              type: :string,
+              enum: ["and", "or"],
+              description:
+                "With both a title and a description filter: and downloads media that matches both, or media that matches either"
             },
             episode_number_regex: %Schema{
               type: :string,
