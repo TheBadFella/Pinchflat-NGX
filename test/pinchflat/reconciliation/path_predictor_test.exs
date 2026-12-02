@@ -190,16 +190,16 @@ defmodule Pinchflat.Reconciliation.PathPredictorTest do
 
     item = %{
       item
-      | title: "Taarak Mehta - Episode 2301",
+      | title: "My Show - Episode 2301",
         source: %{item.source | media_profile: profile}
     }
 
     expect(YtDlpRunnerMock, :run, fn _, :predict_filepath_from_metadata, opts, _, _ ->
       assert opts[:output] == "/tmp/test/media/Season 2300/S2300E2301 - %(title)S.%(ext)S"
-      {:ok, ~s({"filename":"/tmp/test/media/Season 2300/S2300E2301 - Taarak Mehta - Episode 2301.mp4"})}
+      {:ok, ~s({"filename":"/tmp/test/media/Season 2300/S2300E2301 - My Show - Episode 2301.mp4"})}
     end)
 
-    assert {:ok, "/tmp/test/media/Season 2300/S2300E2301 - Taarak Mehta - Episode 2301.mp4"} =
+    assert {:ok, "/tmp/test/media/Season 2300/S2300E2301 - My Show - Episode 2301.mp4"} =
              PathPredictor.predict_media_filepath(item)
   end
 

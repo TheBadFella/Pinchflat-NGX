@@ -1277,7 +1277,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
         %{
           media_filepath: nil,
           source_id: source.id,
-          title: "Taarak Mehta Ka Ooltah Chashmah - Episode 2301"
+          title: "My Show - Episode 2301"
         }
         |> media_item_fixture()
 
@@ -1309,7 +1309,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
                 output_template,
                 ["%(title)S", "%(ext)S"],
                 fn
-                  "%(title)S" -> "Taarak Mehta Ka Ooltah Chashmah - Episode 2301"
+                  "%(title)S" -> "My Show - Episode 2301"
                   "%(ext)S" -> "mp4"
                 end
               )
@@ -1324,7 +1324,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
              |> Map.merge(%{
                "id" => matched.media_id,
                "title" => matched.title,
-               "uploader" => "SAB TV",
+               "uploader" => "Example Channel",
                "description" => "desc",
                "upload_date" => "20210309",
                "filepath" => target,
@@ -1354,7 +1354,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
              |> Map.merge(%{
                "id" => unmatched.media_id,
                "title" => unmatched.title,
-               "uploader" => "SAB TV",
+               "uploader" => "Example Channel",
                "description" => "desc",
                "upload_date" => "20210309",
                "filepath" => target,
@@ -1370,7 +1370,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
 
       assert String.ends_with?(
                reloaded_matched.media_filepath,
-               "Season 2300/S2300E2301 - Taarak Mehta Ka Ooltah Chashmah - Episode 2301.mp4"
+               "Season 2300/S2300E2301 - My Show - Episode 2301.mp4"
              )
 
       assert Path.rootname(reloaded_matched.thumbnail_filepath) == Path.rootname(reloaded_matched.media_filepath)

@@ -5,7 +5,7 @@ defmodule Pinchflat.Downloading.TitleEpisodeTest do
 
   describe "parse/2 with default pattern" do
     test "extracts episode numbers from common episode markers" do
-      assert {:ok, 2301} = TitleEpisode.parse("TMKOC - Episode 2301 - Full Episode")
+      assert {:ok, 2301} = TitleEpisode.parse("My Show - Episode 2301 - Full Episode")
       assert {:ok, 2301} = TitleEpisode.parse("Ep 2301")
       assert {:ok, 2301} = TitleEpisode.parse("Ep. 2301")
       assert {:ok, 42} = TitleEpisode.parse("EP: 42")

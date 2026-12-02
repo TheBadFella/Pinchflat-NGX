@@ -96,7 +96,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
 
       media_item = update_media_profile_attribute(media_item, %{output_path_template: template})
 
-      matched = Repo.update!(Ecto.Changeset.change(media_item, title: "TMKOC - Episode 2301 - Full Episode"))
+      matched = Repo.update!(Ecto.Changeset.change(media_item, title: "My Show - Episode 2301 - Full Episode"))
 
       assert {:ok, res} = DownloadOptionBuilder.build(matched)
       assert {:output, "/tmp/test/media/Season 2300/S2300E2301 - %(title)S.%(ext)S"} in res
