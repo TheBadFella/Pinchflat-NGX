@@ -676,6 +676,8 @@ defmodule PinchflatWeb.CoreComponents do
         this.$refs.input.value = value
         this.syncFromInput()
         this.open = false
+        this.$refs.trigger.focus()
+        this.$refs.input.dispatchEvent(new Event('input', { bubbles: true }))
         this.$refs.input.dispatchEvent(new Event('change', { bubbles: true }))
       },
       init() {
@@ -697,7 +699,7 @@ defmodule PinchflatWeb.CoreComponents do
 
       <div class="flex">
         <div
-          class={["theme-field-shell relative isolate", select_shell_width(@inputclass)]}
+          class={["theme-field-shell relative isolate min-w-0", select_shell_width(@inputclass)]}
           x-data={@custom_select_data}
           x-init="init()"
           x-effect={"if (#{@rest_x_bind_disabled || "false"} || #{!!@rest_disabled}) open = false"}
@@ -763,7 +765,7 @@ defmodule PinchflatWeb.CoreComponents do
               <button
                 :if={@prompt_option}
                 type="button"
-                class="theme-select-option flex w-full items-center rounded-m3-sm px-4 py-2.5 text-left text-sm transition hover:border-theme-outline hover:bg-theme-surface-3 hover:text-theme-on-surface"
+                class="theme-select-option flex min-h-11 w-full items-center rounded-m3-sm px-4 py-2.5 text-left text-sm transition hover:border-theme-outline hover:bg-theme-surface-3 hover:text-theme-on-surface"
                 x-bind:class="selectedValue === '' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"
                 x-on:click="selectOption('')"
               >
@@ -776,7 +778,7 @@ defmodule PinchflatWeb.CoreComponents do
                 :for={option <- @select_options}
                 type="button"
                 data-value={option.value}
-                class="theme-select-option flex w-full items-center justify-between gap-3 rounded-m3-sm pl-4 pr-3.5 py-2.5 text-left text-sm transition hover:border-theme-outline hover:bg-theme-surface-3 hover:text-theme-on-surface"
+                class="theme-select-option flex min-h-11 w-full items-center justify-between gap-3 rounded-m3-sm pl-4 pr-3.5 py-2.5 text-left text-sm transition hover:border-theme-outline hover:bg-theme-surface-3 hover:text-theme-on-surface"
                 x-bind:class={"selectedValue === '#{option.value}' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"}
                 x-on:click="selectOption($el.dataset.value)"
               >
