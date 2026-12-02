@@ -1406,6 +1406,17 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         "Overrides the media profile's template for this source only",
         type: :long_code
       ),
+      field(
+        "Episode number regex",
+        source.episode_number_regex,
+        "Custom pattern used by title_episode and title_episode_season",
+        type: :code
+      ),
+      field(
+        "Season block size",
+        if(source.episode_season_block_size, do: "#{source.episode_season_block_size} episodes", else: nil),
+        "Episodes per season block for title_episode_season (defaults to 100)"
+      ),
       field("Series directory", source.series_directory, "Where source-level artwork and NFO files are written",
         type: :code
       ),
