@@ -248,7 +248,7 @@ defmodule Pinchflat.Discovery do
   end
 
   @doc """
-  Persists validated candidates without creating duplicate rows.
+  Persists validated candidates without creating duplicate rows, skipping channels already saved as sources.
   """
   def persist_suggestions(candidates, opts \\ []) when is_list(candidates) do
     now = Keyword.get(opts, :now) || now()
@@ -258,6 +258,7 @@ defmodule Pinchflat.Discovery do
 
       case upsert_suggestion(attrs) do
         {:ok, suggestion} -> {:cont, {:ok, [suggestion | persisted]}}
+        {:error, :existing_source} -> {:cont, {:ok, persisted}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
@@ -344,6 +345,7 @@ defmodule Pinchflat.Discovery do
       |> Candidate.deduplicate()
       |> exclude_candidates(opts)
       |> exclude_recently_validated(opts)
+      |> Enum.shuffle()
       |> Enum.take(max_candidates)
 
     validation_opts = Keyword.get(opts, :validation_opts, [])
@@ -358,11 +360,22 @@ defmodule Pinchflat.Discovery do
     persist_opts = if Keyword.has_key?(opts, :now), do: [now: Keyword.get(opts, :now)], else: []
 
     with {:ok, suggestions} <- persist_suggestions(validated_candidates, persist_opts) do
+      ids = Enum.map(suggestions, & &1.id)
+
+      visible_ids =
+        from(s in Suggestion, where: s.id in ^ids and s.state == :validated, select: s.id)
+        |> maybe_exclude_sources([])
+        |> Repo.all()
+        |> MapSet.new()
+
+      suggestions = Enum.filter(suggestions, &MapSet.member?(visible_ids, &1.id))
+
       {:ok,
        %{
          status: :completed,
          generated_count: length(generator_candidates),
          candidate_count: length(candidates),
+         checked_count: validation.checked_count,
          validated_count: length(validated_candidates),
          inserted_count: length(suggestions),
          generator_errors: Enum.reverse(generator_errors),
@@ -723,6 +736,7 @@ defmodule Pinchflat.Discovery do
       status: :disabled,
       generated_count: 0,
       candidate_count: 0,
+      checked_count: 0,
       validated_count: 0,
       inserted_count: 0,
       generator_errors: [],
@@ -735,6 +749,7 @@ defmodule Pinchflat.Discovery do
     Map.take(result, [
       :status,
       :candidate_count,
+      :checked_count,
       :validated_count,
       :inserted_count,
       :generator_errors,

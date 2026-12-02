@@ -141,27 +141,41 @@ defmodule PinchflatWeb.CoreComponents do
   end
 
   @doc """
-  Renders flash notices.
+  Renders a flash notice as a toast: a small card that floats over the page
+  (inside a `theme-toast-stack`) instead of pushing it down. Confirmations fade
+  after 5 seconds and errors after 10; hovering or focusing the toast pauses the
+  countdown. `persist` keeps it up until it is closed or hidden by `phx-*` JS.
 
   ## Examples
 
       <.flash kind={:info} flash={@flash} />
-      <.flash kind={:info} phx-mounted={show("#flash")}>Welcome Back!</.flash>
+      <.flash kind={:info} dismiss_after={10_000}>Download queued</.flash>
   """
   attr :id, :string, doc: "the optional id of flash container"
   attr :flash, :map, default: %{}, doc: "the map of flash messages to display"
   attr :title, :string, default: nil
   attr :kind, :atom, values: [:info, :error], doc: "used for styling and flash lookup"
-  attr :toast, :boolean, default: false, doc: "float in a corner and fade out instead of pushing the page down"
+  attr :dismiss_after, :integer, default: nil, doc: "milliseconds before it fades; defaults by kind"
+  attr :persist, :boolean, default: false, doc: "stay until closed; used by the connection notices"
   attr :rest, :global, doc: "the arbitrary HTML attributes to add to the flash container"
 
   slot :inner_block, doc: "the optional inner block that renders the flash message"
 
-  def flash(%{toast: true} = assigns) do
+  def flash(%{persist: true} = assigns) do
+    assigns = assign_new(assigns, :id, fn -> "flash-#{assigns.kind}" end)
+
+    ~H"""
+    <div id={@id} role="alert" class="pointer-events-auto w-full" {@rest}>
+      <.toast_card kind={@kind} title={@title} close={hide("##{@id}")}>{render_slot(@inner_block)}</.toast_card>
+    </div>
+    """
+  end
+
+  def flash(assigns) do
     assigns =
       assigns
       |> assign_new(:id, fn -> "flash-#{assigns.kind}" end)
-      |> assign(:dismiss_after, if(assigns.kind == :error, do: 10_000, else: 5_000))
+      |> assign(:dismiss_after, assigns.dismiss_after || if(assigns.kind == :error, do: 10_000, else: 5_000))
 
     ~H"""
     <div
@@ -169,78 +183,69 @@ defmodule PinchflatWeb.CoreComponents do
       id={@id}
       role={if @kind == :error, do: "alert", else: "status"}
       class="pointer-events-auto w-full"
-      x-data="{ open: true }"
+      x-data={"{ open: true, timer: null, start() { clearTimeout(this.timer); this.timer = setTimeout(() => this.open = false, #{@dismiss_after}) }, pause() { clearTimeout(this.timer) } }"}
       x-show="open"
-      x-init={"setTimeout(() => open = false, #{@dismiss_after})"}
+      x-init="start()"
+      x-on:mouseenter="pause()"
+      x-on:mouseleave="start()"
+      x-on:focusin="pause()"
+      x-on:focusout="start()"
       x-transition:enter="transition ease-out duration-200"
       x-transition:enter-start="opacity-0 translate-y-2"
       x-transition:leave="transition ease-in duration-300"
       x-transition:leave-end="opacity-0"
       {@rest}
     >
-      <div class={[
-        "flex items-start gap-3 rounded-m3-md border border-l-4 border-theme-outline/80 bg-theme-surface-2 p-4 text-theme-on-surface shadow-m3-3",
-        @kind == :info && "border-l-theme-success",
-        @kind == :error && "border-l-theme-error"
-      ]}>
-        <.icon
-          name={if @kind == :error, do: "hero-exclamation-circle", else: "hero-check-circle"}
-          class={"mt-0.5 h-5 w-5 shrink-0 #{if @kind == :error, do: "theme-status-error", else: "theme-status-success"}"}
-        />
-        <div class="min-w-0 flex-1">
-          <p :if={@title} class="text-sm font-semibold">{@title}</p>
-          <p class="text-sm text-theme-on-surface-muted">{msg}</p>
-        </div>
-        <button
-          type="button"
-          aria-label={gettext("close")}
-          class="theme-field-action -m-3"
-          x-on:click="open = false"
-        >
-          <.icon name="hero-x-mark" class="h-4 w-4" />
-        </button>
-      </div>
+      <.toast_card kind={@kind} title={@title} close="open = false">{msg}</.toast_card>
     </div>
     """
   end
 
-  def flash(assigns) do
-    assigns = assign_new(assigns, :id, fn -> "flash-#{assigns.kind}" end)
+  attr :kind, :atom, required: true
+  attr :title, :string, default: nil
+  attr :close, :any, required: true, doc: "an Alpine expression, or a Phoenix.LiveView.JS for persistent notices"
+  slot :inner_block, required: true
 
+  defp toast_card(assigns) do
     ~H"""
-    <div
-      :if={msg = render_slot(@inner_block) || Phoenix.Flash.get(@flash, @kind)}
-      id={@id}
-      class="pb-8"
-      role="alert"
-      {@rest}
-    >
-      <div class={[
-        "flex justify-between w-full rounded-m3-sm border-l-4 p-5 shadow-m3-1",
-        @kind == :info && "border-theme-success bg-theme-success/15 text-theme-on-surface",
-        @kind == :error && "border-theme-error bg-theme-error/15 text-theme-on-surface"
-      ]}>
-        <main>
-          <h5 :if={@title} class="mb-2 text-lg font-bold">{@title}</h5>
-
-          <p class="mt-2 text-md leading-5 opacity-80">{msg}</p>
-        </main>
-
-        <button
-          type="button"
-          aria-label={gettext("close")}
-          class="inline-flex min-h-11 min-w-11 items-center justify-center p-2 opacity-70 transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-theme-bg"
-          phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
-        >
-          <.icon name="hero-x-mark-solid" class="h-6 w-6" />
-        </button>
+    <div class={[
+      "flex items-start gap-3 rounded-m3-md border border-l-4 border-theme-outline/80 bg-theme-surface-2 p-4 text-theme-on-surface shadow-m3-3",
+      @kind == :info && "border-l-theme-success",
+      @kind == :error && "border-l-theme-error"
+    ]}>
+      <.icon
+        name={if @kind == :error, do: "hero-exclamation-circle", else: "hero-check-circle"}
+        class={"mt-0.5 h-5 w-5 shrink-0 #{if @kind == :error, do: "theme-status-error", else: "theme-status-success"}"}
+      />
+      <div class="min-w-0 flex-1">
+        <p :if={@title} class="text-sm font-semibold">{@title}</p>
+        <div class="text-sm text-theme-on-surface-muted">{render_slot(@inner_block)}</div>
       </div>
+      <button
+        :if={is_binary(@close)}
+        type="button"
+        aria-label={gettext("close")}
+        class="theme-field-action -m-3"
+        x-on:click={@close}
+      >
+        <.icon name="hero-x-mark" class="h-4 w-4" />
+      </button>
+      <button
+        :if={!is_binary(@close)}
+        type="button"
+        aria-label={gettext("close")}
+        class="theme-field-action -m-3"
+        phx-click={@close}
+      >
+        <.icon name="hero-x-mark" class="h-4 w-4" />
+      </button>
     </div>
     """
   end
 
   @doc """
-  Shows the flash group with standard titles and content.
+  Shows the page's flash messages as toasts, plus the notices shown while the
+  LiveView connection is down.
 
   ## Examples
 
@@ -248,39 +253,28 @@ defmodule PinchflatWeb.CoreComponents do
   """
   attr :flash, :map, required: true, doc: "the map of flash messages"
   attr :id, :string, default: "flash-group", doc: "the optional id of flash container"
-  attr :toast, :boolean, default: false, doc: "show messages as toasts that don't move the page"
-
-  def flash_group(%{toast: true} = assigns) do
-    ~H"""
-    <div
-      id={@id}
-      class="theme-toast-stack"
-    >
-      <.flash kind={:info} title="Done" flash={@flash} toast />
-      <.flash kind={:error} title="Something went wrong" flash={@flash} toast />
-    </div>
-    """
-  end
 
   def flash_group(assigns) do
     ~H"""
-    <div class="flex flex-col gap-7.5" id={@id}>
-      <.flash kind={:info} title="Success!" flash={@flash} /> <.flash kind={:error} title="Error!" flash={@flash} />
+    <div id={@id} class="theme-toast-stack">
+      <.flash kind={:info} title="Done" flash={@flash} />
+      <.flash kind={:error} title="Something went wrong" flash={@flash} />
       <.flash
         id="client-error"
         kind={:error}
         title="We can't find the internet"
+        persist
         phx-disconnected={show(".phx-client-error #client-error")}
         phx-connected={hide("#client-error")}
         hidden
       >
         Attempting to reconnect <.icon name="hero-arrow-path" class="ml-1 h-3 w-3 animate-spin" />
       </.flash>
-
       <.flash
         id="server-error"
         kind={:error}
-        title="Something went wrong!"
+        title="Something went wrong"
+        persist
         phx-disconnected={show(".phx-server-error #server-error")}
         phx-connected={hide("#server-error")}
         hidden
@@ -372,6 +366,7 @@ defmodule PinchflatWeb.CoreComponents do
   attr :inputclass, :string, default: ""
   attr :aria_label, :string, default: nil
   attr :align, :string, default: "auto", values: ~w(auto left right)
+  attr :fit_menu, :boolean, default: false
 
   attr :rest, :global, include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
@@ -379,6 +374,7 @@ defmodule PinchflatWeb.CoreComponents do
   slot :inner_block
   slot :input_append
   slot :input_action, doc: "a field action button shown inside the right edge of a text input"
+  slot :field_popover, doc: "a list positioned directly under a text input, such as suggestions to pick from"
 
   def input(%{field: %Phoenix.HTML.FormField{} = field} = assigns) do
     assigns
@@ -588,6 +584,7 @@ defmodule PinchflatWeb.CoreComponents do
           <div :if={@input_action != []} class="absolute inset-y-0 right-1 z-10 flex items-center">
             {render_slot(@input_action)}
           </div>
+          {render_slot(@field_popover)}
         </div>
         {render_slot(@input_append)}
       </div>
@@ -754,7 +751,10 @@ defmodule PinchflatWeb.CoreComponents do
             x-show="open"
             x-transition.scale.duration.120ms
             id={"#{@id}-options"}
-            class="theme-select-menu absolute z-[100] flex min-w-[12rem] w-max max-w-xs flex-col p-2"
+            class={[
+              "theme-select-menu absolute z-[100] flex flex-col p-2",
+              if(@fit_menu, do: "w-full", else: "min-w-[12rem] w-max max-w-xs")
+            ]}
             x-bind:class="(openUpwards ? 'bottom-full mb-2 ' : 'top-full mt-2 ') + (alignRight ? 'right-0' : 'left-0')"
             x-bind:style="{ maxHeight: menuHeight + 'px' }"
             role="listbox"
@@ -767,7 +767,9 @@ defmodule PinchflatWeb.CoreComponents do
                 x-bind:class="selectedValue === '' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"
                 x-on:click="selectOption('')"
               >
-                <span class="min-w-0 flex-1 whitespace-nowrap">{@prompt_option.label}</span>
+                <span class={["min-w-0 flex-1", if(@fit_menu, do: "wrap-anywhere", else: "whitespace-nowrap")]}>
+                  {@prompt_option.label}
+                </span>
               </button>
 
               <button
@@ -778,7 +780,9 @@ defmodule PinchflatWeb.CoreComponents do
                 x-bind:class={"selectedValue === '#{option.value}' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"}
                 x-on:click="selectOption($el.dataset.value)"
               >
-                <span class="min-w-0 flex-1 whitespace-nowrap">{option.label}</span>
+                <span class={["min-w-0 flex-1", if(@fit_menu, do: "wrap-anywhere", else: "whitespace-nowrap")]}>
+                  {option.label}
+                </span>
                 <.icon
                   name="hero-check"
                   class="ml-2 h-4 w-4 shrink-0 text-theme-primary"

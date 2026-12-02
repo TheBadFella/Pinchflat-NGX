@@ -6,6 +6,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.Downloading.OutputPathBuilder
   alias Pinchflat.Downloading.QualityOptionBuilder
+  alias Pinchflat.Downloading.TitleEpisode
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Settings
   alias Pinchflat.Sources
@@ -34,12 +35,13 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
          {:ok, thumbnail_options} <- thumbnail_options(media_item_with_preloads, override_opts) do
       built_options =
         default_options(override_opts) ++
+          other_site_options(media_item_with_preloads.source) ++
           youtube_options ++
           subtitle_options(media_profile) ++
           thumbnail_options ++
           metadata_options(media_profile) ++
           quality_options(media_profile) ++
-          sponsorblock_options(media_item_with_preloads.source, media_profile) ++
+          site_sponsorblock_options(media_item_with_preloads.source, media_profile) ++
           output_options ++
           build_config_file_options_for(media_item_with_preloads)
 
@@ -73,7 +75,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
 
   def build_youtube_options_for(%Source{} = source, client_override) do
     client = if is_nil(client_override), do: source.player_client, else: client_override
-    player_client_options(client) ++ PoTokenProvider.options()
+    if Source.other_site?(source), do: [], else: player_client_options(client) ++ PoTokenProvider.options()
   end
 
   def build_youtube_options_for(%MediaItem{} = media_item, client_override) do
@@ -215,6 +217,12 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   # yt-dlp accepts both flags in one invocation, so each category can be
   # removed or marked as a chapter independently. The source inherits either
   # list from its media profile unless it overrides them.
+  defp site_sponsorblock_options(source, media_profile) do
+    if Source.other_site?(source), do: [], else: sponsorblock_options(source, media_profile)
+  end
+
+  defp other_site_options(source), do: if(Source.other_site?(source), do: [:no_playlist], else: [])
+
   defp sponsorblock_options(source, media_profile) do
     [
       sponsorblock_remove: Enum.join(Source.effective_sponsorblock_remove_categories(source, media_profile), ","),
@@ -364,6 +372,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
 
   defp output_options_map(media_item_with_preloads) do
     source = media_item_with_preloads.source
+    {title_episode, title_episode_season} = title_episode_options(media_item_with_preloads, source)
 
     %{
       "media_item_id" => to_string(media_item_with_preloads.id),
@@ -378,8 +387,29 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
           media_item_with_preloads.translated_title || media_item_with_preloads.title || ""
         ),
       "media_playlist_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.playlist_index),
-      "media_upload_date_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.upload_date_index)
+      "media_upload_date_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.upload_date_index),
+      "title_episode" => title_episode,
+      "title_episode_season" => title_episode_season
     }
+  end
+
+  defp title_episode_options(media_item, source) do
+    pattern = source.episode_number_regex
+
+    case parse_title_episode(media_item, pattern) do
+      {:ok, episode} ->
+        season = TitleEpisode.season_for(episode, source.episode_season_block_size)
+        {OutputPathBuilder.padded_integer(episode), OutputPathBuilder.padded_integer(season)}
+
+      :error ->
+        {"%(upload_date>%m%d)S", "%(upload_date>%Y)S"}
+    end
+  end
+
+  defp parse_title_episode(media_item, pattern) do
+    with :error <- TitleEpisode.parse(media_item.title, pattern) do
+      TitleEpisode.parse(media_item.translated_title, pattern)
+    end
   end
 
   # The thumbnail must share the media file's basename (differing only in

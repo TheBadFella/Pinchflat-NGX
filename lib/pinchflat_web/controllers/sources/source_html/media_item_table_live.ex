@@ -708,7 +708,8 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
     {:noreply, socket}
   end
 
-  defp reload_topic(source_id), do: "media_table:#{source_id}"
+  @doc false
+  def reload_topic(source_id), do: "media_table:#{source_id}"
 
   defp broadcast_reload(socket) do
     PinchflatWeb.Endpoint.broadcast(reload_topic(socket.assigns.source.id), "reload", nil)

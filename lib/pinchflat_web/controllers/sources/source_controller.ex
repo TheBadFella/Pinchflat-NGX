@@ -11,6 +11,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   alias Pinchflat.Media.Relink
   alias Pinchflat.Sources
   alias Pinchflat.Sources.CustomPoster
+  alias Pinchflat.Sources.OutputTemplateSuggestions
   alias Pinchflat.Sources.PlaylistMemberships
   alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.Reconciliation
@@ -56,7 +57,6 @@ defmodule PinchflatWeb.Sources.SourceController do
         search_term = IndexTableLive.normalize_search_term(params["q"])
 
         conn
-        |> PinchflatWeb.Layouts.put_toast_flash()
         |> render(:index,
           source_type: source_type,
           initial_view_mode: initial_view_mode,
@@ -156,6 +156,7 @@ defmodule PinchflatWeb.Sources.SourceController do
         [
           media_profiles: profiles,
           available_folders: saved_source_folders(),
+          output_templates: OutputTemplateSuggestions.list(),
           current_path: ~p"/sources/new",
           layout: get_onboarding_layout(),
           # Most of these don't actually _need_ to be nullified at this point,
@@ -291,6 +292,7 @@ defmodule PinchflatWeb.Sources.SourceController do
           changeset: changeset,
           media_profiles: profiles,
           available_folders: saved_source_folders(),
+          output_templates: OutputTemplateSuggestions.list(),
           cutoff_downloaded_items: cutoff_downloaded_items(source),
           current_path: ~p"/sources/#{source}/edit"
         ],
@@ -1002,6 +1004,7 @@ defmodule PinchflatWeb.Sources.SourceController do
               changeset: changeset,
               media_profiles: profiles,
               available_folders: saved_source_folders(),
+              output_templates: OutputTemplateSuggestions.list(),
               current_path: ~p"/sources/new",
               layout: get_onboarding_layout(),
               new_source: true,
@@ -1033,6 +1036,7 @@ defmodule PinchflatWeb.Sources.SourceController do
               changeset: %{changeset | action: :update},
               media_profiles: profiles,
               available_folders: saved_source_folders(),
+              output_templates: OutputTemplateSuggestions.list(),
               cutoff_downloaded_items: cutoff_downloaded_items(source),
               current_path: ~p"/sources/#{source}/edit"
             ],

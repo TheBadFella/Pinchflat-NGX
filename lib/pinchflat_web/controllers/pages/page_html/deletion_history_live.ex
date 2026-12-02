@@ -111,13 +111,17 @@ defmodule Pinchflat.Pages.DeletionHistoryLive do
 
   defp detail(%{kind: :source} = event) do
     type = if event.collection_type, do: String.capitalize(event.collection_type), else: "Source"
-    items = "#{event.item_count || 0} #{if event.item_count == 1, do: "media record", else: "media records"}"
-    files = if event.files_deleted, do: "File deletion was selected.", else: "Files were kept on disk."
-
-    "#{type} source deleted. #{items} removed from the library. #{files}"
+    entries = "#{event.item_count || 0} indexed #{if event.item_count == 1, do: "entry", else: "entries"}"
+    "#{type} source deleted. #{source_file_detail(event)} Removed #{entries} across all download statuses."
   end
 
   defp detail(_event), do: "Media files deleted; the media item is kept"
+
+  defp source_file_detail(%{files_deleted: false}), do: "Files were kept on disk."
+  defp source_file_detail(%{media_files_removed: nil}), do: "File deletion was selected."
+  defp source_file_detail(%{media_files_removed: 1}), do: "1 downloaded media file deleted."
+
+  defp source_file_detail(%{media_files_removed: count}), do: "#{count} downloaded media files deleted."
 
   defp reason_label(:user), do: "You deleted it"
   defp reason_label(:retention), do: "Retention period ended"

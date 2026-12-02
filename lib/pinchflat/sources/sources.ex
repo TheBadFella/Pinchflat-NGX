@@ -1082,6 +1082,7 @@ defmodule Pinchflat.Sources do
     # keep-files delete must not strand a watched artifact without a tombstone.
     result =
       with false <- Enum.any?(items, &(MediaWatch.watched?(&1.id) or Media.pending_first_artifact?(&1))),
+           existing_paths = existing_media_paths(items, delete_files),
            :ok <- delete_source_items(items, delete_files) do
         Tasks.delete_tasks_for(source)
         if delete_files, do: delete_source_files(source)
@@ -1090,7 +1091,14 @@ defmodule Pinchflat.Sources do
         case Repo.delete(source) do
           {:ok, _deleted_source} = result ->
             CustomPoster.delete_owned_file(source)
-            DeletionHistory.record_source_deletion(source, length(items), opts)
+            removed_count = Enum.count(existing_paths, &(not File.exists?(&1)))
+
+            DeletionHistory.record_source_deletion(
+              source,
+              length(items),
+              Keyword.put(opts, :media_files_removed, removed_count)
+            )
+
             result
 
           error ->
@@ -1106,6 +1114,15 @@ defmodule Pinchflat.Sources do
     end
 
     result
+  end
+
+  defp existing_media_paths(_items, false), do: []
+
+  defp existing_media_paths(items, true) do
+    items
+    |> Enum.map(& &1.media_filepath)
+    |> Enum.uniq()
+    |> Enum.filter(&(is_binary(&1) and File.regular?(&1)))
   end
 
   defp delete_source_items(items, delete_files) do

@@ -81,6 +81,8 @@ defmodule Pinchflat.Sources.Source do
     media_profile_id
     output_path_template_override
     output_path_template_shorts_override
+    episode_number_regex
+    episode_season_block_size
     marked_for_deletion_at
     min_duration_seconds
     max_duration_seconds
@@ -272,6 +274,8 @@ defmodule Pinchflat.Sources.Source do
     field :download_subdirectory, :string
     field :output_path_template_override, :string
     field :output_path_template_shorts_override, :string
+    field :episode_number_regex, :string
+    field :episode_season_block_size, :integer
 
     field :min_duration_seconds, :integer
     field :max_duration_seconds, :integer
@@ -377,6 +381,10 @@ defmodule Pinchflat.Sources.Source do
   defp effective_sponsorblock_value(nil, _media_profile, _field), do: []
   defp effective_sponsorblock_value(categories, _media_profile, _field), do: categories
 
+  @doc "Returns whether a source was added through the experimental other-sites downloader."
+  def other_site?(%__MODULE__{collection_id: "yt-dlp:" <> _}), do: true
+  def other_site?(_), do: false
+
   @doc false
   def changeset(source, attrs, validation_stage \\ :initial) do
     # See above for rationale
@@ -399,8 +407,12 @@ defmodule Pinchflat.Sources.Source do
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
     |> validate_original_url()
+    |> validate_other_site_url()
     |> validate_filter_regex(:title_filter_regex)
     |> validate_filter_regex(:description_filter_regex)
+    |> normalize_episode_number_regex()
+    |> validate_episode_number_regex()
+    |> validate_number(:episode_season_block_size, greater_than_or_equal_to: 1, less_than_or_equal_to: 100_000)
     |> normalize_title_language()
     |> validate_title_language()
     |> validate_playlist_exclusions()
@@ -663,6 +675,19 @@ defmodule Pinchflat.Sources.Source do
 
   defp validate_original_url(changeset), do: changeset
 
+  defp validate_other_site_url(changeset) do
+    # Retargeting through the source form would replace the site's identity with a bare video ID.
+    if other_site?(changeset.data) and changed?(changeset, :original_url) do
+      add_error(
+        changeset,
+        :original_url,
+        "Add a different video from Other Websites instead of changing this source URL."
+      )
+    else
+      changeset
+    end
+  end
+
   defp normalize_download_subdirectory(changeset) do
     update_change(changeset, :download_subdirectory, fn
       nil ->
@@ -819,6 +844,26 @@ defmodule Pinchflat.Sources.Source do
     :min_duration_seconds,
     :max_duration_seconds
   ]
+
+  defp normalize_episode_number_regex(changeset) do
+    case get_change(changeset, :episode_number_regex) do
+      value when is_binary(value) ->
+        trimmed = String.trim(value)
+        put_change(changeset, :episode_number_regex, if(trimmed == "", do: nil, else: trimmed))
+
+      _ ->
+        changeset
+    end
+  end
+
+  defp validate_episode_number_regex(changeset) do
+    validate_change(changeset, :episode_number_regex, fn :episode_number_regex, pattern ->
+      case Regex.compile(pattern, "iu") do
+        {:ok, _} -> []
+        {:error, _} -> [episode_number_regex: "is not a valid regular expression"]
+      end
+    end)
+  end
 
   # Turning a removed source back on is how the user says to check it again.
   defp clear_removed_when_enabled(changeset) do

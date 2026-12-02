@@ -180,7 +180,7 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
 
     html = render(view)
     assert html =~ ~s(data-status="completed")
-    assert html =~ "Scan completed. 1 new suggestion(s) added."
+    assert html =~ "Scan completed. 1 suggestion is available from this scan."
     assert has_element?(view, "#discovery-suggestion-#{suggestion.external_channel_id}", "Broadcast fixture")
   end
 

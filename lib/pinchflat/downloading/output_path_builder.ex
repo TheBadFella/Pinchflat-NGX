@@ -5,7 +5,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
 
   alias Pinchflat.Downloading.OutputPath.Parser, as: TemplateParser
 
-  @padded_identifiers ~w(media_playlist_index media_upload_date_index)
+  @padded_identifiers ~w(media_playlist_index media_upload_date_index title_episode title_episode_season)
   @default_padding_width 2
   @max_padding_width 6
 
@@ -27,6 +27,17 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
       |> String.replace("%", "%%")
 
     {:literal, if(component == "", do: "_", else: component)}
+  end
+
+  @doc "Returns the directory prefix before the first yt-dlp field."
+  def static_directory(template) do
+    @yt_dlp_field_regex
+    |> Regex.split(template, include_captures: true)
+    |> Enum.take_while(&(&1 == "%%" or not field?(&1)))
+    |> Enum.join()
+    |> String.replace("%%", "%")
+    |> Kernel.<>("_")
+    |> Path.dirname()
   end
 
   @doc """
@@ -168,7 +179,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
   end
 
   defp validate_interpolation({identifier, _width}) do
-    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, " and ")} accept one"}
+    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, ", ")} accept one"}
   end
 
   @doc """

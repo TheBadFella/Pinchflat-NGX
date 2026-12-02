@@ -19,6 +19,7 @@ defmodule Pinchflat.DeletionHistory.DeletionEvent do
     field :media_id, :string
     field :media_title, :string
     field :item_count, :integer
+    field :media_files_removed, :integer
     field :files_deleted, :boolean, default: false
 
     timestamps(type: :utc_datetime, updated_at: false)

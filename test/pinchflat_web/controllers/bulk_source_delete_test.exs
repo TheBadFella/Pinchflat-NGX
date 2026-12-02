@@ -89,7 +89,7 @@ defmodule PinchflatWeb.BulkSourceDeleteTest do
     html = conn |> recycle() |> get(redirected_to(conn)) |> html_response(200)
 
     assert html =~ "Deleting 1 source. Downloaded files are kept."
-    assert html =~ ~s|x-init="setTimeout(() =&gt; open = false, 5000)"|
+    assert html =~ "this.open = false, 5000)"
     assert html =~ "theme-toast-stack"
   end
 

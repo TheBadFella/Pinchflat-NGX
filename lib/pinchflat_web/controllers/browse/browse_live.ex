@@ -24,7 +24,12 @@ defmodule PinchflatWeb.Browse.BrowseLive do
 
     socket =
       socket
-      |> assign(:page_title, "Browse YouTube")
+      |> assign(:page_title, if(session["quick_download_only"], do: "Sources", else: "Browse YouTube"))
+      |> assign(:quick_download_only?, session["quick_download_only"] == true)
+      |> assign(
+        :paste_trigger_id,
+        if(session["quick_download_only"], do: "sources-quick-download", else: "open-paste-url-button")
+      )
       |> assign(:profiles, profiles)
       |> assign(:selected_profile_id, selected_profile_id)
       |> assign(:query, "")
