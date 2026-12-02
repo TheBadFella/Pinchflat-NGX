@@ -65,7 +65,9 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert html =~ ~s|x-data="settingsNav()"|
       assert html =~ ~s(id="setting-search")
       refute html =~ ~s(aria-label="Settings in )
-      assert html =~ ~r/class="theme-surface-raised sticky bottom-0[^"]*">\s*<button[^>]*>\s*Save Media profile/
+      # Save sits under the section rail on lg and in a bar fixed to the card's bottom below lg.
+      assert html =~ ~r/lg:border-t[^"]*lg:pt-4">\s*<button[^>]*>\s*Save media profile/
+      assert html =~ ~r/data-save-bar[^>]*lg:hidden[^>]*>.*?Save media profile/s
       assert html =~ "lg:bg-theme-surface-2"
 
       separated =

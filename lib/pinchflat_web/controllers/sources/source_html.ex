@@ -70,6 +70,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :yt_dlp_options_profile_presence, :map, default: %{}
   attr :yt_dlp_error, :string, default: nil
 
+  slot :poster,
+    doc:
+      "custom poster controls, shown as their own section after Name and description. Its fields must name their own forms with `form=`, since forms can't nest."
+
   def source_form(assigns)
 
   @doc """

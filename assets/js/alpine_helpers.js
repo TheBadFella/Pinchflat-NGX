@@ -46,6 +46,24 @@ window.setSidebarCollapsed = (collapsed) => {
 // sections are `section[data-setting-group][id]` under `[data-settings]`, one setting is
 // `[data-setting]` (the parent of a field label is tagged automatically) and a collapsed
 // group is `details[data-setting-group]`.
+// Values of a form's fields, by name, for the fields `keep` accepts.
+function formFieldValues(form, keep) {
+  const values = new Map()
+  for (const [name, value] of new FormData(form)) {
+    if (!keep(name)) continue
+    values.set(name, [...(values.get(name) || []), typeof value === 'string' ? value : value.name])
+  }
+  return values
+}
+
+// How many fields (by name) differ between two `formFieldValues` snapshots.
+function changedFieldCount(before, after) {
+  const names = new Set([...before.keys(), ...after.keys()])
+  return [...names].filter(
+    (name) => JSON.stringify(before.get(name)) !== JSON.stringify(after.get(name))
+  ).length
+}
+
 window.settingsNav = () => {
   let root
   let sectionLockTimer
@@ -55,6 +73,28 @@ window.settingsNav = () => {
     settingMatches: 0,
     activeSection: '',
     sectionLocked: false,
+    unsavedChanges: 0,
+    // Count fields that differ from how they were when the user first touched the form. Widgets
+    // fill hidden inputs while the page starts up, so a snapshot taken on load can already be
+    // stale; they also write without input events, so attribute changes are watched as well.
+    trackChanges(form, keep) {
+      let saved
+      const check = () => {
+        if (saved) this.unsavedChanges = changedFieldCount(saved, formFieldValues(form, keep))
+      }
+      const snapshot = () => (saved ||= formFieldValues(form, keep))
+      ;['pointerdown', 'keydown', 'focusin'].forEach((type) =>
+        form.addEventListener(type, snapshot, { capture: true })
+      )
+      form.addEventListener('input', check)
+      form.addEventListener('change', check)
+      new MutationObserver(check).observe(form, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['value', 'disabled']
+      })
+    },
     // Highlight a section and hold it briefly: the scroll a jump causes would otherwise let the
     // observer pick the section it passes through.
     showSection(id) {
@@ -65,6 +105,9 @@ window.settingsNav = () => {
     },
     init() {
       root = this.$el
+      if (root.tagName === 'FORM') {
+        this.trackChanges(root, (name) => !name.startsWith('_') && name !== 'setting_search')
+      }
       root
         .querySelectorAll('[data-settings] label[for]:not(.theme-switch-target)')
         .forEach((label) => {
@@ -161,40 +204,19 @@ window.settingsNav = () => {
 
 window.settingsPage = () => {
   const nav = window.settingsNav()
-  let form
-  let savedValues
-  let observer
-
-  function settingsValues() {
-    return JSON.stringify([...new FormData(form)].filter(([name]) => name.startsWith('setting[')))
-  }
 
   return {
     ...nav,
-    settingsDirty: false,
+    get settingsDirty() {
+      return this.unsavedChanges > 0
+    },
     init() {
       this.applyHash()
       window.addEventListener('hashchange', () => this.applyHash())
       nav.init.call(this)
-
-      form = this.$el.querySelector('#settings-form')
-      this.$nextTick(() => {
-        savedValues = settingsValues()
-        // Codec priorities update hidden inputs, including when reordered by a button or pointer.
-        observer = new MutationObserver(() => this.checkSettingsChanges())
-        observer.observe(form, {
-          subtree: true,
-          childList: true,
-          attributes: true,
-          attributeFilter: ['value', 'disabled']
-        })
-      })
-    },
-    destroy() {
-      observer?.disconnect()
-    },
-    checkSettingsChanges() {
-      if (savedValues !== undefined) this.settingsDirty = settingsValues() !== savedValues
+      this.trackChanges(this.$el.querySelector('#settings-form'), (name) =>
+        name.startsWith('setting[')
+      )
     },
     applyHash() {
       const hash = (window.location.hash || '').replace('#', '')

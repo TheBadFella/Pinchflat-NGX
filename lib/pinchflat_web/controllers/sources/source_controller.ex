@@ -56,7 +56,6 @@ defmodule PinchflatWeb.Sources.SourceController do
         search_term = IndexTableLive.normalize_search_term(params["q"])
 
         conn
-        |> PinchflatWeb.Layouts.put_toast_flash()
         |> render(:index,
           source_type: source_type,
           initial_view_mode: initial_view_mode,

@@ -713,6 +713,28 @@ defmodule PinchflatWeb.SourceControllerTest do
       refute response =~ "Remove Custom Poster"
     end
 
+    test "places the poster after Name and description, outside the source form", %{conn: conn, source: source} do
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+      document = LazyHTML.from_document(response)
+
+      sections = document |> LazyHTML.query("[data-settings] section[data-setting-group]") |> LazyHTML.attribute("id")
+      assert ["source-general", "source-metadata", "source-poster" | _] = sections
+      assert response =~ ~s(href="#source-poster")
+
+      # The poster fields submit their own forms, so they never ride along with Save source.
+      assert document |> LazyHTML.query("#poster-url") |> LazyHTML.attribute("form") == ["poster-url-form"]
+      assert document |> LazyHTML.query("#poster-file") |> LazyHTML.attribute("form") == ["poster-upload-form"]
+      assert document |> LazyHTML.query("form#poster-upload-form[enctype='multipart/form-data']") |> Enum.count() == 1
+      assert document |> LazyHTML.query("form#poster-url-form") |> Enum.count() == 1
+    end
+
+    test "new source has no poster section", %{conn: conn} do
+      response = conn |> get(~p"/sources/new") |> html_response(200)
+
+      refute response =~ ~s(id="source-poster")
+      refute response =~ ~s(href="#source-poster")
+    end
+
     test "renders restore automatic downloads action for manual playlists", %{conn: conn} do
       source = source_fixture(%{collection_type: :playlist, selection_mode: :manual, download_media: false})
 

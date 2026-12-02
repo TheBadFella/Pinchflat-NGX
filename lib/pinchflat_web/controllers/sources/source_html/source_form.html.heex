@@ -102,16 +102,25 @@
         placeholder="cutoff, cookies, folder"
         desktop_nav_surface={:surface_2}
         bleed="-mx-4 bg-theme-surface-2 px-4 md:-mx-6 md:px-6"
-        sections={[
-          {"source-general", "General"},
-          {"source-metadata", "Name and description"},
-          {"source-indexing", "Indexing", "!isVideoSource"},
-          {"source-downloading", "Downloading"},
-          {"source-cleanup", "Cutoff and retention"},
-          {"source-sponsorblock", "SponsorBlock"},
-          {"source-advanced", "Advanced"}
-        ]}
-      />
+        sections={
+          [
+            {"source-general", "General"},
+            {"source-metadata", "Name and description"},
+            @poster != [] && {"source-poster", "Poster"},
+            {"source-indexing", "Indexing", "!isVideoSource"},
+            {"source-downloading", "Downloading"},
+            {"source-cleanup", "Cutoff and retention"},
+            {"source-sponsorblock", "SponsorBlock"},
+            {"source-advanced", "Advanced"}
+          ]
+          |> Enum.filter(& &1)
+        }
+        retry={@changeset.action != nil}
+      >
+        <:save>
+          <.button class="w-full" rounding="rounded-m3-sm">Save source</.button>
+        </:save>
+      </.settings_nav>
 
       <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
         <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />
@@ -305,6 +314,14 @@
               x-on:input="locked = true"
             />
           </.metadata_field_lock>
+        </section>
+        <section
+          :if={@poster != []}
+          id="source-poster"
+          data-setting-group
+          class="theme-surface-raised px-5 py-5 sm:px-7.5 scroll-mt-36 lg:scroll-mt-24"
+        >
+          {render_slot(@poster)}
         </section>
         <section
           id="source-indexing"
@@ -1646,9 +1663,9 @@
           />
         </section>
 
-        <div class="theme-surface-raised sticky bottom-0 z-10 px-5 py-3 sm:px-7.5">
-          <.button class="w-full sm:w-auto" rounding="rounded-m3-sm">Save Source</.button>
-        </div>
+        <.form_save_bar retry={@changeset.action != nil}>
+          <.button class="shrink-0" rounding="rounded-m3-sm">Save source</.button>
+        </.form_save_bar>
       </div>
     </div>
   </section>
