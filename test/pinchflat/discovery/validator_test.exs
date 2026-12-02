@@ -38,10 +38,19 @@ defmodule Pinchflat.Discovery.ValidatorTest do
 
     result = Validator.validate(candidates, max_results: 2, max_concurrency: 1, timeout: 5, validate_fun: validate_fun)
 
+    assert result.checked_count == 2
     assert result.validated == []
     assert length(result.rejected) == 2
     assert Enum.all?(result.rejected, &(&1.reason == :timeout))
     refute_received {:validated, "third"}
+  end
+
+  test "rejects metadata for a different channel when the reference already has an ID" do
+    original = @channel_id |> Normalizer.normalize_reference() |> Candidate.from_reference(:featured)
+    different_id = "UC" <> String.duplicate("b", 22)
+
+    assert {:error, :malformed} =
+             Validator.normalize_validated_candidate(original, %{channel_id: different_id, channel_name: "Other"})
   end
 
   defp candidate(handle) do

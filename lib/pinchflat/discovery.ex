@@ -375,6 +375,7 @@ defmodule Pinchflat.Discovery do
          status: :completed,
          generated_count: length(generator_candidates),
          candidate_count: length(candidates),
+         checked_count: validation.checked_count,
          validated_count: length(validated_candidates),
          inserted_count: length(suggestions),
          generator_errors: Enum.reverse(generator_errors),
@@ -735,6 +736,7 @@ defmodule Pinchflat.Discovery do
       status: :disabled,
       generated_count: 0,
       candidate_count: 0,
+      checked_count: 0,
       validated_count: 0,
       inserted_count: 0,
       generator_errors: [],
@@ -747,6 +749,7 @@ defmodule Pinchflat.Discovery do
     Map.take(result, [
       :status,
       :candidate_count,
+      :checked_count,
       :validated_count,
       :inserted_count,
       :generator_errors,

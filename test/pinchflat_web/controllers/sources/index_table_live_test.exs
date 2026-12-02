@@ -674,23 +674,25 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
   describe "indexing column" do
     test "shows how often each source is indexed in the table and the poster grid", %{conn: conn} do
       daily = source_fixture(custom_name: "Daily", index_frequency_minutes: 24 * 60)
-      fast = source_fixture(custom_name: "Fast", fast_index: true)
+      fast = source_fixture(custom_name: "Fast", fast_index: true, index_frequency_minutes: 360)
       once = source_fixture(custom_name: "Once", index_frequency_minutes: -1)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
-      assert has_element?(view, ~s(th button[data-label="Index Frequency"] [data-icon="hero-clock"]))
+      assert has_element?(view, ~s(th button[data-label="Full Index Frequency"] [data-icon="hero-clock"]))
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Daily"
       assert render_element(view, "#source-indexing-mobile-#{daily.id}") =~ "Daily"
       assert has_element?(view, "#source-retention-mobile-#{daily.id}")
       refute has_element?(view, "article p", "Retention:")
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Indexed every day"
-      assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min"
+      assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min · 6 Hours"
+      assert render_element(view, "#source-indexing-mobile-#{fast.id}") =~ "10 Min · 6 Hours"
       assert render_element(view, "#source-indexing-#{once.id}") =~ "Indexed only once"
 
       session = Map.put(create_session(), "initial_view_mode", "grid")
       {:ok, grid, _html} = live_isolated(conn, IndexTableLive, session: session)
       assert render_element(grid, "#source-indexing-grid-#{daily.id}") =~ "Daily"
+      assert render_element(grid, "#source-indexing-grid-#{fast.id}") =~ "10 Min · 6 Hours"
     end
 
     test "changes a source's index frequency from the list", %{conn: conn} do
@@ -769,7 +771,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: session)
       render_click(view, "toggle_select_all")
 
-      refute has_element?(view, ~s(th button[data-label="Index Frequency"]))
+      refute has_element?(view, ~s(th button[data-label="Full Index Frequency"]))
       refute has_element?(view, ~s(th button[data-label="Download Retention Cutoff"]))
       refute has_element?(view, "#source-indexing-#{video.id}")
       refute has_element?(view, "#source-retention-mobile-#{video.id}")
@@ -792,7 +794,13 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert {"Hourly", "Indexed every hour"} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 60})
       assert {"6 Hours", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 360})
       assert {"Monthly", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 43_200})
-      assert {"10 Min", _} = IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: 43_200})
+
+      assert {"10 Min · Monthly", _} =
+               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: 43_200})
+
+      assert {"10 Min · Once", _} =
+               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: -1})
+
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{fast_index: false, index_frequency_minutes: 0})
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: -1})
     end
@@ -824,7 +832,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
   end
 
   describe "sorting by index frequency and download cutoff" do
-    test "orders sources by how often they are indexed, with fast indexing first and once-only last",
+    test "orders sources by full index interval even when they use fast indexing",
          %{conn: conn} do
       weekly = source_fixture(custom_name: "A weekly", index_frequency_minutes: 7 * 24 * 60)
       once = source_fixture(custom_name: "B once", index_frequency_minutes: -1)
@@ -834,10 +842,10 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [fast.id, hourly.id, weekly.id, once.id]
+      assert ordered_source_ids(render_element(view, "#source-table")) == [hourly.id, weekly.id, fast.id, once.id]
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [once.id, weekly.id, hourly.id, fast.id]
+      assert ordered_source_ids(render_element(view, "#source-table")) == [once.id, fast.id, weekly.id, hourly.id]
     end
 
     test "orders sources by their download cutoff, shortest window first and no cutoff last", %{conn: conn} do

@@ -111,8 +111,8 @@ defmodule Pinchflat.Pages.DeletionHistoryLive do
 
   defp detail(%{kind: :source} = event) do
     type = if event.collection_type, do: String.capitalize(event.collection_type), else: "Source"
-    items = "#{event.item_count || 0} #{if event.item_count == 1, do: "media record", else: "media records"}"
-    "#{type} source deleted. #{items} removed from the library. #{source_file_detail(event)}"
+    entries = "#{event.item_count || 0} indexed #{if event.item_count == 1, do: "entry", else: "entries"}"
+    "#{type} source deleted. #{source_file_detail(event)} Removed #{entries} across all download statuses."
   end
 
   defp detail(_event), do: "Media files deleted; the media item is kept"

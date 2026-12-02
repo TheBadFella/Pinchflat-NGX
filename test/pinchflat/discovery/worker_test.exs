@@ -40,23 +40,41 @@ defmodule Pinchflat.Discovery.WorkerTest do
       assert :ok = perform_job(Worker, %{"manual" => true})
     end
 
-    test "a manual scan saves a mentioned channel from successful yt-dlp output" do
+    test "a manual scan saves mentioned channels from channel metadata without inspecting uploads" do
       Settings.set(channel_discovery_mentions_enabled: true)
       Settings.set(channel_discovery_featured_enabled: false)
-      source_fixture(%{description: "See https://www.youtube.com/@discoveryexample for more."})
+
+      source_fixture(%{
+        description:
+          "See https://www.youtube.com/@discoveryexample and https://www.youtube.com/@secondexample for more."
+      })
+
       channel_id = "UC" <> String.duplicate("a", 22)
+      second_id = "UC" <> String.duplicate("b", 22)
       canonical_url = "https://www.youtube.com/channel/#{channel_id}"
 
-      expect(YtDlpRunnerMock, :run, fn "https://www.youtube.com/@discoveryexample",
-                                       :channel_discovery_validate,
-                                       _command_opts,
-                                       _output_template,
-                                       _additional_opts ->
-        {:ok, Jason.encode!(%{channel_id: channel_id, channel: "Discovery Example"})}
+      identities = %{
+        "https://www.youtube.com/@discoveryexample" => {channel_id, "Discovery Example"},
+        "https://www.youtube.com/@secondexample" => {second_id, "Second Example"}
+      }
+
+      expect(YtDlpRunnerMock, :run, 2, fn url, :channel_discovery_validate, opts, template, extra ->
+        assert {:playlist_items, 0} in opts
+        assert :flat_playlist in opts
+        assert String.starts_with?(template, "playlist:")
+        assert extra[:use_cookies] == false
+        {id, name} = Map.fetch!(identities, url)
+        {:ok, Jason.encode!(%{_type: "playlist", id: id, title: name})}
       end)
 
+      Discovery.subscribe()
       assert {:ok, %Oban.Job{args: args}} = Worker.kickoff()
       assert :ok = perform_job(Worker, args)
+
+      assert_receive %Phoenix.Socket.Broadcast{
+        event: "scan_completed",
+        payload: %{candidate_count: 2, checked_count: 2, validated_count: 2, inserted_count: 2}
+      }
 
       assert [
                %Suggestion{
@@ -64,7 +82,8 @@ defmodule Pinchflat.Discovery.WorkerTest do
                  canonical_url: ^canonical_url,
                  channel_name: "Discovery Example",
                  state: :validated
-               }
+               },
+               %Suggestion{external_channel_id: ^second_id, channel_name: "Second Example"}
              ] = Discovery.list_suggestions()
     end
   end
