@@ -5,8 +5,9 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   playlist's order. Media servers and players that read playlist files can then
   show the channel's playlists, including videos in more than one playlist.
 
-  Files go in the folder that contains all of the source's downloads, with
-  paths relative to it. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
+  Files go in the channel's fixed output folder when it contains all the
+  source's downloads, or the deepest common folder otherwise. Entries use
+  relative paths. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
   only files with this source's line are ever replaced or removed, so playlist
   files written by people or other sources are left alone.
   """
@@ -15,6 +16,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
 
   require Logger
 
+  alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.OutputPathBuilder
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Repo
@@ -31,7 +33,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   def sync(%Source{collection_type: :channel} = source) do
     downloaded = downloaded_paths(source)
 
-    case common_directory(downloaded) do
+    case playlist_directory(source, downloaded) do
       nil ->
         {:ok, 0}
 
@@ -137,7 +139,24 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     |> Enum.filter(&File.regular?/1)
   end
 
-  defp common_directory([]), do: nil
+  defp playlist_directory(_source, []), do: nil
+
+  defp playlist_directory(source, downloaded) do
+    common = common_directory(downloaded)
+
+    directory =
+      source
+      |> Repo.preload(:media_profile)
+      |> DownloadOptionBuilder.build_output_path_for()
+      |> OutputPathBuilder.static_directory()
+
+    media_root = Application.fetch_env!(:pinchflat, :media_directory)
+
+    if common && directory != media_root &&
+         (common == directory || String.starts_with?(common, directory <> "/")),
+       do: directory,
+       else: common
+  end
 
   defp common_directory(paths) do
     paths

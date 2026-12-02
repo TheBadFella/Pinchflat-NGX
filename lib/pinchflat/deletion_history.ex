@@ -22,10 +22,12 @@ defmodule Pinchflat.DeletionHistory do
   def record_source_deletion(%Source{} = source, item_count, opts \\ []) do
     reason = Keyword.get(opts, :reason, :user)
     files_deleted = Keyword.get(opts, :delete_files, false)
+    media_files_removed = Keyword.get(opts, :media_files_removed)
 
     Logger.info(
       "Deleted source ##{source.id} #{inspect(source_name(source))} (#{source.original_url}) " <>
-        "reason=#{reason} items=#{item_count} files_deleted=#{files_deleted}"
+        "reason=#{reason} items=#{item_count} files_deleted=#{files_deleted} " <>
+        "media_files_removed=#{inspect(media_files_removed)}"
     )
 
     insert(%{
@@ -36,6 +38,7 @@ defmodule Pinchflat.DeletionHistory do
       source_url: source.original_url,
       collection_type: source.collection_type && to_string(source.collection_type),
       item_count: item_count,
+      media_files_removed: media_files_removed,
       files_deleted: files_deleted
     })
   end

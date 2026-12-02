@@ -353,7 +353,7 @@
                 options={friendly_index_frequencies()}
                 type="select"
                 label="Full Index Frequency"
-                help="How often Pinchflat-ngx reads the entire channel or playlist, including when Fast Indexing is on."
+                help="Fast Indexing has its own schedule. Choose a longer interval for full scans, or run a full scan only when the source is created."
               />
               <div phx-click={show_modal("upgrade-modal")}>
                 <.input
@@ -1106,7 +1106,7 @@
                 type="text"
                 inputclass="font-mono"
                 label="Description Filter Regex"
-                help="Match text in the video description. If you set both filters, a match in either the title or the description qualifies. Leave blank to skip this filter."
+                help="Match the full video description, including line breaks. If you set both filters, a match in either the title or description qualifies."
               />
             </section>
           </fieldset>

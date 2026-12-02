@@ -709,6 +709,21 @@ defmodule Pinchflat.MediaTest do
   end
 
   describe "list_pending_media_items_for/1 when filtering descriptions" do
+    test "matches across line breaks in a video description" do
+      source = source_fixture(%{description_filter_regex: "(?i)^(?=.*eclipse anything we've ever seen before).*$"})
+
+      match =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_filepath: nil,
+          description: "Channel intro\nThis will eclipse anything we've ever seen before.\nMore links below."
+        })
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, description: "Channel intro\nAnother video."})
+
+      assert Media.list_pending_media_items_for(source) == [match]
+    end
+
     test "accepts a title match or a description match and excludes missing descriptions" do
       source = source_fixture(%{title_filter_regex: "^Keep$", description_filter_regex: "(?i)#cycling"})
 

@@ -423,6 +423,19 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
           {@short}<span class="sr-only">, {@full}. Change index frequency</span>
         </span>
       </:trigger>
+      <:option :if={Pinchflat.Settings.get!(:pro_enabled)}>
+        <button
+          type="button"
+          phx-click="set_source_fast_index"
+          phx-value-id={@source.id}
+          phx-value-enabled={to_string(!@source.fast_index)}
+          x-on:click="dropdownOpen = false"
+          class="gap-1.5 px-2.5"
+        >
+          <.icon name="hero-bolt" class="h-4 w-4 shrink-0" aria-hidden="true" />
+          {if @source.fast_index, do: "Turn off Fast Indexing", else: "Turn on Fast Indexing"}
+        </button>
+      </:option>
       <:option :for={{label, minutes} <- SourceHTML.friendly_index_frequencies()}>
         <button
           type="button"
@@ -850,6 +863,20 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
     else
       _error ->
         notice = {:error, "Could not change the index frequency. Reload the page and try again."}
+        {:noreply, socket |> put_notice(notice) |> set_sources()}
+    end
+  end
+
+  def handle_event("set_source_fast_index", %{"id" => id, "enabled" => enabled}, socket)
+      when enabled in ["true", "false"] do
+    with true <- Pinchflat.Settings.get!(:pro_enabled),
+         %{} = source <- listed_source(socket, id),
+         false <- index_frequency_locked?(source),
+         {:ok, %{updated: 1}} <- Sources.set_selected_sources_fast_index([id], enabled == "true") do
+      {:noreply, set_sources(socket)}
+    else
+      _error ->
+        notice = {:error, "Could not change Fast Indexing. Reload the page and try again."}
         {:noreply, socket |> put_notice(notice) |> set_sources()}
     end
   end

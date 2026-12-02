@@ -50,6 +50,24 @@ defmodule Pinchflat.Sources.PlaylistFilesTest do
     assert File.exists?(Path.join(dir, "Same (PLtwo).m3u"))
   end
 
+  test "writes to the channel folder even when only one episode has downloaded", %{source: source} do
+    dir = Path.join(Application.fetch_env!(:pinchflat, :media_directory), "Channel-#{source.id}")
+    on_exit(fn -> File.rm_rf!(dir) end)
+
+    {:ok, source} =
+      Sources.update_source(source, %{
+        custom_name: Path.basename(dir),
+        output_path_template_override:
+          "/{{ source_custom_name }}/{{ upload_yyyy_mm_dd }} {{ title }}/{{ title }} [{{ id }}].{{ ext }}"
+      })
+
+    downloaded(source, dir, "2024-10-07 계를 NASA에서 만/Talks/계를 NASA에서 만 [example].mp4", %{media_id: "example"})
+    membership(source, "example", "PL1", "Talks", 0, 0)
+
+    assert {:ok, 1} = PlaylistFiles.sync(source)
+    assert File.read!(Path.join(dir, "Talks.m3u")) =~ "2024-10-07 계를 NASA에서 만/Talks/계를 NASA에서 만 [example].mp4"
+  end
+
   test "never replaces or removes playlist files it did not write", %{dir: dir, source: source} do
     downloaded(source, dir, "x.mp4", %{media_id: "x"})
     membership(source, "x", "PL1", "Mine", 0, 0)
