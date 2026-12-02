@@ -528,10 +528,15 @@
     @apply pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-end gap-3 sm:bottom-6 sm:left-auto sm:right-6 sm:w-96;
   }
 
-  [data-settings-dirty] > .theme-toast-stack {
+  /* Below lg, lift toasts above the floating Settings save card and the forms' save bar. */
+  [data-settings-dirty] > .theme-toast-stack,
+  body:has([data-save-bar]) .theme-toast-stack {
     bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 4.75rem);
     @variant sm {
       bottom: 6.25rem;
+    }
+    @variant lg {
+      bottom: 1.5rem;
     }
   }
 

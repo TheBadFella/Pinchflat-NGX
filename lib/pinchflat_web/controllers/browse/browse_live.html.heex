@@ -1,16 +1,30 @@
 <div id="browse-page" phx-hook="BrowseSearch" class="mx-auto max-w-7xl break-words">
-  <.flash :if={Phoenix.Flash.get(@flash, :info)} id="browse-flash-info" kind={:info} flash={@flash}>
-    {Phoenix.Flash.get(@flash, :info)}
-    <.link
-      :if={@paste_download_destination && @paste_download_destination.message == Phoenix.Flash.get(@flash, :info)}
-      id="paste-download-destination"
-      href={@paste_download_destination.href}
-      class="inline-flex min-h-11 items-center underline underline-offset-4"
+  <%!-- Each message gets its own id so a new one shows even after the last toast faded. --%>
+  <div class="theme-toast-stack">
+    <.flash
+      :if={info = Phoenix.Flash.get(@flash, :info)}
+      id={"browse-flash-info-#{:erlang.phash2(info)}"}
+      kind={:info}
+      flash={@flash}
+      dismiss_after={10_000}
     >
-      {@paste_download_destination.label}
-    </.link>
-  </.flash>
-  <.flash id="browse-flash-error" kind={:error} flash={@flash} />
+      {Phoenix.Flash.get(@flash, :info)}
+      <.link
+        :if={@paste_download_destination && @paste_download_destination.message == Phoenix.Flash.get(@flash, :info)}
+        id="paste-download-destination"
+        href={@paste_download_destination.href}
+        class="inline-flex min-h-11 items-center underline underline-offset-4"
+      >
+        {@paste_download_destination.label}
+      </.link>
+    </.flash>
+    <.flash
+      :if={error = Phoenix.Flash.get(@flash, :error)}
+      id={"browse-flash-error-#{:erlang.phash2(error)}"}
+      kind={:error}
+      flash={@flash}
+    />
+  </div>
   <%!-- Header --%>
   <div class="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
     <div class="min-w-0">
