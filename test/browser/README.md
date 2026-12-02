@@ -146,3 +146,35 @@ Set `SOURCE_ACTIONS_UI_ARTIFACTS` to save screenshots and
 session for the run and stop it and the container after a failed assertion too.
 This is an explicit browser check; it is not run by `mix test` or CI and does not
 prove PostgreSQL or packaged release behavior.
+
+## Other Websites and Sources Quick Download
+
+Use `test/support/other_sites_ui_fixture.exs` in a disposable Docker test container
+with the source mounted, `OTHER_SITES_UI_FIXTURE=1`, and
+`TEST_DATABASE_PATH=/tmp/other-sites-ui.db`. Publish its port 4002 on loopback
+port 4015. Build the assets, then run:
+
+```bash
+mix run --no-start test/support/other_sites_ui_fixture.exs
+```
+
+The fixture creates and migrates its isolated database, refuses existing sources
+or profiles, and supplies synthetic yt-dlp responses. Oban remains in manual test
+mode. It does not download from external websites or use account credentials.
+
+After `OTHER_SITES_UI_READY`, run the installed browser CLI with a unique session:
+
+```bash
+export CHROME_DEVTOOLS_AXI_SESSION=other-sites-review
+export OTHER_SITES_UI_BASE_URL=http://127.0.0.1:4015
+export OTHER_SITES_UI_BROWSER_CLI=/home/badfellawsl/.local/bin/browser-axi
+export OTHER_SITES_UI_ARTIFACTS=/tmp/other-sites-screenshots
+browser-axi run < test/browser/other_sites.mjs
+browser-axi stop
+```
+
+This checks empty, loading, populated, error, missing-date and queued states;
+long names; 44px controls; horizontal overflow; and Sources/Browse dialog focus
+restoration at 320, 390, 768 and 1440 pixels. Inspect the saved screenshots too.
+Stop the task's container and browser session after the check. These checks are
+explicit and are not automatically run by CI.

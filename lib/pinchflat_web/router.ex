@@ -96,6 +96,7 @@ defmodule PinchflatWeb.Router do
     post "/media_profiles/:id/set_default", MediaProfiles.MediaProfileController, :set_default
     resources "/search", Searches.SearchController, only: [:show], singleton: true
     get "/browse", BrowseController, :index
+    get "/other_websites", OtherSitesController, :index
 
     resources "/settings", Settings.SettingController, only: [:show, :update], singleton: true
     post "/settings/resume_downloads", Settings.SettingController, :resume_downloads

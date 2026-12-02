@@ -203,7 +203,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
              Enum.map(metadata, fn attrs ->
                updated = Sources.resolve_intake_video_title(current, attrs["id"], attrs["title"])
                {:ok, attrs} = refresh_video_prediction(source, updated, attrs, command_opts)
-               YtDlpMedia.response_to_struct(attrs)
+               single_video_attributes(attrs, current)
              end)
 
            persist_indexed_media(Repo.reload!(current), media_attributes)
@@ -376,7 +376,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   defp refresh_video_prediction(source, updated_source, attrs, command_opts) do
-    media = YtDlpMedia.response_to_struct(attrs)
+    media = single_video_attributes(attrs, source)
 
     item = %MediaItem{
       source: updated_source,
@@ -411,6 +411,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
         File.rm(filepath)
       end
     end
+  end
+
+  defp single_video_attributes(attrs, source) do
+    if Source.other_site?(source),
+      do: YtDlpMedia.response_to_struct(attrs, nil, content_type: :videos),
+      else: YtDlpMedia.response_to_struct(attrs)
   end
 
   # A channel not having a shorts/streams/live tab is a normal state of affairs,

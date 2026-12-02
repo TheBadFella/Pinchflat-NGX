@@ -1,0 +1,160 @@
+<div id="other-sites-page" class="mx-auto max-w-4xl space-y-6 break-words">
+  <div>
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="text-2xl font-bold tracking-tight text-theme-on-surface sm:text-3xl">Other Websites</h1>
+      <span class="theme-badge-warning rounded-m3-xs px-2 py-1 text-xs font-medium">Experimental</span>
+    </div>
+    <p class="mt-2 text-sm text-theme-on-surface-muted">
+      Paste a video URL to see what yt-dlp finds, then choose whether to download it.
+      This page adds individual videos, without monitoring accounts or playlists.
+    </p>
+  </div>
+
+  <div class="theme-surface-raised space-y-5 rounded-m3-lg p-4 sm:p-6">
+    <form id="other-sites-form" phx-change="change" phx-submit="fetch" class="space-y-5">
+      <div>
+        <label for="other-sites-url" class="mb-2 block text-sm font-medium text-theme-on-surface">Video URL</label>
+        <div class="flex flex-col gap-3 sm:flex-row">
+          <input
+            id="other-sites-url"
+            type="url"
+            name="url"
+            value={@url}
+            required
+            maxlength="2048"
+            autocomplete="off"
+            placeholder="https://peertube.tv/w/..."
+            class="theme-input min-h-11 min-w-0 flex-1 rounded-m3-sm border border-theme-outline/70 px-3 py-2 text-sm"
+          />
+          <.button
+            id="other-sites-fetch"
+            type="submit"
+            variant="primary"
+            disabled={@loading? or String.trim(@url) == ""}
+          >
+            <.icon :if={@loading?} name="hero-arrow-path" class="mr-2 h-4 w-4 animate-spin" />
+            {if @loading?, do: "Fetching details…", else: "Fetch details"}
+          </.button>
+        </div>
+      </div>
+
+      <div>
+        <label for="other-sites-profile" class="mb-2 block text-sm font-medium text-theme-on-surface">Media profile</label>
+        <select
+          id="other-sites-profile"
+          name="profile_id"
+          class="theme-select min-h-11 w-full rounded-m3-sm px-3 py-2 sm:max-w-sm"
+        >
+          <option value="" selected={is_nil(@profile_id)}>Choose a media profile</option>
+          <option :for={profile <- @profiles} value={profile.id} selected={profile.id == @profile_id}>
+            {profile.name}
+          </option>
+        </select>
+        <p :if={@profiles == []} class="mt-2 text-sm text-theme-on-surface-muted">
+          <.link href={~p"/media_profiles/new"} class="underline">Create a media profile</.link> before downloading.
+        </p>
+      </div>
+
+      <.input
+        type="checkbox"
+        id="other-sites-cookies"
+        name="use_cookies"
+        checked={@use_cookies}
+        label="Use uploaded cookies"
+        help="Uses the shared cookies file in Settings for fetching details and downloading. Separate cookies per site are not available yet."
+      />
+    </form>
+
+    <p :if={@loading?} role="status" class="text-sm text-theme-on-surface-muted">
+      Inspecting the link. No media is being downloaded.
+    </p>
+    <p
+      :if={@error}
+      id="other-sites-error"
+      role="alert"
+      class="theme-status-card theme-status-card-error rounded-m3-sm p-3 text-sm"
+    >
+      {@error}
+    </p>
+
+    <div
+      :if={@destination}
+      id="other-sites-destination"
+      role="status"
+      class="theme-status-card theme-status-card-info space-y-2 rounded-m3-sm p-4 text-sm"
+    >
+      <p>Video added. Open its source to check indexing and download progress.</p>
+      <.link href={~p"/sources/#{@destination}"} class="inline-flex min-h-11 items-center font-medium underline">Open video source</.link>
+    </div>
+  </div>
+
+  <section
+    :if={@preview}
+    id="other-sites-preview"
+    aria-labelledby="other-sites-result-title"
+    class="theme-surface-raised space-y-5 rounded-m3-lg p-4 sm:p-6"
+  >
+    <div class="flex flex-col gap-4 sm:flex-row">
+      <img
+        :if={@preview.thumbnail}
+        src={@preview.thumbnail}
+        alt=""
+        referrerpolicy="no-referrer"
+        class="aspect-video w-full rounded-m3-sm object-cover sm:w-48 sm:self-start"
+      />
+      <div class="min-w-0 flex-1 space-y-2">
+        <span class="theme-status-info inline-flex rounded-m3-xs px-2 py-1 text-xs">{@preview.site}</span>
+        <h2 id="other-sites-result-title" class="break-words text-lg font-semibold text-theme-on-surface">
+          {@preview.title}
+        </h2>
+        <p :if={@preview.creator} class="text-sm text-theme-on-surface-muted">{@preview.creator}</p>
+        <dl class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-theme-on-surface-muted">
+          <div>
+            <dt class="inline">Duration:</dt><dd class="ml-1 inline">
+              {PinchflatWeb.Browse.BrowseLive.format_duration(@preview.duration)}
+            </dd>
+          </div>
+          <div>
+            <dt class="inline">Publication date:</dt><dd class="ml-1 inline">
+              {@preview.upload_date || "Not provided"}
+            </dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+    <p :if={!@preview.downloadable?} class="text-sm text-theme-error">
+      This site did not provide a publication date. Downloading videos without a publication date is not supported yet.
+    </p>
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-theme-outline/40 pt-4">
+      <p class="text-sm text-theme-on-surface-muted">
+        The selected media profile controls quality, naming and retention.
+      </p>
+      <.button
+        id="other-sites-download"
+        type="button"
+        variant="primary"
+        phx-click="download"
+        disabled={is_nil(@profile_id) or !@preview.downloadable?}
+      >
+        <.icon name="hero-arrow-down-tray" class="mr-2 h-4 w-4" /> Download video
+      </.button>
+    </div>
+  </section>
+
+  <p class="text-sm text-theme-on-surface-muted">
+    Compatibility depends on the site and the installed yt-dlp version.
+    <.link
+      href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="underline"
+    >View yt-dlp extractors</.link>
+    or <.link
+      href="https://github.com/TheBadFella/Pinchflat-NGX/issues/300"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="underline"
+    >share a result or report a problem</.link>.
+    Include your app version, site and error text; remove cookies and credentials from logs.
+  </p>
+</div>
