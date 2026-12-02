@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pinchflat-NGX: YouTube quick add
 // @namespace    https://github.com/TheBadFella/Pinchflat-NGX
-// @version      1.5.0-pinchflat-ngx
+// @version      1.5.1-pinchflat-ngx
 // @description  Add Pinchflat-NGX sources from YouTube with the full New Source form prefilled.
 // @author       Adapted by TheBadFella; contributed originally by Asinin3 (https://github.com/Asinin3)
 // @downloadURL  __PINCHFLAT_BASE__/browser/userscripts/youtube-quick-add-source.user.js
@@ -139,6 +139,20 @@
       .trim()
   const onWatch = () => location.pathname === '/watch'
   const CHAN = /^\/(@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)/
+  const CHANNEL_HANDLE =
+    'ytd-browse[page-subtype="channels"]:not([hidden]) yt-page-header-view-model span'
+
+  const channelPath = () => {
+    const m = location.pathname.match(CHAN)
+    if (m) return m[0]
+    if (!Q('ytd-browse[page-subtype="channels"]:not([hidden])')) return ''
+    for (const n of document.querySelectorAll(CHANNEL_HANDLE)) {
+      const handle = n.textContent.trim()
+      if (/^@[^\s/?#]+$/.test(handle)) return abs(`/${handle}`)?.pathname
+    }
+    const id = Q('link[rel="canonical"]')?.href.match(/\/channel\/(UC[\w-]{22})/)
+    return id ? `/channel/${id[1]}` : ''
+  }
 
   const TITLE = [
     '#video-title',
@@ -229,7 +243,7 @@
   const cardInfo = (card) => {
     if (cfg.skipUpcoming && isUpcoming(card)) return null
     const title = first(TITLE, card)
-    const onChannel = CHAN.test(location.pathname)
+    const onChannel = !!channelPath()
     for (const a of card.querySelectorAll('a[href*="list="]')) {
       const id = abs(a.getAttribute('href'))?.searchParams.get('list')
       if (id && !NO_LIST.test(id))
@@ -283,13 +297,13 @@
   }
 
   const curChannel = () => {
-    const m = location.pathname.match(CHAN)
-    return m
+    const path = channelPath()
+    return path
       ? {
-          url: yt(m[0]),
+          url: yt(path),
           type: 'channel',
           name: channelName(),
-          pagePath: m[0]
+          pagePath: path
         }
       : null
   }
@@ -601,7 +615,7 @@
     fb.showPopover()
   }
 
-  const thumbsBlocked = () => cfg.channelPagesOnly && !CHAN.test(location.pathname)
+  const thumbsBlocked = () => cfg.channelPagesOnly && !channelPath()
 
   const cardAt = (e) => {
     const t = e.target
@@ -906,7 +920,7 @@
   const pinAdded = () => {
     if (document.hidden) return
     const next = new Map()
-    if (cfg.markAdded && CHAN.test(location.pathname)) {
+    if (cfg.markAdded && channelPath()) {
       for (const card of document.querySelectorAll(CARD)) {
         if (Q(CARD, card)) continue
         const href = Q(CARD_LINK, card)?.getAttribute('href')
