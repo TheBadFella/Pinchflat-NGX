@@ -5,7 +5,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
 
   alias Pinchflat.Downloading.OutputPath.Parser, as: TemplateParser
 
-  @padded_identifiers ~w(media_playlist_index media_upload_date_index)
+  @padded_identifiers ~w(media_playlist_index media_upload_date_index title_episode title_episode_season)
   @default_padding_width 2
   @max_padding_width 6
 
@@ -168,7 +168,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
   end
 
   defp validate_interpolation({identifier, _width}) do
-    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, " and ")} accept one"}
+    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, ", ")} accept one"}
   end
 
   @doc """

@@ -108,7 +108,9 @@ defmodule Pinchflat.Downloading.OutputPathBuilderTest do
             "{{ title }}.{{ ext }}",
             "{{ media_playlist_index:3 }} - {{ title }}.{{ ext }}",
             "{{ media_upload_date_index : 6 }}.%(ext)s",
-            "{{media_playlist_index:1}}.{{ ext }}"
+            "{{media_playlist_index:1}}.{{ ext }}",
+            "{{ title_episode:4 }}.{{ ext }}",
+            "{{ title_episode_season:4 }}.{{ ext }}"
           ] do
         assert :ok = OutputPathBuilder.validate_template(template)
       end
@@ -121,7 +123,8 @@ defmodule Pinchflat.Downloading.OutputPathBuilderTest do
       assert {:error, "sets media_playlist_index padding to 0" <> _} =
                OutputPathBuilder.validate_template("{{ media_playlist_index:0 }}.{{ ext }}")
 
-      assert {:error, "sets a padding width on title" <> _} =
+      assert {:error,
+              "sets a padding width on title; only media_playlist_index, media_upload_date_index, title_episode, title_episode_season accept one"} =
                OutputPathBuilder.validate_template("{{ title:3 }}.{{ ext }}")
 
       assert {:error, "has a {{ }} variable that can't be read"} =

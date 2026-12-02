@@ -268,6 +268,18 @@ defmodule PinchflatWeb.Schemas do
           nullable: true,
           description: "Regex to match descriptions as an alternative to the title filter"
         },
+        episode_number_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+        },
+        episode_season_block_size: %Schema{
+          type: :integer,
+          nullable: true,
+          minimum: 1,
+          maximum: 100_000,
+          description: "Number of episodes per season block for title_episode_season (defaults to 100)"
+        },
         title_language: %Schema{
           type: :string,
           nullable: true,
@@ -636,6 +648,18 @@ defmodule PinchflatWeb.Schemas do
               type: :string,
               description: "Regex to match descriptions as an alternative to the title filter"
             },
+            episode_number_regex: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+            },
+            episode_season_block_size: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 1,
+              maximum: 100_000,
+              description: "Number of episodes per season block for title_episode_season (defaults to 100)"
+            },
             title_language: %Schema{
               type: :string,
               nullable: true,
@@ -788,6 +812,18 @@ defmodule PinchflatWeb.Schemas do
             description_filter_regex: %Schema{
               type: :string,
               description: "Regex to match descriptions as an alternative to the title filter"
+            },
+            episode_number_regex: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+            },
+            episode_season_block_size: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 1,
+              maximum: 100_000,
+              description: "Number of episodes per season block for title_episode_season (defaults to 100)"
             },
             title_language: %Schema{
               type: :string,

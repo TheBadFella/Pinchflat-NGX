@@ -4,8 +4,6 @@
   action={@action}
   id="settings-form"
   class="flex flex-col gap-6"
-  x-on:input="$nextTick(() => checkSettingsChanges())"
-  x-on:change="$nextTick(() => checkSettingsChanges())"
 >
   <.error :if={@changeset.action}>Oops, something went wrong! Please check the errors below.</.error>
 
@@ -508,16 +506,12 @@
   </div>
 </section>
 
-<span
-  role="status"
-  class="sr-only"
-  x-text="settingsDirty ? 'Unsaved changes' : ''"
-></span>
+<%!-- Below lg the section rail is a chip row, so the save button floats here while there are changes. --%>
 <div
   id="settings-save-card"
   x-cloak
   x-show={if @changeset.action, do: "true", else: "settingsDirty"}
-  class="theme-surface-raised fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 p-2 pl-3 shadow-m3-3 sm:right-6 sm:bottom-6 sm:gap-3 sm:pl-4"
+  class="theme-surface-raised lg:hidden fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex max-w-[calc(100%-2rem)] items-center gap-2 p-2 pl-3 shadow-m3-3 sm:right-6 sm:bottom-6 sm:gap-3 sm:pl-4"
 >
   <p class="text-sm font-medium">Unsaved changes</p>
   <.button variant="primary" class="shrink-0" form="settings-form">Save changes</.button>

@@ -28,7 +28,12 @@
           {"profile-yt-dlp", "Advanced"},
           {"profile-template-help", "Template help"}
         ]}
-      />
+        retry={@changeset.action != nil}
+      >
+        <:save>
+          <.button class="w-full" rounding="rounded-m3-sm">Save media profile</.button>
+        </:save>
+      </.settings_nav>
 
       <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
         <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />
@@ -475,9 +480,9 @@
           <.error :for={error <- Keyword.get_values(@changeset.errors, :base)}>{translate_error(error)}</.error>
         </section>
 
-        <div class="theme-surface-raised sticky bottom-0 z-10 px-5 py-3 sm:px-7.5">
-          <.button class="w-full sm:w-auto" rounding="rounded-m3-sm">Save Media profile</.button>
-        </div>
+        <.form_save_bar retry={@changeset.action != nil}>
+          <.button class="shrink-0" rounding="rounded-m3-sm">Save media profile</.button>
+        </.form_save_bar>
       </div>
     </div>
   </section>

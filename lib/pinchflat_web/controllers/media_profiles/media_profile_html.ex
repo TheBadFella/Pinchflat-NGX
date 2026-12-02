@@ -90,6 +90,10 @@ defmodule PinchflatWeb.MediaProfiles.MediaProfileHTML do
         "the upload date formatted as <code>sYYYYeMMDDII</code> where <code>II</code> is an index to prevent date collisions",
       media_playlist_index:
         "the place of the media item in the playlist, padded to 2 digits. Add a width for more, eg: <code>{{ media_playlist_index:3 }}</code> gives <code>007</code>. Do not use with channels. May not work if the playlist is updated",
+      title_episode:
+        "the episode number extracted from the video's title (or translated title) using the built-in Ep/Episode pattern or the source's custom regex, padded to 2 digits (eg: <code>{{ title_episode:4 }}</code> gives <code>0007</code>). Falls back to the upload month and day (<code>MMDD</code>) when no number is found",
+      title_episode_season:
+        "the start of the episode's season block configured on the source (default 100, so episodes 2301-2400 give <code>2300</code>, and 1-100 give <code>0</code>, which Plex and Kodi treat as Specials), padded to 2 digits. Falls back to the upload year (<code>YYYY</code>) when no number is found",
       media_item_id: "the ID of the media item in Pinchflat-ngx's database",
       source_id: "the ID of the source in Pinchflat-ngx's database",
       media_profile_id: "the ID of the media profile in Pinchflat-ngx's database"

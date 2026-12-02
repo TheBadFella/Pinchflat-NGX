@@ -25,6 +25,15 @@ defmodule PinchflatWeb.SettingControllerTest do
   end
 
   describe "settings page layout" do
+    test "docks Save changes under the section rail on wide screens", %{conn: conn} do
+      document = conn |> get(~p"/settings") |> html_response(200) |> LazyHTML.from_document()
+
+      rail_button = LazyHTML.query(document, "div.lg\\:block > button[form=settings-form]")
+      assert LazyHTML.text(rail_button) =~ "Save changes"
+      # the floating card is only for narrower screens, where the rail is a chip row
+      assert document |> LazyHTML.query("#settings-save-card") |> LazyHTML.attribute("class") |> hd() =~ "lg:hidden"
+    end
+
     test "renders section navigation, the settings search and collapsed media servers", %{conn: conn} do
       html = conn |> get(~p"/settings") |> html_response(200)
 

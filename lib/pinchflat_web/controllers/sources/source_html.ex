@@ -58,6 +58,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :cookie_file_configured, :boolean, required: true
   attr :cookie_file_contents, :string, default: nil
   attr :available_folders, :list, default: []
+  attr :output_templates, :list, default: [], doc: "templates already in use, from `OutputTemplateSuggestions.list/0`"
   attr :cutoff_downloaded_items, :list, default: []
   attr :show_delay_automatic_download, :boolean, default: false
   attr :new_source, :boolean, default: false
@@ -69,6 +70,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :yt_dlp_options_inherited, :map, default: %{}
   attr :yt_dlp_options_profile_presence, :map, default: %{}
   attr :yt_dlp_error, :string, default: nil
+
+  slot :poster,
+    doc:
+      "custom poster controls, shown as their own section after Name and description. Its fields must name their own forms with `form=`, since forms can't nest."
 
   def source_form(assigns)
 
@@ -1406,6 +1411,17 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         "Overrides the media profile's template for this source only",
         type: :long_code
       ),
+      field(
+        "Episode number regex",
+        source.episode_number_regex,
+        "Custom pattern used by title_episode and title_episode_season",
+        type: :code
+      ),
+      field(
+        "Season block size",
+        if(source.episode_season_block_size, do: "#{source.episode_season_block_size} episodes", else: nil),
+        "Episodes per season block for title_episode_season (defaults to 100)"
+      ),
       field("Series directory", source.series_directory, "Where source-level artwork and NFO files are written",
         type: :code
       ),
@@ -1794,6 +1810,121 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   def opml_feed_url(conn) do
     url(conn, ~p"/sources/opml.xml?#{[route_token: Settings.get!(:route_token)]}")
   end
+
+  @doc """
+  Alpine state for a template field with a list of templates already in use.
+  Wrap the field in an element with this `x-data` and the handlers from
+  `template_picker_events/0`, and give the input `template_picker_options/1`
+  as its `field_popover` and `template_picker_toggle/1` as its `input_action`.
+  """
+  def template_picker_data do
+    """
+    {
+      templatesOpen: false,
+      templateQuery: '',
+      get templateInput() { return this.$root.querySelector('input[type=text]') },
+      get templateOptions() { return [...this.$root.querySelectorAll('[data-template]')] },
+      templateMatches(option) {
+        const query = this.templateQuery.trim().toLowerCase();
+        return !query || option.dataset.search.includes(query);
+      },
+      get hasTemplateMatch() { return this.templateOptions.some(option => this.templateMatches(option)) },
+      openTemplates() { this.templateQuery = ''; this.templatesOpen = true },
+      pickTemplate(template) {
+        const input = this.templateInput;
+        input.value = template;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        this.templatesOpen = false;
+        input.focus();
+      },
+      moveTemplateFocus(step) {
+        const visible = this.templateOptions.filter(option => this.templateMatches(option));
+        const next = visible[visible.indexOf(document.activeElement) + step];
+        (next || this.templateInput).focus();
+      }
+    }
+    """
+  end
+
+  @doc """
+  Event handlers for the element holding `template_picker_data/0`: typing
+  filters the list, the Down arrow moves into it, and Escape or leaving closes it.
+  Picking a template dispatches an untrusted input event, which keeps the list closed.
+  """
+  def template_picker_events do
+    %{
+      "x-on:input" =>
+        "if ($event.isTrusted && $event.target === templateInput) { templateQuery = $event.target.value; templatesOpen = true }",
+      "x-on:keydown.arrow-down" =>
+        "if ($event.target === templateInput) { $event.preventDefault(); templatesOpen = true; templateQuery = ''; $nextTick(() => moveTemplateFocus(1)) }",
+      "x-on:keydown.escape" => "if (templatesOpen) { templatesOpen = false; templateInput.focus() }",
+      "x-on:click.outside" => "templatesOpen = false",
+      "x-on:focusout" => "if (!$el.contains($event.relatedTarget)) templatesOpen = false"
+    }
+  end
+
+  @doc """
+  The field button that shows the templates already in use.
+  """
+  attr :controls, :string, required: true
+
+  def template_picker_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="theme-field-action"
+      aria-label="Show output templates already in use"
+      title="Templates already in use"
+      aria-controls={@controls}
+      x-bind:aria-expanded="templatesOpen"
+      x-on:click="templatesOpen ? (templatesOpen = false) : openTemplates()"
+    >
+      <.icon name="hero-queue-list" class="h-5 w-5" />
+    </button>
+    """
+  end
+
+  @doc """
+  The list of templates already in use, shown under the field.
+  """
+  attr :id, :string, required: true
+  attr :templates, :list, required: true
+  attr :class, :string, default: nil, doc: "extra position classes, such as widening past a button beside the field"
+
+  def template_picker_options(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      x-cloak
+      x-show="templatesOpen && hasTemplateMatch"
+      role="group"
+      aria-label="Output templates already in use"
+      class={["theme-surface-raised absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto p-1", @class]}
+      x-on:keydown.arrow-down.prevent.stop="moveTemplateFocus(1)"
+      x-on:keydown.arrow-up.prevent.stop="moveTemplateFocus(-1)"
+    >
+      <div :for={suggestion <- @templates} class="theme-dropdown-option" x-show="templateMatches($el.firstElementChild)">
+        <button
+          type="button"
+          data-template={suggestion.template}
+          data-search={String.downcase(suggestion.template <> " " <> Enum.join(suggestion.used_by, " "))}
+          title={suggestion.template}
+          class="!items-start"
+          x-on:click="pickTemplate($el.dataset.template)"
+        >
+          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="line-clamp-2 break-all font-mono text-theme-on-surface">{suggestion.template}</span>
+            <span class="truncate text-xs font-normal">{used_by_label(suggestion.used_by)}</span>
+          </span>
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp used_by_label([one]), do: one
+  defp used_by_label([one, two]), do: "#{one} and #{two}"
+  defp used_by_label([one, two | rest]), do: "#{one}, #{two} and #{length(rest)} more"
 
   def output_path_template_override_placeholders(media_profiles) do
     media_profiles
