@@ -200,7 +200,24 @@ defmodule PinchflatWeb.OtherSitesLiveTest do
 
   test "a collection response cannot create an individual-video preview", %{conn: conn} do
     media_profile_fixture()
-    expect(YtDlpRunnerMock, :run, fn _, :inspect_url, _, _, _ -> {:ok, Jason.encode!(%{_type: "url", id: "123"})} end)
+
+    expect(YtDlpRunnerMock, :run, fn _, :inspect_url, opts, template, runner_opts ->
+      assert {:playlist_items, 0} in opts
+      assert List.keyfind(opts, :print_to_file, 0) == {:print_to_file, "playlist:" <> template}
+      assert runner_opts[:output_filepath] in opts
+
+      {:ok,
+       Jason.encode!(%{
+         _type: "playlist",
+         id: "collection",
+         title: "Collection with full entries",
+         extractor_key: "PeerTubePlaylist",
+         upload_date: "20261201",
+         formats: [%{format_id: "mp4"}],
+         entries: [%{id: "123", title: "An entry with full metadata", formats: [%{format_id: "mp4"}]}]
+       })}
+    end)
+
     {:ok, view, _} = live_isolated(conn, OtherSitesLive)
     view |> form("#other-sites-form", %{url: @url}) |> render_submit()
     assert render_async(view) =~ "accounts, channels and playlists are not supported"

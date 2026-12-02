@@ -5,7 +5,10 @@ defmodule Pinchflat.OtherSites do
   alias Pinchflat.Repo
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Utils.FilesystemUtils
   alias Pinchflat.YoutubeBrowser.Intake
+
+  @inspection_template "%(.{_type,id,title,extractor_key,webpage_url,channel,uploader,duration,upload_date,timestamp,thumbnail,formats})j"
 
   @doc "Validates a media URL. Returns {:ok, url} | {:error, reason}."
   def validate_url(url) when is_binary(url) do
@@ -36,30 +39,8 @@ defmodule Pinchflat.OtherSites do
 
   @doc "Fetches a single video's details without downloading it. Returns {:ok, map} | {:error, reason}."
   def inspect_url(url, use_cookies \\ false) do
-    with {:ok, url} <- validate_url(url),
-         {:ok, output} <-
-           runner().run(
-             url,
-             :inspect_url,
-             [
-               :simulate,
-               :skip_download,
-               :no_playlist,
-               :flat_playlist,
-               {:playlist_end, 1},
-               {:socket_timeout, 20},
-               {:retries, 1}
-             ],
-             "%(.{_type,id,title,extractor_key,webpage_url,channel,uploader,duration,upload_date,timestamp,thumbnail,formats})j",
-             use_cookies: use_cookies,
-             skip_sleep_interval: true
-           ),
-         {:ok, metadata} <- Jason.decode(output),
-         {:ok, preview} <- preview(metadata, url) do
-      {:ok, preview}
-    else
-      {:error, reason} when is_atom(reason) -> {:error, reason}
-      _ -> {:error, :fetch_failed}
+    with {:ok, url} <- validate_url(url) do
+      inspect_valid_url(url, use_cookies)
     end
   end
 
@@ -121,6 +102,41 @@ defmodule Pinchflat.OtherSites do
   end
 
   def download(_, _, _), do: {:error, :invalid_profile}
+
+  defp inspect_valid_url(url, use_cookies) do
+    output_filepath = FilesystemUtils.generate_metadata_tmpfile(:json)
+
+    try do
+      # --no-playlist does not reject collection URLs. Inspect their container with zero entries.
+      opts = [
+        :simulate,
+        :skip_download,
+        :no_playlist,
+        :flat_playlist,
+        {:playlist_items, 0},
+        {:print_to_file, "playlist:" <> @inspection_template},
+        output_filepath,
+        {:socket_timeout, 20},
+        {:retries, 1}
+      ]
+
+      with {:ok, output} <-
+             runner().run(url, :inspect_url, opts, @inspection_template,
+               output_filepath: output_filepath,
+               use_cookies: use_cookies,
+               skip_sleep_interval: true
+             ),
+           {:ok, metadata} <- Jason.decode(output),
+           {:ok, preview} <- preview(metadata, url) do
+        {:ok, preview}
+      else
+        {:error, reason} when is_atom(reason) -> {:error, reason}
+        _ -> {:error, :fetch_failed}
+      end
+    after
+      File.rm(output_filepath)
+    end
+  end
 
   defp preview(%{"id" => id, "extractor_key" => site, "formats" => [_ | _]} = data, url)
        when is_binary(id) and id != "" and is_binary(site) do
