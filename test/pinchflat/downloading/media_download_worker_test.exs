@@ -1300,7 +1300,8 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
           {:ok, ""}
 
         _url, :download, opts, _ot, _addl ->
-          output_template = Keyword.fetch!(opts, :output)
+          # The thumbnail step adds its own `output: "thumbnail:..."` option; use the media one.
+          [output_template] = for {:output, value} <- opts, not String.starts_with?(value, "thumbnail:"), do: value
 
           if String.contains?(output_template, "Season 2300/S2300E2301") do
             target =
@@ -1365,6 +1366,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
 
       assert :ok = perform_job(MediaDownloadWorker, %{id: matched.id})
       reloaded_matched = Repo.reload!(matched)
+      assert String.starts_with?(reloaded_matched.media_filepath, "/tmp/test/media/")
 
       assert String.ends_with?(
                reloaded_matched.media_filepath,
@@ -1380,6 +1382,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
 
       assert :ok = perform_job(MediaDownloadWorker, %{id: unmatched.id})
       reloaded_unmatched = Repo.reload!(unmatched)
+      assert String.starts_with?(reloaded_unmatched.media_filepath, "/tmp/test/media/")
       assert String.ends_with?(reloaded_unmatched.media_filepath, "Season 2021/S2021E0309 - Promo - Coming soon.mp4")
     end
   end

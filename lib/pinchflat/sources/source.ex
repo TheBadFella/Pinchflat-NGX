@@ -827,7 +827,6 @@ defmodule Pinchflat.Sources.Source do
     :max_duration_seconds
   ]
 
-  # Turning a removed source back on is how the user says to check it again.
   defp normalize_episode_number_regex(changeset) do
     case get_change(changeset, :episode_number_regex) do
       value when is_binary(value) ->
@@ -848,6 +847,7 @@ defmodule Pinchflat.Sources.Source do
     end)
   end
 
+  # Turning a removed source back on is how the user says to check it again.
   defp clear_removed_when_enabled(changeset) do
     if get_change(changeset, :enabled) == true do
       changeset |> put_change(:removed_at, nil) |> put_change(:removed_reason, nil)

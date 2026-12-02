@@ -5,8 +5,8 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
 
   alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.Downloading.OutputPathBuilder
-  alias Pinchflat.Downloading.TitleEpisode
   alias Pinchflat.Downloading.QualityOptionBuilder
+  alias Pinchflat.Downloading.TitleEpisode
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Settings
   alias Pinchflat.Sources
