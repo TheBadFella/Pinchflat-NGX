@@ -703,6 +703,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "name=\"source[description_locked]\""
     end
 
+    test "offers output templates already used by other sources and profiles", %{conn: conn, source: source} do
+      template = "/TV/Other/S{{ title_episode_season }}E{{ title_episode }}.{{ ext }}"
+      source_fixture(custom_name: "Other show", output_path_template_override: template)
+
+      document = conn |> get(~p"/sources/#{source}/edit") |> html_response(200) |> LazyHTML.from_document()
+
+      for list <- ~w(output-template-options output-template-shorts-options) do
+        option = LazyHTML.query(document, "##{list} button[data-template='#{template}']")
+        assert LazyHTML.text(option) =~ "Source: Other show"
+      end
+
+      profile_template = Repo.preload(source, :media_profile).media_profile.output_path_template
+
+      assert document
+             |> LazyHTML.query("#output-template-options [data-template='#{profile_template}']")
+             |> Enum.count() == 1
+    end
+
     test "renders custom poster controls", %{conn: conn, source: source} do
       conn = get(conn, ~p"/sources/#{source}/edit")
       response = html_response(conn, 200)
