@@ -38,6 +38,13 @@ defmodule PinchflatWeb.CommandPaletteLive do
     },
     %{name: "Browse YouTube", detail: "Page", icon: "hero-globe-alt", path: "/browse", keywords: "browse youtube"},
     %{
+      name: "Other Websites",
+      detail: "Experimental",
+      icon: "hero-arrow-down-tray",
+      path: "/other_websites",
+      keywords: "other websites download url yt-dlp experimental"
+    },
+    %{
       name: "Media Profiles",
       detail: "Page",
       icon: "hero-adjustments-vertical",

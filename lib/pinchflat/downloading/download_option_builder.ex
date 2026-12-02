@@ -35,12 +35,13 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
          {:ok, thumbnail_options} <- thumbnail_options(media_item_with_preloads, override_opts) do
       built_options =
         default_options(override_opts) ++
+          other_site_options(media_item_with_preloads.source) ++
           youtube_options ++
           subtitle_options(media_profile) ++
           thumbnail_options ++
           metadata_options(media_profile) ++
           quality_options(media_profile) ++
-          sponsorblock_options(media_item_with_preloads.source, media_profile) ++
+          site_sponsorblock_options(media_item_with_preloads.source, media_profile) ++
           output_options ++
           build_config_file_options_for(media_item_with_preloads)
 
@@ -74,7 +75,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
 
   def build_youtube_options_for(%Source{} = source, client_override) do
     client = if is_nil(client_override), do: source.player_client, else: client_override
-    player_client_options(client) ++ PoTokenProvider.options()
+    if Source.other_site?(source), do: [], else: player_client_options(client) ++ PoTokenProvider.options()
   end
 
   def build_youtube_options_for(%MediaItem{} = media_item, client_override) do
@@ -216,6 +217,12 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   # yt-dlp accepts both flags in one invocation, so each category can be
   # removed or marked as a chapter independently. The source inherits either
   # list from its media profile unless it overrides them.
+  defp site_sponsorblock_options(source, media_profile) do
+    if Source.other_site?(source), do: [], else: sponsorblock_options(source, media_profile)
+  end
+
+  defp other_site_options(source), do: if(Source.other_site?(source), do: [:no_playlist], else: [])
+
   defp sponsorblock_options(source, media_profile) do
     [
       sponsorblock_remove: Enum.join(Source.effective_sponsorblock_remove_categories(source, media_profile), ","),

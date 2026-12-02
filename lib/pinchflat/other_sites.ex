@@ -1,0 +1,176 @@
+defmodule Pinchflat.OtherSites do
+  @moduledoc "Experimental inspection and one-off downloads from other yt-dlp sites."
+
+  alias Pinchflat.Profiles.MediaProfile
+  alias Pinchflat.Repo
+  alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
+  alias Pinchflat.Sources.Source
+  alias Pinchflat.YoutubeBrowser.Intake
+
+  @doc "Validates a media URL. Returns {:ok, url} | {:error, reason}."
+  def validate_url(url) when is_binary(url) do
+    url = String.trim(url)
+
+    with true <- byte_size(url) <= 2048,
+         {:ok, uri} <- URI.new(url) do
+      cond do
+        uri.scheme not in ["https", "http"] or not is_binary(uri.host) or uri.host == "" ->
+          {:error, :invalid_url}
+
+        uri.userinfo != nil ->
+          {:error, :credentials_in_url}
+
+        String.downcase(uri.host) in ~w(youtube.com www.youtube.com m.youtube.com music.youtube.com youtu.be) ->
+          {:error, :youtube_url}
+
+        true ->
+          {:ok, URI.to_string(%{uri | host: String.downcase(uri.host), fragment: nil})}
+      end
+    else
+      false -> {:error, :url_too_long}
+      _ -> {:error, :invalid_url}
+    end
+  end
+
+  def validate_url(_), do: {:error, :invalid_url}
+
+  @doc "Fetches a single video's details without downloading it. Returns {:ok, map} | {:error, reason}."
+  def inspect_url(url, use_cookies \\ false) do
+    with {:ok, url} <- validate_url(url),
+         {:ok, output} <-
+           runner().run(
+             url,
+             :inspect_url,
+             [
+               :simulate,
+               :skip_download,
+               :no_playlist,
+               :flat_playlist,
+               {:playlist_end, 1},
+               {:socket_timeout, 20},
+               {:retries, 1}
+             ],
+             "%(.{_type,id,title,extractor_key,webpage_url,channel,uploader,duration,upload_date,timestamp,thumbnail,formats})j",
+             use_cookies: use_cookies,
+             skip_sleep_interval: true
+           ),
+         {:ok, metadata} <- Jason.decode(output),
+         {:ok, preview} <- preview(metadata, url) do
+      {:ok, preview}
+    else
+      {:error, reason} when is_atom(reason) -> {:error, reason}
+      _ -> {:error, :fetch_failed}
+    end
+  end
+
+  @doc "Queues a previously inspected video. Returns {:ok, source} | {:error, reason}."
+  def download(preview, profile_id, use_cookies \\ false)
+
+  def download(preview, profile_id, use_cookies) when is_integer(profile_id) do
+    with false <- Intake.migration_hold_active?(),
+         %MediaProfile{marked_for_deletion_at: nil} <- Repo.get(MediaProfile, profile_id),
+         {:ok, url} <- validate_url(preview.url),
+         true <- preview.downloadable? do
+      # Site and host qualify IDs: PeerTube IDs, for example, belong to an instance.
+      identity =
+        "yt-dlp:" <>
+          Base.encode16(:crypto.hash(:sha256, "#{preview.site}:#{URI.parse(url).host}:#{preview.id}"), case: :lower)
+
+      Repo.transaction(fn ->
+        if Intake.migration_hold_active?(), do: Repo.rollback(:migration_hold_active)
+
+        case Repo.get_by(Source, collection_id: identity, media_profile_id: profile_id) do
+          %Source{} = source -> Repo.rollback({:already_added, source})
+          nil -> :ok
+        end
+
+        source =
+          %Source{}
+          |> Source.changeset(
+            %{
+              collection_type: :video,
+              collection_id: identity,
+              collection_name: preview.title,
+              custom_name: preview.title,
+              original_url: url,
+              media_profile_id: profile_id,
+              index_frequency_minutes: 0,
+              fast_index: false,
+              cookie_behaviour: if(use_cookies, do: :all_operations, else: :disabled)
+            },
+            :pre_insert
+          )
+          |> Repo.insert()
+          |> case do
+            {:ok, source} -> source
+            {:error, reason} -> Repo.rollback(reason)
+          end
+
+        case MediaCollectionIndexingWorker.kickoff_with_task(source) do
+          {:ok, _} -> source
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
+    else
+      true -> {:error, :migration_hold_active}
+      nil -> {:error, :invalid_profile}
+      false -> {:error, :missing_date}
+      {:error, _} = error -> error
+      %MediaProfile{} -> {:error, :invalid_profile}
+    end
+  end
+
+  def download(_, _, _), do: {:error, :invalid_profile}
+
+  defp preview(%{"id" => id, "extractor_key" => site, "formats" => [_ | _]} = data, url)
+       when is_binary(id) and id != "" and is_binary(site) do
+    if data["_type"] in [nil, "video"] do
+      date = publication_date(data)
+
+      {:ok,
+       %{
+         id: id,
+         site: site,
+         url: url,
+         title: nonempty(data["title"]) || id,
+         creator: nonempty(data["channel"]) || nonempty(data["uploader"]),
+         duration: if(is_number(data["duration"]), do: round(data["duration"])),
+         upload_date: date,
+         thumbnail: image_url(data["thumbnail"]),
+         downloadable?: not is_nil(date)
+       }}
+    else
+      {:error, :collection_url}
+    end
+  end
+
+  defp preview(_, _), do: {:error, :collection_url}
+  defp nonempty(value) when is_binary(value) and value != "", do: value
+  defp nonempty(_), do: nil
+
+  defp publication_date(%{"timestamp" => timestamp}) when is_number(timestamp) do
+    case DateTime.from_unix(trunc(timestamp)) do
+      {:ok, date} -> date |> DateTime.to_date() |> Date.to_iso8601()
+      _ -> nil
+    end
+  end
+
+  defp publication_date(%{"upload_date" => <<year::binary-size(4), month::binary-size(2), day::binary-size(2)>>}) do
+    case Date.from_iso8601("#{year}-#{month}-#{day}") do
+      {:ok, date} -> Date.to_iso8601(date)
+      _ -> nil
+    end
+  end
+
+  defp publication_date(_), do: nil
+
+  defp image_url(url) when is_binary(url) do
+    case URI.new(url) do
+      {:ok, %URI{scheme: scheme, host: host, userinfo: nil}} when scheme in ["http", "https"] and is_binary(host) -> url
+      _ -> nil
+    end
+  end
+
+  defp image_url(_), do: nil
+  defp runner, do: Application.fetch_env!(:pinchflat, :yt_dlp_runner)
+end

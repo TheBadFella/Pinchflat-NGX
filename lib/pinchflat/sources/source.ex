@@ -381,6 +381,10 @@ defmodule Pinchflat.Sources.Source do
   defp effective_sponsorblock_value(nil, _media_profile, _field), do: []
   defp effective_sponsorblock_value(categories, _media_profile, _field), do: categories
 
+  @doc "Returns whether a source was added through the experimental other-sites downloader."
+  def other_site?(%__MODULE__{collection_id: "yt-dlp:" <> _}), do: true
+  def other_site?(_), do: false
+
   @doc false
   def changeset(source, attrs, validation_stage \\ :initial) do
     # See above for rationale

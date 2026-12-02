@@ -172,11 +172,11 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "Sources"
     end
 
-    test "links Quick Download to the Paste URL dialog", %{conn: conn} do
+    test "renders Quick Download on Sources without a Browse link", %{conn: conn} do
       html = conn |> get(~p"/sources") |> html_response(200)
       assert html =~ ~s(id="sources-quick-download")
       assert html =~ "Quick Download"
-      assert html =~ ~s(href="/browse?paste=1")
+      refute html =~ ~s(href="/browse?paste=1")
     end
 
     test "returns 200 when a source has stored metadata", %{conn: conn} do
