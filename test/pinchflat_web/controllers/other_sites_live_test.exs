@@ -171,6 +171,33 @@ defmodule PinchflatWeb.OtherSitesLiveTest do
     refute source.collection_id == "123"
   end
 
+  test "an experimental source keeps its site identity when editing settings" do
+    profile = media_profile_fixture()
+    preview = %{id: "123", site: "PeerTube", url: @url, title: "Example", downloadable?: true}
+    assert {:ok, source} = OtherSites.download(preview, profile.id)
+
+    assert {:ok, renamed} =
+             Pinchflat.Sources.update_source(source, %{custom_name: "My video"}, run_post_commit_tasks: false)
+
+    assert renamed.collection_id == source.collection_id
+
+    stub(YtDlpRunnerMock, :run, fn _, :get_source_details, _, _, _ ->
+      {:ok, Jason.encode!(%{id: "123", title: "Another video"})}
+    end)
+
+    assert {:error, changeset} =
+             Pinchflat.Sources.update_source(renamed, %{
+               original_url: "https://nebula.tv/videos/example",
+               source_type: :video
+             })
+
+    assert Pinchflat.DataCase.errors_on(changeset).original_url == [
+             "Add a different video from Other Websites instead of changing this source URL."
+           ]
+
+    assert Repo.reload!(source).original_url == @url
+  end
+
   test "a collection response cannot create an individual-video preview", %{conn: conn} do
     media_profile_fixture()
     expect(YtDlpRunnerMock, :run, fn _, :inspect_url, _, _, _ -> {:ok, Jason.encode!(%{_type: "url", id: "123"})} end)
