@@ -514,9 +514,11 @@ defmodule PinchflatWeb.DiscoveryLive do
   defp completion_notice(%{status: :failed}), do: "Discovery scan failed. Try again when ready."
   defp completion_notice(%{"status" => "failed"}), do: "Discovery scan failed. Try again when ready."
 
-  defp completion_notice(%{inserted_count: inserted_count}) when is_integer(inserted_count) do
-    "Scan completed. #{inserted_count} new suggestion(s) added."
-  end
+  defp completion_notice(%{inserted_count: 0}), do: "Scan completed. No eligible new suggestions were found."
+  defp completion_notice(%{inserted_count: 1}), do: "Scan completed. 1 suggestion is available from this scan."
+
+  defp completion_notice(%{inserted_count: count}) when is_integer(count),
+    do: "Scan completed. #{count} suggestions are available from this scan."
 
   defp completion_notice(_payload), do: "Discovery scan completed. Suggestions refreshed."
 end

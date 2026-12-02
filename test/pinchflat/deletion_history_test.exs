@@ -31,7 +31,33 @@ defmodule Pinchflat.DeletionHistoryTest do
       assert event.source_name == "Woodworking"
       assert event.source_url == "https://www.youtube.com/@woodworking"
       assert event.item_count == 2
+      assert event.media_files_removed == 0
       refute event.files_deleted
+    end
+
+    test "keeps the indexed entry total separate from files removed during source deletion" do
+      source = source_fixture()
+      downloaded = media_item_with_attachments(%{source_id: source.id})
+      already_deleted = media_item_with_attachments(%{source_id: source.id})
+      media_item_fixture(source_id: source.id, media_filepath: nil, prevent_download: true)
+
+      for _ <- 1..5 do
+        media_item_fixture(source_id: source.id, media_filepath: nil, unavailable_at: DateTime.utc_now())
+      end
+
+      assert %{downloaded: 2, pending: 0, failed: 0, prevented: 1, unavailable: 5} =
+               Media.source_media_statistics(source)
+
+      assert {:ok, _} = Media.delete_media_files(already_deleted, %{prevent_download: true})
+      assert {:ok, _} = Sources.delete_source(source, delete_files: true)
+      refute File.exists?(downloaded.media_filepath)
+
+      assert [
+               %DeletionEvent{kind: :media_files, media_item_id: deleted_id},
+               %DeletionEvent{kind: :source, item_count: 8, media_files_removed: 1}
+             ] = Repo.all(from e in DeletionEvent, order_by: e.id)
+
+      assert deleted_id == already_deleted.id
     end
 
     test "records each source removed with its media profile" do

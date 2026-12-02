@@ -275,6 +275,38 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       assert has_element?(view, "tbody tr:first-child", "Excluded title")
     end
 
+    test "paginates from excluded shorts to videos on a description-only filter", %{conn: conn} do
+      profile = Pinchflat.ProfilesFixtures.media_profile_fixture(%{shorts_behaviour: :exclude})
+      short_source = source_fixture(media_profile_id: profile.id)
+      description_source = source_fixture(description_filter_regex: "^Match")
+
+      media_item_fixture(
+        source_id: description_source.id,
+        title: "Excluded by description",
+        description: "Different text",
+        media_filepath: nil
+      )
+
+      for index <- 1..10 do
+        media_item_fixture(
+          source_id: short_source.id,
+          title: "Excluded short #{index}",
+          short_form_content: true,
+          media_filepath: nil
+        )
+      end
+
+      {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "excluded"})
+      assert pagination_text(view) == "Page 1 of 2"
+      assert has_element?(view, "tbody", "Excluded short")
+
+      view |> element("button.pagination-next") |> render_click()
+
+      assert pagination_text(view) == "Page 2 of 2"
+      assert has_element?(view, "tbody", "Excluded by description")
+      assert has_element?(view, "tbody", "Description filter")
+    end
+
     test "groups sources by their latest indexed item before paginating", %{conn: conn} do
       first_source = source_fixture(custom_name: "Recently active")
       second_source = source_fixture(custom_name: "Other source")

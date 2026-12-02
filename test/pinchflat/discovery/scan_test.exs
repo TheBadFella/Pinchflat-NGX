@@ -125,6 +125,23 @@ defmodule Pinchflat.Discovery.ScanTest do
     assert [%Suggestion{external_channel_id: @channel_id}] = Repo.all(Suggestion)
   end
 
+  test "scan completion excludes a saved channel even when it passed validation" do
+    source_fixture(%{collection_type: :channel, collection_id: @existing_id})
+    candidate = candidate(@existing_id, :mention)
+
+    assert {:ok, %{validated_count: 1, inserted_count: 0, suggestions: []}} =
+             Discovery.scan(
+               enabled: true,
+               mentions_enabled: true,
+               featured_enabled: false,
+               existing_sources: [],
+               generator_funs: %{mention: fn _opts -> [candidate] end},
+               validation_opts: [
+                 validate_fun: fn _ -> {:ok, %{channel_id: @existing_id, channel_name: "Saved channel"}} end
+               ]
+             )
+  end
+
   test "publishes a bounded completion payload" do
     assert :ok = Discovery.subscribe()
 

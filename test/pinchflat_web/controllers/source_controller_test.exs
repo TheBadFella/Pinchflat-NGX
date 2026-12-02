@@ -172,11 +172,11 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "Sources"
     end
 
-    test "links Quick Download to the Paste URL dialog", %{conn: conn} do
+    test "renders Quick Download on Sources without a Browse link", %{conn: conn} do
       html = conn |> get(~p"/sources") |> html_response(200)
       assert html =~ ~s(id="sources-quick-download")
       assert html =~ "Quick Download"
-      assert html =~ ~s(href="/browse?paste=1")
+      refute html =~ ~s(href="/browse?paste=1")
     end
 
     test "returns 200 when a source has stored metadata", %{conn: conn} do
@@ -703,6 +703,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "name=\"source[description_locked]\""
     end
 
+    test "offers output templates already used by other sources and profiles", %{conn: conn, source: source} do
+      template = "/TV/Other/S{{ title_episode_season }}E{{ title_episode }}.{{ ext }}"
+      source_fixture(custom_name: "Other show", output_path_template_override: template)
+
+      document = conn |> get(~p"/sources/#{source}/edit") |> html_response(200) |> LazyHTML.from_document()
+
+      for list <- ~w(output-template-options output-template-shorts-options) do
+        option = LazyHTML.query(document, "##{list} button[data-template='#{template}']")
+        assert LazyHTML.text(option) =~ "Source: Other show"
+      end
+
+      profile_template = Repo.preload(source, :media_profile).media_profile.output_path_template
+
+      assert document
+             |> LazyHTML.query("#output-template-options [data-template='#{profile_template}']")
+             |> Enum.count() == 1
+    end
+
     test "renders custom poster controls", %{conn: conn, source: source} do
       conn = get(conn, ~p"/sources/#{source}/edit")
       response = html_response(conn, 200)
@@ -711,6 +729,28 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "name=\"poster[file]\""
       assert response =~ "name=\"poster[url]\""
       refute response =~ "Remove Custom Poster"
+    end
+
+    test "places the poster after Name and description, outside the source form", %{conn: conn, source: source} do
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+      document = LazyHTML.from_document(response)
+
+      sections = document |> LazyHTML.query("[data-settings] section[data-setting-group]") |> LazyHTML.attribute("id")
+      assert ["source-general", "source-metadata", "source-poster" | _] = sections
+      assert response =~ ~s(href="#source-poster")
+
+      # The poster fields submit their own forms, so they never ride along with Save source.
+      assert document |> LazyHTML.query("#poster-url") |> LazyHTML.attribute("form") == ["poster-url-form"]
+      assert document |> LazyHTML.query("#poster-file") |> LazyHTML.attribute("form") == ["poster-upload-form"]
+      assert document |> LazyHTML.query("form#poster-upload-form[enctype='multipart/form-data']") |> Enum.count() == 1
+      assert document |> LazyHTML.query("form#poster-url-form") |> Enum.count() == 1
+    end
+
+    test "new source has no poster section", %{conn: conn} do
+      response = conn |> get(~p"/sources/new") |> html_response(200)
+
+      refute response =~ ~s(id="source-poster")
+      refute response =~ ~s(href="#source-poster")
     end
 
     test "renders restore automatic downloads action for manual playlists", %{conn: conn} do
@@ -2653,6 +2693,56 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert error_html =~ beta.name
       refute error_html =~ alpha.name
+    end
+  end
+
+  describe "title episode naming fields" do
+    test "creates a source via JSON with episode_number_regex and episode_season_block_size and round-trips them", %{
+      conn: conn
+    } do
+      media_profile = media_profile_fixture()
+
+      stub(YtDlpRunnerMock, :run, &runner_function_mock/5)
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      response =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> post(~p"/sources", %{
+          source: %{
+            source_type: "playlist",
+            original_url: "https://www.youtube.com/playlist?list=PLexample",
+            media_profile_id: media_profile.id,
+            episode_number_regex: ~S"Part\s+(\d+)",
+            episode_season_block_size: 50
+          }
+        })
+        |> json_response(201)
+
+      assert response["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert response["episode_season_block_size"] == 50
+
+      fetched =
+        conn
+        |> recycle()
+        |> put_req_header("accept", "application/json")
+        |> get(~p"/sources/#{response["id"]}")
+        |> json_response(200)
+
+      assert fetched["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert fetched["episode_season_block_size"] == 50
+    end
+
+    test "invalid episode_number_regex on HTML submit re-renders with error and disclosure open", %{conn: conn} do
+      source = source_fixture()
+
+      html =
+        conn
+        |> put(~p"/sources/#{source}", %{source: %{episode_number_regex: "["}})
+        |> html_response(200)
+
+      assert html =~ "is not a valid regular expression"
+      assert html =~ ~r/<details[^>]*open[^>]*>.*?Output path template overrides/s
     end
   end
 

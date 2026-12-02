@@ -102,16 +102,25 @@
         placeholder="cutoff, cookies, folder"
         desktop_nav_surface={:surface_2}
         bleed="-mx-4 bg-theme-surface-2 px-4 md:-mx-6 md:px-6"
-        sections={[
-          {"source-general", "General"},
-          {"source-metadata", "Name and description"},
-          {"source-indexing", "Indexing", "!isVideoSource"},
-          {"source-downloading", "Downloading"},
-          {"source-cleanup", "Cutoff and retention"},
-          {"source-sponsorblock", "SponsorBlock"},
-          {"source-advanced", "Advanced"}
-        ]}
-      />
+        sections={
+          [
+            {"source-general", "General"},
+            {"source-metadata", "Name and description"},
+            @poster != [] && {"source-poster", "Poster"},
+            {"source-indexing", "Indexing", "!isVideoSource"},
+            {"source-downloading", "Downloading"},
+            {"source-cleanup", "Cutoff and retention"},
+            {"source-sponsorblock", "SponsorBlock"},
+            {"source-advanced", "Advanced"}
+          ]
+          |> Enum.filter(& &1)
+        }
+        retry={@changeset.action != nil}
+      >
+        <:save>
+          <.button class="w-full" rounding="rounded-m3-sm">Save source</.button>
+        </:save>
+      </.settings_nav>
 
       <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
         <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />
@@ -307,6 +316,14 @@
           </.metadata_field_lock>
         </section>
         <section
+          :if={@poster != []}
+          id="source-poster"
+          data-setting-group
+          class="theme-surface-raised px-5 py-5 sm:px-7.5 scroll-mt-36 lg:scroll-mt-24"
+        >
+          {render_slot(@poster)}
+        </section>
+        <section
           id="source-indexing"
           data-setting-group
           x-cloak
@@ -336,7 +353,7 @@
                 options={friendly_index_frequencies()}
                 type="select"
                 label="Full Index Frequency"
-                help="How often Pinchflat-ngx reads the entire channel or playlist, including when Fast Indexing is on."
+                help="Fast Indexing has its own schedule. Choose a longer interval for full scans, or run a full scan only when the source is created."
               />
               <div phx-click={show_modal("upgrade-modal")}>
                 <.input
@@ -1089,7 +1106,7 @@
                 type="text"
                 inputclass="font-mono"
                 label="Description Filter Regex"
-                help="Match text in the video description. If you set both filters, a match in either the title or the description qualifies. Leave blank to skip this filter."
+                help="Match the full video description, including line breaks. If you set both filters, a match in either the title or description qualifies."
               />
             </section>
           </fieldset>
@@ -1552,48 +1569,82 @@
               title="Output path template overrides"
               open={
                 Enum.any?(
-                  [:output_path_template_override, :output_path_template_shorts_override],
+                  [
+                    :output_path_template_override,
+                    :output_path_template_shorts_override,
+                    :episode_number_regex,
+                    :episode_season_block_size
+                  ],
                   &Keyword.has_key?(@changeset.errors, &1)
-                )
+                ) || f[:episode_number_regex].value not in [nil, ""] ||
+                  f[:episode_season_block_size].value not in [nil, ""]
               }
               data-setting-group
             >
               <:status>
-                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value,
-                  do: "Customized for this source",
-                  else: "Using the media profile templates"}
+                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value ||
+                      f[:episode_number_regex].value not in [nil, ""] ||
+                      f[:episode_season_block_size].value not in [nil, ""],
+                    do: "Customized for this source",
+                    else: "Using the media profile templates"}
               </:status>
-              <.input
-                field={f[:output_path_template_override]}
-                type="text"
-                inputclass="font-mono"
-                label="Output path template override"
-                help={output_path_template_override_help()}
-                html_help={true}
-                x-bind:placeholder="placeholders[mediaProfileId]"
-                x-model.fill="inputValue"
-              >
-                <:input_append>
-                  <button
-                    type="button"
-                    class="ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-3 py-3 text-sm font-medium text-theme-on-surface transition hover:bg-theme-surface-3 sm:px-4 md:ml-4"
-                    title="Start from the media profile template, then tweak only what you need for this source."
-                    aria-label="Insert media profile template. Start from the media profile template, then tweak only what you need for this source."
-                    x-on:click="inputValue = placeholders[mediaProfileId]"
-                  >
-                    <span class="sm:hidden"><.icon name="hero-document-duplicate" class="h-5 w-5" /></span>
-                    <span class="hidden sm:inline">Insert media profile template</span>
-                  </button>
-                </:input_append>
-              </.input>
+              <div x-data={template_picker_data()} {template_picker_events()}>
+                <.input
+                  field={f[:output_path_template_override]}
+                  type="text"
+                  inputclass="font-mono"
+                  label="Output path template override"
+                  help={output_path_template_override_help()}
+                  html_help={true}
+                  x-bind:placeholder="placeholders[mediaProfileId]"
+                  x-model.fill="inputValue"
+                  autocomplete="off"
+                  x-on:click="openTemplates()"
+                >
+                  <:input_action :if={@output_templates != []}>
+                    <.template_picker_toggle controls="output-template-options" />
+                  </:input_action>
+                  <:field_popover :if={@output_templates != []}>
+                    <%!-- On phones the insert button sits beside the field, so let the list run under it too. --%>
+                    <.template_picker_options
+                      id="output-template-options"
+                      templates={@output_templates}
+                      class="max-sm:-right-14"
+                    />
+                  </:field_popover>
+                  <:input_append>
+                    <button
+                      type="button"
+                      class="ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-3 py-3 text-sm font-medium text-theme-on-surface transition hover:bg-theme-surface-3 sm:px-4 md:ml-4"
+                      title="Start from the media profile template, then tweak only what you need for this source."
+                      aria-label="Insert media profile template. Start from the media profile template, then tweak only what you need for this source."
+                      x-on:click="inputValue = placeholders[mediaProfileId]"
+                    >
+                      <span class="sm:hidden"><.icon name="hero-document-duplicate" class="h-5 w-5" /></span>
+                      <span class="hidden sm:inline">Insert media profile template</span>
+                    </button>
+                  </:input_append>
+                </.input>
+              </div>
 
-              <.input
-                field={f[:output_path_template_shorts_override]}
-                type="text"
-                inputclass="font-mono"
-                label="Shorts output path template override (optional)"
-                help="Used for this source's YouTube Shorts. Leave blank to use the media profile's Shorts template, or the primary output path template if neither is set. Must end with .{{ ext }}. Saving leaves existing files in place; later re-downloads and quality upgrades use the new path."
-              />
+              <div x-data={template_picker_data()} {template_picker_events()}>
+                <.input
+                  field={f[:output_path_template_shorts_override]}
+                  type="text"
+                  inputclass="font-mono"
+                  label="Shorts output path template override (optional)"
+                  help="Used for this source's YouTube Shorts. Leave blank to use the media profile's Shorts template, or the primary output path template if neither is set. Must end with .{{ ext }}. Saving leaves existing files in place; later re-downloads and quality upgrades use the new path."
+                  autocomplete="off"
+                  x-on:click="openTemplates()"
+                >
+                  <:input_action :if={@output_templates != []}>
+                    <.template_picker_toggle controls="output-template-shorts-options" />
+                  </:input_action>
+                  <:field_popover :if={@output_templates != []}>
+                    <.template_picker_options id="output-template-shorts-options" templates={@output_templates} />
+                  </:field_popover>
+                </.input>
+              </div>
               <details class="mt-2 text-sm text-theme-on-surface-muted">
                 <summary class="cursor-pointer py-3 font-medium text-theme-on-surface">
                   How Shorts are identified
@@ -1603,6 +1654,24 @@
                   duration/aspect-ratio detection, which can misclassify short vertical videos.
                 </p>
               </details>
+
+              <.input
+                field={f[:episode_number_regex]}
+                type="text"
+                inputclass="font-mono"
+                label="Episode number regex (optional)"
+                placeholder={Pinchflat.Downloading.TitleEpisode.default_pattern()}
+                help="Custom PCRE pattern used by {{ title_episode }} and {{ title_episode_season }}. Leave blank for the default Ep/Episode pattern (for example, My Show - Episode 2301 -> Season 2300/S2300E2301). Uses a named episode group if present, or the first capture group."
+              />
+
+              <.input
+                field={f[:episode_season_block_size]}
+                type="number"
+                min="1"
+                max="100000"
+                label="Season block size (optional)"
+                help="Number of episodes per season block for {{ title_episode_season }}. Blank defaults to 100 (episodes 1-100 map to Season 0, 2301-2400 map to Season 2300)."
+              />
             </.form_disclosure>
           </section>
           <.yt_dlp_options_editor
@@ -1620,9 +1689,9 @@
           />
         </section>
 
-        <div class="theme-surface-raised sticky bottom-0 z-10 px-5 py-3 sm:px-7.5">
-          <.button class="w-full sm:w-auto" rounding="rounded-m3-sm">Save Source</.button>
-        </div>
+        <.form_save_bar retry={@changeset.action != nil}>
+          <.button class="shrink-0" rounding="rounded-m3-sm">Save source</.button>
+        </.form_save_bar>
       </div>
     </div>
   </section>

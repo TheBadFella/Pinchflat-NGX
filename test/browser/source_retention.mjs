@@ -100,7 +100,7 @@ for (const width of [320, 390, 768, 1440]) {
   )
   screenshot(`retention-form-${width}.png`)
 }
-await clickButton('Save Source')
+await clickButton('Save source')
 await page.wait('a[href$="/edit"]')
 assert.deepEqual(await sourceState(), {
   name: '[UI test] Retention inheritance',

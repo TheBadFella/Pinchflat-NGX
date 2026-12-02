@@ -194,6 +194,7 @@ defmodule Pinchflat.YoutubeBrowser.Intake do
       preload: [source: s]
     )
     |> Repo.all()
+    |> Enum.reject(&Source.other_site?(&1.source))
   end
 
   defp enqueue_existing_item(%MediaItem{} = item, opts) do

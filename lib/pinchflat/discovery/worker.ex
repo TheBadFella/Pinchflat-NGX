@@ -59,7 +59,7 @@ defmodule Pinchflat.Discovery.Worker do
       {:ok, result} ->
         Logger.info(
           "discovery_scan_completed generated=#{result.generated_count} candidates=#{result.candidate_count} " <>
-            "validated=#{result.validated_count} " <>
+            "checked=#{result.checked_count} validated=#{result.validated_count} " <>
             "suggestions=#{result.inserted_count} generator_errors=#{inspect(result.generator_errors)} " <>
             "validation_rejections=#{inspect(result.validation_rejections)}"
         )

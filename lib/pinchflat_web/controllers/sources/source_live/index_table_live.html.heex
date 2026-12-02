@@ -394,7 +394,6 @@
         id={"source-notice-#{@notice_id}"}
         kind={notice_kind(@notice)}
         title={notice_title(@notice)}
-        toast
       >
         {notice_text(@notice)}
       </.flash>
@@ -623,7 +622,7 @@
           <:col
             :let={source}
             :if={@source_type != :videos}
-            label="Index Frequency"
+            label="Full Index Frequency"
             label_icon="hero-clock"
             sort_key="index_frequency"
             class="text-center"
