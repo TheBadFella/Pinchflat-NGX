@@ -38,18 +38,19 @@
         </div>
       </div>
 
-      <div>
-        <label for="other-sites-profile" class="mb-2 block text-sm font-medium text-theme-on-surface">Media profile</label>
-        <select
+      <div class="sm:max-w-sm">
+        <.input
+          type="select"
           id="other-sites-profile"
           name="profile_id"
-          class="theme-select min-h-11 w-full rounded-m3-sm px-3 py-2 sm:max-w-sm"
-        >
-          <option value="" selected={is_nil(@profile_id)}>Choose a media profile</option>
-          <option :for={profile <- @profiles} value={profile.id} selected={profile.id == @profile_id}>
-            {profile.name}
-          </option>
-        </select>
+          label="Media profile"
+          aria_label="Media profile"
+          value={@profile_id || ""}
+          prompt="Choose a media profile"
+          options={Enum.map(@profiles, &{&1.name, &1.id})}
+          fit_menu
+          inputclass="min-h-11 w-full text-sm"
+        />
         <p :if={@profiles == []} class="mt-2 text-sm text-theme-on-surface-muted">
           <.link href={~p"/media_profiles/new"} class="underline">Create a media profile</.link> before downloading.
         </p>
@@ -150,7 +151,7 @@
       class="underline"
     >View yt-dlp extractors</.link>
     or <.link
-      href="https://github.com/TheBadFella/Pinchflat-NGX/issues/300"
+      href="https://github.com/TheBadFella/Pinchflat-NGX/issues/new/choose"
       target="_blank"
       rel="noopener noreferrer"
       class="underline"

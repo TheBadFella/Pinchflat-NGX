@@ -8,6 +8,7 @@ const base = new URL(process.env.OTHER_SITES_UI_BASE_URL)
 assert(['127.0.0.1', 'localhost'].includes(base.hostname), 'Use the disposable loopback fixture')
 const browser = process.env.OTHER_SITES_UI_BROWSER_CLI || 'chrome-devtools-axi'
 const artifacts = process.env.OTHER_SITES_UI_ARTIFACTS
+const profilePicker = 'button[aria-controls="other-sites-profile-options"]'
 
 function viewport(width) {
   execFileSync(browser, ['emulate', '--viewport', `${width}x1000x1`], { env: process.env })
@@ -31,12 +32,14 @@ async function checkLayout(selectors, width) {
     overflow: document.documentElement.scrollWidth > innerWidth + 1,
     controls: [
       ...document.querySelectorAll(
-        '#other-sites-url, #other-sites-fetch, #other-sites-profile, #other-sites-download, #paste_url_input, #paste_url_resolve_button, #close-paste-url-button'
+        '#other-sites-url, #other-sites-fetch, button[aria-controls="other-sites-profile-options"], #other-sites-download, #paste_url_input, #paste_url_resolve_button, #close-paste-url-button'
       )
     ].map((element) => {
       const r = element.getBoundingClientRect()
       return {
-        selector: `#${element.id}`,
+        selector: element.id
+          ? `#${element.id}`
+          : `button[aria-controls="${element.getAttribute('aria-controls')}"]`,
         width: r.width,
         height: r.height,
         left: r.left,
@@ -61,11 +64,32 @@ for (const width of [320, 390, 768, 1440]) {
   await page.open(new URL('/other_websites', base).href)
   await page.wait(200)
   assert(
-    (await page.snapshot()).includes('A media profile with a long name'),
+    await page.eval(() =>
+      document
+        .querySelector('button[aria-controls="other-sites-profile-options"]')
+        .textContent.includes('A media profile with a long name')
+    ),
     'Synthetic fixture missing'
   )
-  await checkLayout(['#other-sites-url', '#other-sites-fetch', '#other-sites-profile'], width)
+  await checkLayout(['#other-sites-url', '#other-sites-fetch', profilePicker], width)
   screenshot(`other-sites-empty-${width}`)
+  await click('Media profile')
+  await page.wait(150)
+  assert(
+    await page.eval(() => {
+      const menu = document.querySelector('#other-sites-profile-options')
+      const { left, right } = menu.getBoundingClientRect()
+      return menu.checkVisibility() && left >= 0 && right <= innerWidth
+    }),
+    `Profile menu is missing or clipped at ${width}px`
+  )
+  screenshot(`other-sites-profile-${width}`)
+  await page.press('Escape')
+  assert(
+    await page.eval(
+      () => document.activeElement?.getAttribute('aria-controls') === 'other-sites-profile-options'
+    )
+  )
 
   await page.fill('#other-sites-url', 'https://peertube.tv/w/ui-fixture')
   await page.wait(150)
@@ -74,7 +98,7 @@ for (const width of [320, 390, 768, 1440]) {
   screenshot(`other-sites-loading-${width}`)
   await page.wait(1000)
   assert((await page.snapshot()).includes('A long example video title'), 'Preview missing')
-  await checkLayout(['#other-sites-download', '#other-sites-url', '#other-sites-profile'], width)
+  await checkLayout(['#other-sites-download', '#other-sites-url', profilePicker], width)
   screenshot(`other-sites-preview-${width}`)
   await page.eval(() =>
     document.querySelector('#other-sites-download').scrollIntoView({ block: 'center' })

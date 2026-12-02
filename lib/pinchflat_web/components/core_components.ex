@@ -366,6 +366,7 @@ defmodule PinchflatWeb.CoreComponents do
   attr :inputclass, :string, default: ""
   attr :aria_label, :string, default: nil
   attr :align, :string, default: "auto", values: ~w(auto left right)
+  attr :fit_menu, :boolean, default: false
 
   attr :rest, :global, include: ~w(accept autocomplete capture cols disabled form list max maxlength min minlength
                 multiple pattern placeholder readonly required rows size step)
@@ -750,7 +751,10 @@ defmodule PinchflatWeb.CoreComponents do
             x-show="open"
             x-transition.scale.duration.120ms
             id={"#{@id}-options"}
-            class="theme-select-menu absolute z-[100] flex min-w-[12rem] w-max max-w-xs flex-col p-2"
+            class={[
+              "theme-select-menu absolute z-[100] flex flex-col p-2",
+              if(@fit_menu, do: "w-full", else: "min-w-[12rem] w-max max-w-xs")
+            ]}
             x-bind:class="(openUpwards ? 'bottom-full mb-2 ' : 'top-full mt-2 ') + (alignRight ? 'right-0' : 'left-0')"
             x-bind:style="{ maxHeight: menuHeight + 'px' }"
             role="listbox"
@@ -763,7 +767,9 @@ defmodule PinchflatWeb.CoreComponents do
                 x-bind:class="selectedValue === '' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"
                 x-on:click="selectOption('')"
               >
-                <span class="min-w-0 flex-1 whitespace-nowrap">{@prompt_option.label}</span>
+                <span class={["min-w-0 flex-1", if(@fit_menu, do: "wrap-anywhere", else: "whitespace-nowrap")]}>
+                  {@prompt_option.label}
+                </span>
               </button>
 
               <button
@@ -774,7 +780,9 @@ defmodule PinchflatWeb.CoreComponents do
                 x-bind:class={"selectedValue === '#{option.value}' ? 'bg-theme-primary-container text-theme-on-primary-container' : 'theme-select-option-default'"}
                 x-on:click="selectOption($el.dataset.value)"
               >
-                <span class="min-w-0 flex-1 whitespace-nowrap">{option.label}</span>
+                <span class={["min-w-0 flex-1", if(@fit_menu, do: "wrap-anywhere", else: "whitespace-nowrap")]}>
+                  {option.label}
+                </span>
                 <.icon
                   name="hero-check"
                   class="ml-2 h-4 w-4 shrink-0 text-theme-primary"

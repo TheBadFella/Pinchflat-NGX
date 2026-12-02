@@ -274,7 +274,7 @@ defmodule PinchflatWeb.OtherSitesLiveTest do
     end)
 
     {:ok, view, _} = live_isolated(conn, OtherSitesLive)
-    assert has_element?(view, "#other-sites-profile option[value='#{default.id}'][selected]")
+    assert has_element?(view, "#other-sites-profile[value='#{default.id}']")
     view |> form("#other-sites-form", %{url: @url}) |> render_submit()
     assert render_async(view) =~ "123"
     view |> form("#other-sites-form", %{use_cookies: "true"}) |> render_change()
