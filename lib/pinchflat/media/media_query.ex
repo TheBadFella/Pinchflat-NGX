@@ -200,6 +200,7 @@ defmodule Pinchflat.Media.MediaQuery do
 
   # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason.
   # Guard regexp_like at the call site because it raises on a NULL pattern.
+  # Match PostgreSQL's default treatment of newlines while preserving leading PCRE directives.
   defp matches_source_description_regex do
     if Pinchflat.Database.postgres?() do
       dynamic([mi, source], fragment("? ~ ?", mi.description, source.description_filter_regex))
@@ -207,10 +208,17 @@ defmodule Pinchflat.Media.MediaQuery do
       dynamic(
         [mi, source],
         fragment(
-          "CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN regexp_like(?, ?) ELSE FALSE END",
+          """
+          CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN
+            regexp_like(?, CASE WHEN substr(?, 1, 2) = '(*' THEN ? ELSE ? || ? END)
+          ELSE FALSE END
+          """,
           source.description_filter_regex,
           mi.description,
           mi.description,
+          source.description_filter_regex,
+          source.description_filter_regex,
+          "(?s)",
           source.description_filter_regex
         )
       )

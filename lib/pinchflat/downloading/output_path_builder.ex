@@ -29,6 +29,17 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
     {:literal, if(component == "", do: "_", else: component)}
   end
 
+  @doc "Returns the directory prefix before the first yt-dlp field."
+  def static_directory(template) do
+    @yt_dlp_field_regex
+    |> Regex.split(template, include_captures: true)
+    |> Enum.take_while(&(&1 == "%%" or not field?(&1)))
+    |> Enum.join()
+    |> String.replace("%%", "%")
+    |> Kernel.<>("_")
+    |> Path.dirname()
+  end
+
   @doc """
   Sanitizes the literal text in the filename part of a yt-dlp output template,
   following `--restrict-filenames` when `restrict` is true and replacing

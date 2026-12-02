@@ -729,6 +729,20 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert Repo.reload!(video).index_frequency_minutes == 0
     end
 
+    test "toggles fast indexing on a source without changing its full index interval", %{conn: conn} do
+      Pinchflat.Settings.set(pro_enabled: true)
+      source = source_fixture(index_frequency_minutes: 360, fast_index: false)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      option = ~s(#source-table button[phx-click="set_source_fast_index"][phx-value-id="#{source.id}"])
+
+      view |> element(~s(#{option}[phx-value-enabled="true"]), "Turn on Fast Indexing") |> render_click()
+      assert %{fast_index: true, index_frequency_minutes: 360} = Repo.reload!(source)
+
+      view |> element(~s(#{option}[phx-value-enabled="false"]), "Turn off Fast Indexing") |> render_click()
+      assert %{fast_index: false, index_frequency_minutes: 360} = Repo.reload!(source)
+    end
+
     test "bulk-enables fast indexing without changing the full index interval", %{conn: conn} do
       Pinchflat.Settings.set(pro_enabled: true)
       source = source_fixture(index_frequency_minutes: 360, fast_index: false)

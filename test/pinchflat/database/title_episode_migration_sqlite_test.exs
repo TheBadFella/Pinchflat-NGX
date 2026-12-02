@@ -46,7 +46,7 @@ defmodule Pinchflat.Database.TitleEpisodeMigrationSqliteTest do
         [Ecto.UUID.generate(), profile_id, now, now]
       )
 
-    assert [20_261_201_164_500] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, all: true)
+    assert [20_261_201_164_500] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, to: 20_261_201_164_500)
 
     source = FixtureRepo.get!(Source, source_id) |> FixtureRepo.preload(:media_profile)
     assert is_nil(source.episode_number_regex)
