@@ -1096,9 +1096,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
   defp source_struct(%Source{} = source), do: source
   defp source_struct(source), do: struct(Source, source)
 
+  defp source_order(:index_frequency, direction),
+    do: [{direction, sort_attr(:index_frequency)}, desc: :fast_index, asc: :id]
+
+  defp source_order(key, direction), do: [{direction, sort_attr(key)}, asc: :id]
+
   defp set_sources(%{assigns: assigns} = socket) do
     {sort_key, sort_direction} = view_sort(assigns)
-    order = [{sort_direction, sort_attr(sort_key)}, asc: :id]
+    order = source_order(sort_key, sort_direction)
 
     sources =
       if sort_key in @media_total_sort_keys do

@@ -838,14 +838,19 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       once = source_fixture(custom_name: "B once", index_frequency_minutes: -1)
       fast = source_fixture(custom_name: "C fast", fast_index: true, index_frequency_minutes: 30 * 24 * 60)
       hourly = source_fixture(custom_name: "D hourly", index_frequency_minutes: 60)
+      fast_hourly = source_fixture(custom_name: "E fast hourly", fast_index: true, index_frequency_minutes: 60)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [hourly.id, weekly.id, fast.id, once.id]
+
+      assert ordered_source_ids(render_element(view, "#source-table")) ==
+               [fast_hourly.id, hourly.id, weekly.id, fast.id, once.id]
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [once.id, fast.id, weekly.id, hourly.id]
+
+      assert ordered_source_ids(render_element(view, "#source-table")) ==
+               [once.id, fast.id, weekly.id, fast_hourly.id, hourly.id]
     end
 
     test "orders sources by their download cutoff, shortest window first and no cutoff last", %{conn: conn} do
