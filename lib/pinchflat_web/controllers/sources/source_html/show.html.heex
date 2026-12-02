@@ -68,7 +68,12 @@
       </div>
     </section>
     <.blocking_banner source={@source} conditions={@blocking_conditions} />
-    <.source_statistics statistics={@media_statistics} />
+    {live_render(
+      @conn,
+      PinchflatWeb.Sources.SourceStatisticsLive,
+      id: "source-statistics",
+      session: %{"source_id" => @source.id, "statistics" => @media_statistics}
+    )}
     <div x-data="{ showUnset: false }">
       <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href}>
         <:tab_append>
