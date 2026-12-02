@@ -373,6 +373,7 @@ defmodule PinchflatWeb.CoreComponents do
   slot :inner_block
   slot :input_append
   slot :input_action, doc: "a field action button shown inside the right edge of a text input"
+  slot :field_popover, doc: "a list positioned directly under a text input, such as suggestions to pick from"
 
   def input(%{field: %Phoenix.HTML.FormField{} = field} = assigns) do
     assigns
@@ -582,6 +583,7 @@ defmodule PinchflatWeb.CoreComponents do
           <div :if={@input_action != []} class="absolute inset-y-0 right-1 z-10 flex items-center">
             {render_slot(@input_action)}
           </div>
+          {render_slot(@field_popover)}
         </div>
         {render_slot(@input_append)}
       </div>
