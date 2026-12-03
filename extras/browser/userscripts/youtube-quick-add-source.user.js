@@ -140,18 +140,24 @@
   const onWatch = () => location.pathname === '/watch'
   const CHAN = /^\/(@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)/
   const CHANNEL_HANDLE =
-    'ytd-browse[page-subtype="channels"]:not([hidden]) yt-page-header-view-model span'
+    'ytd-browse[page-subtype="channels"]:not([hidden]) yt-page-header-view-model yt-content-metadata-view-model span'
 
+  // YouTube can rewrite a channel address to an old custom URL that doesn't identify the
+  // channel. Use the page's canonical channel ID then, and only fall back to the handle
+  // field in the header metadata (never the display name, which can look like a handle).
   const channelPath = () => {
     const m = location.pathname.match(CHAN)
     if (m) return m[0]
     if (!Q('ytd-browse[page-subtype="channels"]:not([hidden])')) return ''
+    const id = Q('link[rel="canonical"]')?.href.match(
+      /^https:\/\/(?:www|m)\.youtube\.com\/channel\/(UC[\w-]{22})(?:[/?#]|$)/
+    )
+    if (id) return `/channel/${id[1]}`
     for (const n of document.querySelectorAll(CHANNEL_HANDLE)) {
       const handle = n.textContent.trim()
       if (/^@[^\s/?#]+$/.test(handle)) return abs(`/${handle}`)?.pathname
     }
-    const id = Q('link[rel="canonical"]')?.href.match(/\/channel\/(UC[\w-]{22})/)
-    return id ? `/channel/${id[1]}` : ''
+    return ''
   }
 
   const TITLE = [
