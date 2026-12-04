@@ -725,7 +725,12 @@ defmodule Pinchflat.MediaTest do
     end
 
     test "accepts a title match or a description match and excludes missing descriptions" do
-      source = source_fixture(%{title_filter_regex: "^Keep$", description_filter_regex: "(?i)#cycling"})
+      source =
+        source_fixture(%{
+          title_filter_regex: "^Keep$",
+          description_filter_regex: "(?i)#cycling",
+          text_filter_operator: :or
+        })
 
       title_match =
         media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Keep", description: nil})
@@ -745,6 +750,28 @@ defmodule Pinchflat.MediaTest do
 
       {:ok, source} = Pinchflat.Sources.update_source(source, %{title_filter_regex: nil})
       assert Media.list_pending_media_items_for(source) == [description_match]
+    end
+
+    test "needs both filters to match with AND" do
+      source =
+        source_fixture(%{
+          title_filter_regex: "(?i)elemental",
+          description_filter_regex: "(?i)^(?!.*#warmae).*$",
+          text_filter_operator: :and
+        })
+
+      match = media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Elemental", description: nil})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Elemental", description: "Hi #warmae"})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Cooking"})
+
+      assert Media.list_pending_media_items_for(source) == [match]
+    end
+
+    test "ignores descriptions without a description filter" do
+      source = source_fixture(%{title_filter_regex: "(?i)bike"})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "A bike"})
+
+      assert Media.list_pending_media_items_for(source) == []
     end
   end
 

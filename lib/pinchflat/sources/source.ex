@@ -77,6 +77,7 @@ defmodule Pinchflat.Sources.Source do
     retention_period_days
     title_filter_regex
     description_filter_regex
+    text_filter_operator
     download_subdirectory
     media_profile_id
     output_path_template_override
@@ -269,6 +270,7 @@ defmodule Pinchflat.Sources.Source do
     field :original_url, :string
     field :title_filter_regex, :string
     field :description_filter_regex, :string
+    field :text_filter_operator, Ecto.Enum, values: [:and, :or], default: :or
     # nil disables translated titles for this source
     field :title_language, :string
     field :download_subdirectory, :string
@@ -406,6 +408,7 @@ defmodule Pinchflat.Sources.Source do
     |> dynamic_default(:custom_name, fn cs -> get_field(cs, :collection_name) end)
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
+    |> validate_required([:text_filter_operator])
     |> validate_original_url()
     |> validate_other_site_url()
     |> validate_filter_regex(:title_filter_regex)

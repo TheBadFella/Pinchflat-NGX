@@ -1935,6 +1935,29 @@ defmodule Pinchflat.SourcesTest do
     end
   end
 
+  describe "text filter settings" do
+    test "default to either filter being enough" do
+      assert source_fixture().text_filter_operator == :or
+    end
+
+    test "rejects an unknown or missing operator" do
+      source = source_fixture()
+      assert {:error, _} = Sources.update_source(source, %{text_filter_operator: "xor"})
+      assert {:error, _} = Sources.update_source(source, %{text_filter_operator: nil})
+    end
+
+    test "queues newly eligible media when the operator changes" do
+      source =
+        source_fixture(%{title_filter_regex: "bike", description_filter_regex: "repair", text_filter_operator: :and})
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Bike repair"})
+
+      refute_enqueued(worker: MediaDownloadWorker)
+      assert {:ok, _} = Sources.update_source(source, %{text_filter_operator: :or})
+      assert_enqueued(worker: MediaDownloadWorker)
+    end
+  end
+
   describe "saved title filters" do
     test "create_saved_title_filter/1 stores a trimmed name and regex" do
       assert {:ok, filter} =
