@@ -600,6 +600,71 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
     Repo.insert!(%Watch{} |> Watch.changeset(Map.merge(base, attrs)))
   end
 
+  describe "deleting downloaded media" do
+    setup do
+      stub(UserScriptRunnerMock, :run, fn _event_type, _data -> {:ok, "", 0} end)
+      media_item = media_item_with_attachments()
+
+      {:ok, media_item: media_item, source: Repo.get!(Pinchflat.Sources.Source, media_item.source_id)}
+    end
+
+    test "list rows and grid cards offer edit and delete", %{conn: conn, source: source, media_item: media_item} do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+      delete_button = "button[aria-label='Delete #{media_item.title}']"
+
+      assert has_element?(view, "table #{delete_button}")
+      assert has_element?(view, "article #{delete_button}")
+
+      view |> element("button[phx-value-view=grid]") |> render_click()
+
+      assert has_element?(view, "article .absolute.right-2.top-2 a[aria-label='Edit #{media_item.title}']")
+      assert has_element?(view, "article .absolute.right-2.top-2 #{delete_button}")
+    end
+
+    test "other tabs don't offer deletion", %{conn: conn, source: source} do
+      media_item_fixture(source_id: source.id, media_filepath: nil)
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "pending"))
+
+      refute has_element?(view, "button[aria-label^='Delete ']")
+      refute has_element?(view, "#delete-media-modal")
+    end
+
+    test "Delete Files removes the files and keeps the item downloadable", %{conn: conn, source: source} = ctx do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      view |> element("table button[aria-label='Delete #{ctx.media_item.title}']") |> render_click()
+      assert render(view) =~ "Delete files for #{ctx.media_item.title}?"
+
+      html = view |> element("#delete-media-files") |> render_click()
+
+      media_item = Repo.reload!(ctx.media_item)
+      refute File.exists?(ctx.media_item.media_filepath)
+      refute media_item.media_filepath
+      refute media_item.prevent_download
+      assert html =~ "Deleted the files for #{ctx.media_item.title}."
+    end
+
+    test "Delete Files and Ignore also prevents re-download", %{conn: conn, source: source} = ctx do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      view |> element("table button[aria-label='Delete #{ctx.media_item.title}']") |> render_click()
+      view |> element("#delete-media-files-and-ignore") |> render_click()
+
+      refute File.exists?(ctx.media_item.media_filepath)
+      assert Repo.reload!(ctx.media_item).prevent_download
+    end
+
+    test "ignores media from another source", %{conn: conn, media_item: media_item} do
+      other_source = source_fixture()
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(other_source, "downloaded"))
+
+      render_hook(view, "delete_media", %{"id" => media_item.id, "prevent_download" => "true"})
+
+      assert File.exists?(media_item.media_filepath)
+      refute Repo.reload!(media_item).prevent_download
+    end
+  end
+
   defp create_session(source, media_state \\ "pending") do
     %{"source_id" => source.id, "media_state" => media_state}
   end
