@@ -55,6 +55,8 @@ defmodule Pinchflat.Database.TitleEpisodeMigrationSqliteTest do
       )
 
     assert [20_261_201_164_500] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, to: 20_261_201_164_500)
+    # The preload below uses the current MediaProfile schema, so bring the fixture up to date first.
+    Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, all: true)
 
     source =
       from(s in Source, where: s.id == ^source_id, select: struct(s, ^@source_fields_at_migration))

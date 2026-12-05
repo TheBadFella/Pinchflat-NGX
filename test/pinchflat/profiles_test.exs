@@ -155,6 +155,32 @@ defmodule Pinchflat.ProfilesTest do
       assert Profiles.get_media_profile!(media_profile.id).ignore_youtube_super_resolution
     end
 
+    test "stores canonical codec preferences and clears blank ones" do
+      media_profile = media_profile_fixture()
+
+      assert {:ok, media_profile} =
+               Profiles.update_media_profile(media_profile, %{
+                 video_codec_preference: " VP9 , avc1 ",
+                 audio_codec_preference: "opus"
+               })
+
+      assert media_profile.video_codec_preference == "vp9,avc"
+      assert media_profile.audio_codec_preference == "opus"
+
+      assert {:ok, media_profile} =
+               Profiles.update_media_profile(media_profile, %{video_codec_preference: "", audio_codec_preference: ""})
+
+      assert media_profile.video_codec_preference == nil
+      assert media_profile.audio_codec_preference == nil
+    end
+
+    test "rejects unknown codec preferences" do
+      media_profile = media_profile_fixture()
+
+      assert {:error, changeset} = Profiles.update_media_profile(media_profile, %{video_codec_preference: "nope"})
+      assert errors_on(changeset)[:video_codec_preference]
+    end
+
     test "updating with invalid data returns error changeset" do
       media_profile = media_profile_fixture()
 

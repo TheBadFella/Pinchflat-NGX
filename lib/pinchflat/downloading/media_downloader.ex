@@ -101,9 +101,10 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   # - If we retry using cookies, all of the above return values apply. The cookie retry
   #   logic is handled transparently as far as the caller is concerned
   defp attempt_download_and_update_for_media_item(media_item, override_opts) do
-    with :ok <- codec_plugin_preflight() do
+    media_with_preloads = Repo.preload(media_item, [:metadata, source: :media_profile])
+
+    with :ok <- codec_plugin_preflight(media_with_preloads) do
       output_filepath = FilesystemUtils.generate_metadata_tmpfile(:json)
-      media_with_preloads = Repo.preload(media_item, [:metadata, source: :media_profile])
       staging_opts = replacement_staging_options(media_with_preloads, override_opts)
 
       case DownloadStaging.prepare(media_with_preloads.id, staging_opts) do
@@ -405,7 +406,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     emit_progress = Keyword.has_key?(override_opts, :progress_handler)
     build_opts = Keyword.put(override_opts, :emit_progress, emit_progress)
 
-    with :ok <- codec_plugin_preflight(),
+    with :ok <- codec_plugin_preflight(item_with_preloads),
          {:ok, options} <- DownloadOptionBuilder.build(item_with_preloads, build_opts) do
       do_download_with_options(url, item_with_preloads, output_filepath, override_opts, options, emit_progress)
     else
@@ -420,8 +421,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   # Ordered codec preferences depend on the bundled yt-dlp plugin. Check it before
   # any work starts so an operator gets one actionable message instead of yt-dlp's
   # raw KeyError traceback, and so nothing is staged or downloaded first.
-  defp codec_plugin_preflight do
-    case Pinchflat.Downloading.QualityOptionBuilder.preflight() do
+  defp codec_plugin_preflight(media_item) do
+    case Pinchflat.Downloading.QualityOptionBuilder.preflight(media_item.source.media_profile) do
       :ok -> :ok
       {:error, message} -> {:error, :codec_plugin_unavailable, message}
     end

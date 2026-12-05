@@ -24,6 +24,24 @@ defmodule PinchflatWeb.MediaProfiles.MediaProfileHTML do
 
   def media_profile_form(assigns)
 
+  @doc """
+  Returns true when the profile sets its own video or audio codec preferences.
+  """
+  def codec_override?(form) do
+    Enum.any?([:video_codec_preference, :audio_codec_preference], &present?(form[&1].value))
+  end
+
+  @doc """
+  Returns a codec form field that starts from the global preference when the
+  profile has none, so turning the override on begins from the current lists.
+  """
+  def codec_field(form, field) do
+    form_field = form[field]
+    if present?(form_field.value), do: form_field, else: %{form_field | value: Pinchflat.Settings.get!(field)}
+  end
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
+
   def friendly_format_type_options do
     [
       {"Include (default)", :include},
