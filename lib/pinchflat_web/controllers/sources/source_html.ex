@@ -1518,10 +1518,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   defp collection_filter_fields(source) do
     [
-      field("Title filter", source.title_filter_regex, "A match in either configured text filter qualifies",
-        type: :code
-      ),
+      field("Title filter", source.title_filter_regex, "Matches the video title", type: :code),
       field("Description filter", source.description_filter_regex, "Matches the video description", type: :code),
+      field(
+        "Filters combine with",
+        text_filter_operator_label(source.text_filter_operator),
+        "AND downloads media that matches both filters. OR downloads media that matches either.",
+        set?: both_text_filters_apply?(source)
+      ),
       field(
         "Excluded playlists",
         Enum.join(source.excluded_playlist_ids, ", "),
@@ -2087,29 +2091,48 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     [
       %{
         key: "any",
-        label: "Title contains ANY of",
-        help: "At least one of these has to appear in the title.",
+        label: "ANY of",
+        help: "At least one of these has to appear.",
         placeholder: "tutorial, review, guide"
       },
       %{
         key: "all",
-        label: "Title contains ALL of",
-        help: "Every one of these has to appear in the title.",
+        label: "ALL of",
+        help: "Every one of these has to appear.",
         placeholder: "Season 2, 4K"
       },
       %{
         key: "none",
-        label: "Title contains NONE of",
-        help: "If the title has any of these, the video is skipped.",
+        label: "NONE of",
+        help: "If any of these appear, the filter does not match.",
         placeholder: "Trailer, Shorts, Livestream"
       }
     ]
   end
 
-  # The saved regex as a JS string literal, to seed the title filter builder
-  def title_filter_regex_json(form) do
-    Phoenix.json_library().encode!(Phoenix.HTML.Form.normalize_value("text", form[:title_filter_regex].value) || "")
+  # The saved filter settings as JS literals, to seed the title filter builder
+  def title_filter_builder_args(form) do
+    Enum.map_join(
+      [
+        to_string(form[:title_filter_regex].value),
+        to_string(form[:description_filter_regex].value),
+        text_filter_operator_value(form)
+      ],
+      ", ",
+      &Phoenix.json_library().encode!(&1)
+    )
   end
+
+  def text_filter_operator_value(form) do
+    if to_string(form[:text_filter_operator].value) == "and", do: "and", else: "or"
+  end
+
+  defp both_text_filters_apply?(source) do
+    is_binary(source.title_filter_regex) and is_binary(source.description_filter_regex)
+  end
+
+  defp text_filter_operator_label(:or), do: "OR"
+  defp text_filter_operator_label(_operator), do: "AND"
 
   def title_filter_regex_help do
     url = "https://github.com/nalgeon/sqlean/blob/main/docs/regexp.md#supported-syntax"
@@ -2118,7 +2141,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       "underline decoration-theme-on-surface-muted/70 decoration-1 hover:text-theme-on-surface hover:decoration-theme-on-surface"
 
     """
-    A PCRE-compatible regex. Only media with titles that match this regex will be downloaded. <a href="#{url}" class="#{classes}" target="_blank">See here</a> for syntax
+    A PCRE-compatible regex. Only media that matches this regex will be downloaded. <a href="#{url}" class="#{classes}" target="_blank">See here</a> for syntax
     """
   end
 

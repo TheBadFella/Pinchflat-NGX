@@ -440,7 +440,7 @@
   }
 
   .theme-info-tip {
-    @apply pointer-events-none invisible absolute bottom-full z-50 mb-1 w-60 rounded-m3-sm bg-theme-surface-3 px-3 py-2 text-xs font-normal leading-5 text-theme-on-surface opacity-0 shadow-m3-2 transition;
+    @apply pointer-events-none invisible absolute bottom-full z-50 mb-1 w-60 max-w-[calc(100vw-1rem)] rounded-m3-sm bg-theme-surface-3 px-3 py-2 text-xs font-normal leading-5 text-theme-on-surface opacity-0 shadow-m3-2 transition-[opacity,visibility];
   }
 
   .theme-info:hover .theme-info-tip,

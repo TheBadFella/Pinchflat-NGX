@@ -411,18 +411,81 @@ defmodule Pinchflat.Sources do
   end
 
   @doc """
-  Returns the titles of a source's most recently published indexed media.
+  Checks unsaved title and description filter settings against a source's most
+  recently published indexed media, with the matcher that decides which media
+  is downloaded.
 
-  Returns [binary()]
+  Returns {:ok, [%{title: binary(), match: boolean()}]} | {:error, binary()}
   """
-  def recent_media_titles(source_id, limit) do
-    from(mi in MediaItem,
-      where: mi.source_id == ^source_id and not is_nil(mi.title),
-      order_by: [desc: mi.uploaded_at, desc: mi.id],
-      limit: ^limit,
-      select: mi.title
-    )
-    |> Repo.all()
+  def test_text_filters(source_id, settings, limit) do
+    draft_source =
+      from(s in Source,
+        select: %{
+          id: s.id,
+          title_language: s.title_language,
+          title_filter_regex: type(^settings.title_filter_regex, :string),
+          description_filter_regex: type(^settings.description_filter_regex, :string),
+          text_filter_operator: type(^to_string(settings.text_filter_operator), :string)
+        }
+      )
+
+    results =
+      from(mi in MediaItem,
+        join: source in subquery(draft_source),
+        on: source.id == mi.source_id,
+        where: mi.source_id == ^source_id and not is_nil(mi.title),
+        order_by: [desc: mi.uploaded_at, desc: mi.id],
+        limit: ^limit,
+        select: ^%{title: dynamic([mi], mi.title), match: MediaQuery.matches_source_text_filters()}
+      )
+      |> Repo.all()
+
+    {:ok, Enum.map(results, &%{&1 | match: &1.match in [true, 1]})}
+  rescue
+    error in [Exqlite.Error, Postgrex.Error] -> {:error, Exception.message(error)}
+  end
+
+  @doc """
+  Checks one sample video's title and description against draft text filter
+  settings with the same database matcher that decides which media is
+  downloaded, so a filter that depends on the description can be tried before
+  anything is indexed.
+
+  Returns {:ok, boolean()} | {:error, binary()}
+  """
+  def test_text_filter_sample(settings, title, description) do
+    draft_source = [
+      %{
+        id: 0,
+        title_language: nil,
+        title_filter_regex: settings.title_filter_regex,
+        description_filter_regex: settings.description_filter_regex,
+        text_filter_operator: to_string(settings.text_filter_operator)
+      }
+    ]
+
+    draft_source_types = %{
+      id: :integer,
+      title_language: :string,
+      title_filter_regex: :string,
+      description_filter_regex: :string,
+      text_filter_operator: :string
+    }
+
+    sample = [%{source_id: 0, title: title, translated_title: nil, description: description}]
+    sample_types = %{source_id: :integer, title: :string, translated_title: :string, description: :string}
+
+    match =
+      from(mi in values(sample, sample_types),
+        join: source in values(draft_source, draft_source_types),
+        on: source.id == mi.source_id,
+        select: ^MediaQuery.matches_source_text_filters()
+      )
+      |> Repo.one!()
+
+    {:ok, match in [true, 1]}
+  rescue
+    error in [Exqlite.Error, Postgrex.Error] -> {:error, Exception.message(error)}
   end
 
   @doc """
@@ -2105,7 +2168,7 @@ defmodule Pinchflat.Sources do
         {changes, %{enabled: true, download_media: true}}
         when is_map_key(changes, :download_cutoff_date) or is_map_key(changes, :download_cutoff_days) or
                is_map_key(changes, :title_filter_regex) or is_map_key(changes, :description_filter_regex) or
-               is_map_key(changes, :min_duration_seconds) or
+               is_map_key(changes, :text_filter_operator) or is_map_key(changes, :min_duration_seconds) or
                is_map_key(changes, :max_duration_seconds) ->
           DownloadingHelpers.enqueue_pending_download_tasks(source)
 

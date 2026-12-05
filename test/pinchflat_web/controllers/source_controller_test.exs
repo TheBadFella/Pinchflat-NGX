@@ -785,8 +785,13 @@ defmodule PinchflatWeb.SourceControllerTest do
       refute response =~ "advancedMode"
       refute response =~ "Editing Mode"
       assert response =~ ~s(name="source[min_duration_seconds]")
-      assert response =~ ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title filter(?:(?!<\/summary>).)*Enabled/s
-      refute response =~ ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title filter(?:(?!<\/summary>).)*\(\?i\)live/s
+
+      assert response =~
+               ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title &amp; Description Filter(?:(?!<\/summary>).)*Enabled/s
+
+      refute response =~
+               ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title &amp; Description Filter(?:(?!<\/summary>).)*\(\?i\)live/s
+
       assert response =~ ~r/<summary[^>]*>.*?Custom yt-dlp options.*?No local options.*?<\/summary>/s
       refute response =~ ~r/<details[^>]*\sopen/
     end
@@ -829,8 +834,45 @@ defmodule PinchflatWeb.SourceControllerTest do
         assert response =~ ~s(aria-describedby="title-filter-#{key}-tip")
       end
 
-      assert response =~ "If the title has any of these, the video is skipped."
+      assert response =~ "If any of these appear, the filter does not match."
       assert response =~ ~s(Off lets &quot;art&quot; match &quot;party&quot;.)
+    end
+
+    test "keeps both regex fields and the filter settings in one group", %{conn: conn} do
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b")
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+
+      group = position(response, "Title &amp; Description Filter")
+      assert group < position(response, ~s(name="source[text_filter_operator]"))
+
+      assert position(response, ~s(name="source[title_filter_regex]")) <
+               position(response, ~s(name="source[description_filter_regex]"))
+
+      assert position(response, ~s(name="source[description_filter_regex]")) < position(response, "Test this filter")
+      assert response =~ "pinchflatTitleFilterBuilder(&quot;^a&quot;, &quot;^b&quot;, &quot;or&quot;)"
+      refute response =~ "Apply filter to"
+    end
+
+    test "renders the filter fields as the builder will set them, so an untouched form has no changes" do
+      field_state = fn path ->
+        document = build_conn() |> get(path) |> html_response(200) |> LazyHTML.from_document()
+        value = &(document |> LazyHTML.query(~s(input[name="source[#{&1}]"])) |> LazyHTML.attribute("value"))
+
+        {value.("text_filter_operator"), value.("description_filter_regex")}
+      end
+
+      assert {["or"], []} = field_state.(~p"/sources/new")
+
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b", text_filter_operator: :and)
+      assert {["and"], ["^b"]} = field_state.(~p"/sources/#{source}/edit")
+    end
+
+    test "saves the filter operator", %{conn: conn} do
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b")
+
+      put(conn, ~p"/sources/#{source}", source: %{text_filter_operator: "and"})
+
+      assert Repo.reload!(source).text_filter_operator == :and
     end
 
     test "renders the title filter conflict notice inside the builder", %{conn: conn} do
@@ -854,7 +896,7 @@ defmodule PinchflatWeb.SourceControllerTest do
       response = html_response(conn, 200)
 
       assert [opened] = Regex.scan(~r/<details[^>]*\sopen[^>]*>.*?<\/summary>/s, response)
-      assert hd(opened) =~ "Title filter"
+      assert hd(opened) =~ "Title &amp; Description Filter"
     end
 
     test "renders section navigation, the settings search and collapsed groups", %{conn: conn} do
@@ -1288,6 +1330,7 @@ defmodule PinchflatWeb.SourceControllerTest do
                  %{"title" => "Bike repair", "match" => true},
                  %{"title" => "Cooking pasta", "match" => false}
                ],
+               "videos" => [],
                "indexed" => [%{"title" => "How to Bike", "match" => true}]
              }
     end
@@ -1298,8 +1341,44 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert json_response(conn, 200) == %{
                "samples" => [%{"title" => "Live at five", "match" => true}],
+               "videos" => [],
                "indexed" => []
              }
+    end
+
+    test "checks indexed descriptions with the description filter", %{conn: conn} do
+      source = source_fixture()
+      media_item_fixture(source_id: source.id, title: "Other", description: "Bike\nrepair")
+
+      conn =
+        post(conn, ~p"/sources/title_filter/test", %{
+          "regex" => "",
+          "description_regex" => "(?i)^(?=.*repair).*$",
+          "titles" => "repair",
+          "source_id" => to_string(source.id)
+        })
+
+      assert json_response(conn, 200) == %{
+               "samples" => [],
+               "videos" => [],
+               "indexed" => [%{"title" => "Other", "match" => true}]
+             }
+    end
+
+    test "checks a sample video with both filters and the chosen operator", %{conn: conn} do
+      params = %{
+        "regex" => "(?i)bike",
+        "description_regex" => "(?i)repair",
+        "video_title" => "Bike",
+        "video_description" => "Cooking",
+        "source_id" => ""
+      }
+
+      conn = post(conn, ~p"/sources/title_filter/test", params)
+      assert %{"videos" => [%{"title" => "Bike", "match" => true}]} = json_response(conn, 200)
+
+      conn = post(build_conn(), ~p"/sources/title_filter/test", Map.put(params, "operator", "and"))
+      assert %{"videos" => [%{"title" => "Bike", "match" => false}]} = json_response(conn, 200)
     end
 
     test "asks for a regex when it is blank", %{conn: conn} do
