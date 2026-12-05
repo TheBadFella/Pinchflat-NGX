@@ -185,6 +185,25 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert Repo.reload!(media_profile).ignore_youtube_super_resolution
     end
 
+    test "persists and clears profile codec preferences", %{conn: conn, media_profile: media_profile} do
+      put(conn, ~p"/media_profiles/#{media_profile}",
+        media_profile: Map.merge(@update_attrs, %{video_codec_preference: "vp9,avc", audio_codec_preference: "opus"})
+      )
+
+      media_profile = Repo.reload!(media_profile)
+      assert {media_profile.video_codec_preference, media_profile.audio_codec_preference} == {"vp9,avc", "opus"}
+
+      conn = get(conn, ~p"/media_profiles/#{media_profile}/edit")
+      assert html_response(conn, 200) =~ "Set codec preferences for this profile"
+
+      put(conn, ~p"/media_profiles/#{media_profile}",
+        media_profile: Map.merge(@update_attrs, %{video_codec_preference: "", audio_codec_preference: ""})
+      )
+
+      media_profile = Repo.reload!(media_profile)
+      assert {media_profile.video_codec_preference, media_profile.audio_codec_preference} == {nil, nil}
+    end
+
     test "renders errors when data is invalid", %{conn: conn, media_profile: media_profile} do
       conn = put(conn, ~p"/media_profiles/#{media_profile}", media_profile: @invalid_attrs)
       assert html_response(conn, 200) =~ "Editing \"#{media_profile.name}\""

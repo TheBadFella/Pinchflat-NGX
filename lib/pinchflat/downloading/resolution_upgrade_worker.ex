@@ -27,7 +27,6 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorker do
   alias Pinchflat.Media
   alias Pinchflat.Metadata.MetadataFileHelpers
   alias Pinchflat.Repo
-  alias Pinchflat.Settings
   alias Pinchflat.Settings.CodecPreferences
   alias Pinchflat.Sources
   alias Pinchflat.Tasks
@@ -52,10 +51,8 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorker do
         Logger.info("Source ##{source.id} downloads audio only; no resolution upgrade to check")
 
       target ->
-        preferences = %{
-          video: CodecPreferences.parse(Settings.get!(:video_codec_preference)),
-          audio: CodecPreferences.parse(Settings.get!(:audio_codec_preference))
-        }
+        {video_pref, audio_pref} = QualityOptionBuilder.codec_preferences(source.media_profile)
+        preferences = %{video: CodecPreferences.parse(video_pref), audio: CodecPreferences.parse(audio_pref)}
 
         queued =
           MediaQuery.new()
@@ -159,7 +156,7 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorker do
 
     addl_opts = [use_cookies: Sources.use_cookies?(source, :downloading)]
 
-    with :ok <- QualityOptionBuilder.preflight(),
+    with :ok <- QualityOptionBuilder.preflight(source.media_profile),
          {:ok, output} <- runner().run(media_item.original_url, :check_formats, command_opts, template, addl_opts),
          {:ok, %{"formats" => formats} = info} when is_list(formats) <- Phoenix.json_library().decode(output) do
       {:ok, info}

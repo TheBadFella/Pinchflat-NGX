@@ -316,6 +316,48 @@
               help="Don't change this if you're going to consume media via Plex. Leave blank for default"
             />
           </section>
+
+          <section
+            id="profile-codecs"
+            x-data={"{ override: #{codec_override?(f)} }"}
+            data-setting
+            data-setting-label="Codec preferences"
+            data-setting-keywords="codec av1 vp9 h264 hevc opus aac"
+          >
+            <.input
+              type="toggle"
+              id="profile-codec-override"
+              name="codec_override"
+              value={codec_override?(f)}
+              label="Set codec preferences for this profile"
+              help="Off follows the codec preferences in Settings. On uses the lists below for every source with this profile. An empty list follows Settings for that stream."
+              x-model="override"
+            />
+            <fieldset disabled={codec_override?(f)} x-bind:disabled="override" class="m-0 border-0 p-0">
+              <input type="hidden" name={f[:video_codec_preference].name} value="" />
+              <input type="hidden" name={f[:audio_codec_preference].name} value="" />
+            </fieldset>
+            <fieldset
+              disabled={!codec_override?(f)}
+              x-cloak
+              x-show="override"
+              x-bind:disabled="!override"
+              class="m-0 min-w-0 border-0 p-0"
+            >
+              <.ordered_codec_list
+                field={codec_field(f, :video_codec_preference)}
+                kind={:video}
+                legend="Video codec preferences"
+                help="Tick the codecs you prefer and put them in order by dragging or with the arrows."
+              />
+              <.ordered_codec_list
+                field={codec_field(f, :audio_codec_preference)}
+                kind={:audio}
+                legend="Audio codec preferences"
+                help="This picks the audio track's codec, not the final container."
+              />
+            </fieldset>
+          </section>
         </section>
 
         <section

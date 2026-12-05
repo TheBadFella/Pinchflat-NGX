@@ -97,6 +97,18 @@ defmodule PinchflatWeb.Schemas do
           example: :"1080p"
         },
         media_container: %Schema{type: :string, nullable: true, description: "Media container format", example: "mp4"},
+        video_codec_preference: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+          example: "av1,vp9"
+        },
+        audio_codec_preference: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+          example: "opus,m4a"
+        },
         retention_period_days: %Schema{
           type: :integer,
           nullable: true,
@@ -1004,6 +1016,18 @@ defmodule PinchflatWeb.Schemas do
               default: :"1080p"
             },
             media_container: %Schema{type: :string, description: "Media container format", default: "mp4"},
+            video_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+              example: "av1,vp9"
+            },
+            audio_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+              example: "opus,m4a"
+            },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
             retention_period_days: %Schema{
               type: :integer,
@@ -1085,6 +1109,18 @@ defmodule PinchflatWeb.Schemas do
               description: "Preferred video resolution"
             },
             media_container: %Schema{type: :string, description: "Media container format"},
+            video_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+              example: "av1,vp9"
+            },
+            audio_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+              example: "opus,m4a"
+            },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
             retention_period_days: %Schema{
               type: :integer,

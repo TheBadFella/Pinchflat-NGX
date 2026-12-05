@@ -8,6 +8,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
 
   alias __MODULE__
   alias Pinchflat.Downloading.OutputPathBuilder
+  alias Pinchflat.Settings.CodecPreferences
   alias Pinchflat.Sources.Source
 
   @allowed_fields ~w(
@@ -32,6 +33,8 @@ defmodule Pinchflat.Profiles.MediaProfile do
     preferred_resolution
     ignore_youtube_super_resolution
     media_container
+    video_codec_preference
+    audio_codec_preference
     redownload_delay_days
     retention_period_days
     watch_window_days
@@ -81,6 +84,9 @@ defmodule Pinchflat.Profiles.MediaProfile do
     field :preferred_resolution, Ecto.Enum, values: ~w(4320p 2160p 1440p 1080p 720p 480p 360p audio)a, default: :"1080p"
     field :ignore_youtube_super_resolution, :boolean, default: false
     field :media_container, :string, default: nil
+    # nil follows the global codec preferences in Settings
+    field :video_codec_preference, :string
+    field :audio_codec_preference, :string
 
     field :marked_for_deletion_at, :utc_datetime
 
@@ -106,7 +112,28 @@ defmodule Pinchflat.Profiles.MediaProfile do
     |> validate_subset(:sponsorblock_mark_categories, @sponsorblock_categories)
     |> validate_subset(:sponsorblock_remove_categories, @sponsorblock_categories)
     |> validate_sponsorblock_categories_do_not_overlap()
+    |> put_codec_preference(:video_codec_preference, :video)
+    |> put_codec_preference(:audio_codec_preference, :audio)
     |> unique_constraint(:name)
+  end
+
+  # Blank casts to nil, which means "use the global preferences". A list is
+  # validated like the global setting and stored with canonical codec names.
+  defp put_codec_preference(changeset, field, kind) do
+    case get_change(changeset, field) do
+      value when is_binary(value) ->
+        case CodecPreferences.validate(kind, value) do
+          :ok ->
+            canonical = value |> CodecPreferences.parse() |> CodecPreferences.canonical_tokens(kind)
+            put_change(changeset, field, if(canonical == [], do: nil, else: CodecPreferences.format(canonical)))
+
+          {:error, message} ->
+            add_error(changeset, field, message)
+        end
+
+      _ ->
+        changeset
+    end
   end
 
   @doc """
