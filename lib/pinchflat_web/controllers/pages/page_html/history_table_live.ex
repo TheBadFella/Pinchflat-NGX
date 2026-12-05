@@ -98,7 +98,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
           variant="secondary"
           phx-click="sort_update"
           phx-value-sort_key="exclusion_reason"
-          class={@view_mode == "list" && "xl:hidden"}
+          class={@view_mode == "list" && "md:hidden"}
           aria-pressed={to_string(@sort_key == :exclusion_reason)}
         >
           {exclusion_sort_label(@sort_key, @sort_direction)}
@@ -225,7 +225,6 @@ defmodule Pinchflat.Pages.HistoryTableLive do
     <div class={
       cond do
         @view_mode == "grid" -> "grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
-        @media_state == "excluded" -> "space-y-4 xl:hidden"
         true -> "space-y-4 md:hidden"
       end
     }>
@@ -346,7 +345,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
       </article>
     </div>
 
-    <div :if={@view_mode == "list"} class={["hidden", if(@media_state == "excluded", do: "xl:block", else: "md:block")]}>
+    <div :if={@view_mode == "list"} class="hidden md:block">
       <div class="max-w-full overflow-visible">
         <div class="overflow-x-auto overflow-y-hidden">
           <.table rows={@records} sort_key={@sort_key} sort_direction={@sort_direction}>
@@ -421,7 +420,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
               <.media_status media_item={media_item} task={Map.get(@tasks_by_media_item_id, media_item.id)} />
             </:col>
 
-            <:col :let={media_item} :if={@media_state == "excluded"} label="Exclusion Reason" sort_key="exclusion_reason">
+            <:col :let={media_item} :if={@media_state == "excluded"} label="Exclusion Reason" sort_key="exclusion_reason" class="min-w-48 max-w-xs">
               <.exclusion_reason item={media_item} />
             </:col>
 
@@ -1324,7 +1323,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
   defp exclusion_reason(assigns) do
     ~H"""
-    <div class="min-w-0 break-words text-sm text-theme-on-surface">
+    <div class="min-w-0 whitespace-normal break-words text-sm text-theme-on-surface">
       <span :if={@labelled} class="mr-1 text-theme-on-surface-muted">Exclusion Reason:</span>{@item.exclusion_reason}
       <p :if={@item.exclusion_reason == "Download cutoff" && @item.uploaded_at} class="text-theme-on-surface-muted">
         Publication date {DateTime.to_date(@item.uploaded_at)} falls before the download cutoff {Source.effective_download_cutoff_date(
