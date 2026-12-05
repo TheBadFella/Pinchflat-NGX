@@ -681,8 +681,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       assert has_element?(view, ~s(th button[data-label="Index Frequency"] [data-icon="hero-clock"]))
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Daily"
-      assert render_element(view, "#source-indexing-mobile-#{daily.id}") =~ "Daily"
-      assert has_element?(view, "#source-retention-mobile-#{daily.id}")
+      assert render_element(view, "#source-indexing-grid-#{daily.id}") =~ "Daily"
       refute has_element?(view, "article p", "Retention:")
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Indexed every day"
       assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min"
@@ -1695,14 +1694,15 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, "#source-table")
     end
 
-    test "renders the table when the initial view mode is table", %{conn: conn} do
+    test "renders the table when the initial view mode is table, with the grid on phones", %{conn: conn} do
       source_fixture()
 
       {:ok, view, html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       assert html =~ ~s(data-view="table")
-      assert has_element?(view, "#source-table")
-      refute has_element?(view, "#source-poster-grid")
+      assert has_element?(view, "#source-table.hidden.md\\:block")
+      assert has_element?(view, ".md\\:hidden > #source-poster-grid")
+      assert has_element?(view, "nav[aria-label=Pagination]")
     end
 
     test "falls back to the grid for an unknown initial view mode", %{conn: conn} do

@@ -249,7 +249,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       table = conn |> get(~p"/sources?view=table") |> html_response(200)
       assert table =~ ~s(data-view="table")
-      refute table =~ ~s(data-view="poster-grid")
+
+      phone_grid = table |> LazyHTML.from_document() |> LazyHTML.query(~S(.md\:hidden > [data-view="poster-grid"]))
+      assert Enum.count(phone_grid) == 1
     end
 
     test "reopens the view the browser last chose", %{conn: conn} do
