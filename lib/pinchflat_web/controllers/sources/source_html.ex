@@ -171,11 +171,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       class="theme-surface-accent mb-6 rounded-m3-lg px-4 py-3 sm:px-5"
     >
       <h3 id="source-media-statistics-title" class="sr-only">Source media statistics</h3>
-      <dl class="grid grid-cols-2 divide-x divide-y divide-theme-outline/50 sm:grid-cols-5 sm:divide-y-0">
+      <dl class="grid grid-cols-2 sm:grid-cols-5">
         <div
-          :for={{key, label, value_class} <- @statistics_items}
+          :for={{{key, label, value_class}, index} <- Enum.with_index(@statistics_items)}
           class={[
-            "flex min-w-0 flex-col gap-1 px-3 py-2 first:pl-0 last:pr-0 sm:px-4",
+            "flex min-w-0 flex-col gap-1 border-theme-outline/50 px-3 py-2 sm:border-t-0 sm:px-4 sm:first:pl-0 sm:last:pr-0",
+            index > 0 && "sm:border-l",
+            index >= 2 && "border-t",
+            rem(index, 2) == 1 && "border-l",
             key == :unavailable && "col-span-2 sm:col-span-1"
           ]}
         >

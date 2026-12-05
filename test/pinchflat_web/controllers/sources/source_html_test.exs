@@ -256,4 +256,27 @@ defmodule PinchflatWeb.Sources.SourceHTMLTest do
       refute render_header(source_fixture()) =~ "source-next-check"
     end
   end
+
+  describe "source_statistics/1" do
+    test "pads every block alike in the two-column phone grid, with borders only between blocks" do
+      statistics = %{downloaded: 12, pending: 0, failed: 0, prevented: 2, unavailable: 0}
+
+      classes =
+        render_component(&SourceHTML.source_statistics/1, statistics: statistics)
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("dl > div")
+        |> Enum.map(&(&1 |> LazyHTML.attribute("class") |> hd() |> String.split()))
+
+      assert length(classes) == 5
+      assert Enum.all?(classes, &("px-3" in &1 and "first:pl-0" not in &1 and "last:pr-0" not in &1))
+
+      [downloaded, pending, failed, prevented, skipped] = classes
+      refute "border-l" in downloaded or "border-t" in downloaded
+      assert "border-l" in pending and "border-t" not in pending
+      assert "border-t" in failed and "border-l" not in failed
+      assert "border-t" in prevented and "border-l" in prevented
+      assert "border-t" in skipped and "border-l" not in skipped
+      assert Enum.all?([pending, failed, prevented, skipped], &("sm:border-l" in &1))
+    end
+  end
 end
