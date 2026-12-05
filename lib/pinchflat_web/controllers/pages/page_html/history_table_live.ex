@@ -420,7 +420,13 @@ defmodule Pinchflat.Pages.HistoryTableLive do
               <.media_status media_item={media_item} task={Map.get(@tasks_by_media_item_id, media_item.id)} />
             </:col>
 
-            <:col :let={media_item} :if={@media_state == "excluded"} label="Exclusion Reason" sort_key="exclusion_reason" class="min-w-48 max-w-xs">
+            <:col
+              :let={media_item}
+              :if={@media_state == "excluded"}
+              label="Exclusion Reason"
+              sort_key="exclusion_reason"
+              class="min-w-48 max-w-xs"
+            >
               <.exclusion_reason item={media_item} />
             </:col>
 
