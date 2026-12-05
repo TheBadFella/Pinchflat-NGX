@@ -124,23 +124,24 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
     ~H"""
     <div>
       <.action_feedback feedback={@action_feedback} />
-      <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <span class="flex items-center">
+      <header class="mb-4 flex flex-wrap items-center gap-3">
+        <span class="mr-auto flex items-center">
           <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
-          <span class="mx-2">
-            Showing <.localized_number number={length(@records)} /> of <.localized_number number={@filtered_record_count} />
+          <span class="mx-2 whitespace-nowrap">
+            <span class="max-sm:sr-only">Showing</span>
+            <.localized_number number={length(@records)} /> of <.localized_number number={@filtered_record_count} />
           </span>
         </span>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <.view_toggle
-            :if={@media_state == "downloaded"}
-            label="Media layout"
-            selected={@view_mode}
-            choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-            event="view_change"
-          />
+        <.view_toggle
+          :if={@media_state == "downloaded"}
+          label="Media layout"
+          selected={@view_mode}
+          choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
+          event="view_change"
+        />
 
+        <div class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <.failed_retry_controls
             :if={@media_state == "failed"}
             transient_failure_count={@transient_failure_count}

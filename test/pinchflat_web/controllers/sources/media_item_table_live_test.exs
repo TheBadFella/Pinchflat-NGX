@@ -449,6 +449,17 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
       assert html =~ "space-y-4 md:hidden"
     end
 
+    test "keeps the layout switch on the count's row, which drops the word Showing on phones", %{
+      conn: conn,
+      source: source
+    } do
+      media_item_fixture(source_id: source.id, media_filepath: "/downloads/file.mp4")
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      assert has_element?(view, "header > [aria-label='Media layout']")
+      assert has_element?(view, "header > span.mr-auto span.max-sm\\:sr-only", "Showing")
+    end
+
     test "filters failures by type and shows retry controls only when failures exist", %{conn: conn, source: source} do
       transient =
         media_item_fixture(%{
