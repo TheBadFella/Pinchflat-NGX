@@ -685,7 +685,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, "article p", "Retention:")
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Indexed every day"
       assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min · 6 Hours"
-      assert render_element(view, "#source-indexing-mobile-#{fast.id}") =~ "10 Min · 6 Hours"
+      assert render_element(view, "#source-indexing-grid-#{fast.id}") =~ "10 Min · 6 Hours"
       assert render_element(view, "#source-indexing-#{once.id}") =~ "Indexed only once"
 
       session = Map.put(create_session(), "initial_view_mode", "grid")
@@ -773,7 +773,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, ~s(th button[data-label="Full Index Frequency"]))
       refute has_element?(view, ~s(th button[data-label="Download Retention Cutoff"]))
       refute has_element?(view, "#source-indexing-#{video.id}")
-      refute has_element?(view, "#source-retention-mobile-#{video.id}")
+      refute has_element?(view, "#source-retention-grid-#{video.id}")
       refute has_element?(view, "#selected-source-frequency")
       refute has_element?(view, "#selected-source-cutoff-menu")
 
