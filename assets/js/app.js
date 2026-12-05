@@ -29,8 +29,10 @@ import { browseSearch } from './browse_search.mjs'
 import { commandPalette } from './command_palette.mjs'
 import { savedTitleFilters, titleFilterBuilder } from './title_filter.mjs'
 import { installTooltips, keepOpenTooltip } from './tooltips.mjs'
+import { countdown } from './countdown.mjs'
 
 window.Alpine = Alpine
+Alpine.data('countdown', countdown)
 window.pinchflatDatePicker = datePicker
 window.pinchflatTitleFilterBuilder = titleFilterBuilder
 window.pinchflatSavedTitleFilters = savedTitleFilters

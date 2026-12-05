@@ -487,8 +487,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       switch = render_element(view, "#source-status-table-#{source.id}")
       refute switch =~ "title="
-      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing Enabled, No Automatic Downloads")
-      assert switch =~ "Indexing Enabled, No Automatic Downloads"
+      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing, no Auto-Download")
+      assert switch =~ "Indexing, no Auto-Download"
       assert has_element?(view, ~s(th button[data-label="Status"]))
       refute has_element?(view, "th button", "Enabled?")
     end
@@ -509,14 +509,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
 
       assert %{
-               label: "Indexing Enabled, No Automatic Downloads",
+               label: "Indexing, no Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-info"
              } =
                IndexTableLive.source_status(%{enabled: true, download_media: false}, false)
 
       assert %{
-               label: "Indexing Enabled, Automatically Downloads",
+               label: "Indexing with Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-success"
              } =
@@ -527,7 +527,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       for {state, expected} <- [
             {"executing", "Downloading"},
             {"available", "Downloading"},
-            {"completed", "Indexing Enabled, Automatically Downloads"}
+            {"completed", "Indexing with Auto-Download"}
           ] do
         source = source_fixture()
         media_item = media_item_fixture(source_id: source.id, media_filepath: nil)

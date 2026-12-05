@@ -1,8 +1,10 @@
 defmodule PinchflatWeb.Sources.SourceHTMLTest do
   use Pinchflat.DataCase
 
+  import Phoenix.LiveViewTest
   import Pinchflat.SourcesFixtures
 
+  alias PinchflatWeb.CustomComponents.TextComponents
   alias PinchflatWeb.Sources.SourceHTML
 
   describe "cutoff_date_presets/1" do
@@ -158,6 +160,100 @@ defmodule PinchflatWeb.Sources.SourceHTMLTest do
       assert flags["Indexing"]
       refute flags["Filters"]
       assert flags["Storage"]
+    end
+  end
+
+  describe "time_until_label/2" do
+    test "rounds to a single unit" do
+      now = ~U[2026-12-05 12:00:00Z]
+
+      assert SourceHTML.time_until_label(DateTime.add(now, 1, :second), now) == "1 sec"
+      assert SourceHTML.time_until_label(DateTime.add(now, 45, :second), now) == "45 secs"
+      assert SourceHTML.time_until_label(DateTime.add(now, 90, :second), now) == "2 mins"
+      assert SourceHTML.time_until_label(DateTime.add(now, 100, :minute), now) == "2 hrs"
+      assert SourceHTML.time_until_label(DateTime.add(now, 59 * 60 + 40, :second), now) == "1 hr"
+      assert SourceHTML.time_until_label(DateTime.add(now, 23 * 60 + 50, :minute), now) == "1 day"
+      assert SourceHTML.time_until_label(DateTime.add(now, 3, :day), now) == "3 days"
+    end
+
+    test "reads 0 secs once the time has passed, and nil for anything but a datetime" do
+      now = ~U[2026-12-05 12:00:00Z]
+
+      assert SourceHTML.time_until_label(DateTime.add(now, -5, :second), now) == "0 secs"
+      assert SourceHTML.time_until_label(:now, now) == nil
+    end
+  end
+
+  describe "description_lines/1" do
+    test "splits on line breaks, not on length" do
+      long_line = String.duplicate("word ", 200)
+
+      assert SourceHTML.description_lines(long_line) == [String.trim(long_line)]
+      assert SourceHTML.description_lines("one\r\ntwo\n\nfour\n") == ["one", "two", "", "four"]
+    end
+
+    test "is empty without a description" do
+      assert SourceHTML.description_lines(nil) == []
+      assert SourceHTML.description_lines("  \n ") == []
+    end
+  end
+
+  describe "source_library_header/1" do
+    defp render_header(source, pending_tasks \\ []) do
+      render_component(&SourceHTML.source_library_header/1,
+        source: source,
+        status: :ok,
+        pending_tasks: pending_tasks
+      )
+    end
+
+    defp indexing_task(scheduled_at) do
+      %{job: %{worker: "Pinchflat.FastIndexing.FastIndexingWorker", scheduled_at: scheduled_at}}
+    end
+
+    test "collapses a description of more than three lines behind Show more" do
+      source = source_fixture(%{description: "one\ntwo\nthree\nfour\nfive"})
+
+      html = render_header(source)
+
+      assert html =~ ~r/<p class="whitespace-pre-line text-left">one\ntwo\nthree<\/p>/
+      assert html =~ ~r/class="theme-fade-line"[^>]*>four<\/p>/
+      assert html =~ ~r/id="source-description-more"[^>]*>four\nfive<\/p>/
+      assert html =~ ~s(aria-controls="source-description-more")
+      assert html =~ "Show more"
+    end
+
+    test "shows a description of three lines or fewer in full, however long they are" do
+      source = source_fixture(%{description: "one\ntwo\n" <> String.duplicate("long ", 300)})
+
+      html = render_header(source)
+
+      refute html =~ "Show more"
+      refute html =~ "theme-fade-line"
+    end
+
+    test "counts down to the next check with its date and time in the tooltip" do
+      next_check = DateTime.add(DateTime.utc_now(), 100, :minute)
+
+      html = render_header(source_fixture(), [indexing_task(next_check)])
+      [_, countdown] = String.split(html, ~s(id="source-next-check"), parts: 2)
+
+      assert countdown =~
+               ~r/Next check in<\/span><span class="sm:hidden">In<\/span>\s*<span x-text="label">2 hrs<\/span>/
+
+      assert countdown =~ "Next check: #{TextComponents.format_datetime_in_zone(next_check, "%Y-%m-%d %H:%M")}"
+      assert countdown =~ ~s[countdown(&quot;#{DateTime.to_iso8601(next_check)}&quot;)]
+    end
+
+    test "says Checking now when the next check is already due" do
+      html = render_header(source_fixture(), [indexing_task(DateTime.utc_now())])
+
+      assert html =~ ~r/<span x-show="due">Checking now<\/span>/
+      refute html =~ "Next check: "
+    end
+
+    test "leaves out the countdown when nothing is scheduled" do
+      refute render_header(source_fixture()) =~ "source-next-check"
     end
   end
 end

@@ -404,6 +404,28 @@
     @apply rounded-m3-md border border-theme-primary/35 bg-theme-surface-3 px-4 py-3;
   }
 
+  /* Text whose details open in a tooltip on hover, keyboard focus or tap */
+  .theme-tip-trigger {
+    @apply cursor-default rounded-m3-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70;
+  }
+
+  /* The first hidden line of collapsed text, fading out above its Show more bar */
+  .theme-fade-line {
+    @apply overflow-hidden whitespace-nowrap;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.6), transparent);
+  }
+
+  /* Full-width Show more / Show less bar with a rule either side of its label */
+  .theme-show-more {
+    @apply flex min-h-11 w-full items-center gap-2 text-sm font-medium text-theme-primary transition hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 sm:min-h-9;
+  }
+
+  .theme-show-more::before,
+  .theme-show-more::after {
+    @apply h-px flex-1 bg-theme-outline/70;
+    content: '';
+  }
+
   /* "i" button with a tip that opens on hover, keyboard focus or tap */
   .theme-info-button {
     @apply inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-theme-on-surface-muted transition hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 max-sm:h-11 max-sm:w-11;
