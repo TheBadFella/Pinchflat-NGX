@@ -32,6 +32,7 @@ defmodule Pinchflat.Discovery do
   @default_sample_size 12
   @default_pool_size 50
   @default_max_candidates 100
+  @default_max_related_seeds 10
 
   @completion_topic "channel_discovery"
   @completion_event "scan_completed"
@@ -328,7 +329,7 @@ defmodule Pinchflat.Discovery do
       )
 
     {generator_candidates, generator_errors} =
-      [:mention, :featured]
+      [:mention, :featured, :related]
       |> Enum.reduce({[], []}, fn generator, {candidates, errors} ->
         if generator_enabled?(generator, opts) do
           case run_generator(generator, opts, generator_opts) do
@@ -393,6 +394,47 @@ defmodule Pinchflat.Discovery do
     invoke_generator(generator_fun(opts, :featured), generator_opts, &FeaturedGenerator.generate/1)
   end
 
+  defp run_generator(:related, opts, generator_opts) do
+    invoke_generator(generator_fun(opts, :related), generator_opts, &generate_related/1)
+  end
+
+  # Second hop: the featured tabs of current suggestions. Seeds come only from
+  # suggestions found from the user's own sources, so discovery stays two hops away.
+  defp generate_related(generator_opts) do
+    max_seeds =
+      bounded_integer(
+        Keyword.get(generator_opts, :max_related_seeds, default(:max_related_seeds) || @default_max_related_seeds),
+        @default_max_related_seeds
+      )
+
+    case related_seeds(max_seeds) do
+      [] ->
+        {:ok, []}
+
+      seeds ->
+        with {:ok, candidates} <- FeaturedGenerator.generate(Keyword.put(generator_opts, :sources, seeds)) do
+          {:ok, Enum.map(candidates, &%{&1 | generators: ["related"]})}
+        end
+    end
+  end
+
+  defp related_seeds(max_seeds) do
+    from(s in Suggestion, where: s.state == ^:validated, order_by: fragment("RANDOM()"))
+    |> maybe_exclude_sources([])
+    |> Repo.all()
+    |> Enum.reject(&("related" in String.split(&1.generators || "", ",")))
+    |> Enum.take(max_seeds)
+    |> Enum.map(fn s ->
+      %{
+        id: nil,
+        collection_type: :channel,
+        collection_id: s.external_channel_id,
+        owner_channel_id: nil,
+        original_url: Normalizer.channel_url(s.external_channel_id)
+      }
+    end)
+  end
+
   defp invoke_generator(nil, generator_opts, default_fun), do: safe_call(fn -> default_fun.(generator_opts) end)
 
   defp invoke_generator(fun, generator_opts, _default_fun) when is_function(fun, 1),
@@ -426,6 +468,10 @@ defmodule Pinchflat.Discovery do
 
   defp generator_enabled?(:featured, opts) do
     Keyword.get_lazy(opts, :featured_enabled, fn -> Settings.get!(:channel_discovery_featured_enabled) end)
+  end
+
+  defp generator_enabled?(:related, opts) do
+    Keyword.get_lazy(opts, :related_enabled, fn -> generator_enabled?(:featured, opts) end)
   end
 
   defp add_generator(%Candidate{} = candidate, generator) do

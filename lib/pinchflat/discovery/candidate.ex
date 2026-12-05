@@ -101,6 +101,7 @@ defmodule Pinchflat.Discovery.Candidate do
     |> Enum.map_join(", ", fn
       "mention" -> "Mentioned in local metadata"
       "featured" -> "Featured by a subscribed channel"
+      "related" -> "Featured by a suggested channel"
       generator -> generator
     end)
   end

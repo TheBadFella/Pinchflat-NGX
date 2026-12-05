@@ -19,6 +19,7 @@ defmodule Pinchflat.Discovery.Scoring do
       |> Enum.reduce(0, fn
         "mention", acc -> acc + 5
         "featured", acc -> acc + 3
+        "related", acc -> acc + 1
         _, acc -> acc
       end)
 
