@@ -39,6 +39,11 @@ window.pinchflatSavedTitleFilters = savedTitleFilters
 Alpine.start()
 installTooltips()
 
+const serviceWorkerUrl = document.body?.dataset.serviceWorker
+if (serviceWorkerUrl && 'serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register(serviceWorkerUrl).catch(() => {})
+}
+
 let csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute('content')
 let liveSocket = new LiveSocket(document.body.dataset.socketPath, Socket, {
   params: { _csrf_token: csrfToken },

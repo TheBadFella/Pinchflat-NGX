@@ -77,6 +77,7 @@ defmodule PinchflatWeb.Router do
     post "/migration/confirm_review", Pages.PageController, :confirm_migration_review
     post "/migration/rescan", Pages.PageController, :rescan_migration_review
     get "/discovery", DiscoveryController, :index
+    get "/share", PwaController, :share
 
     post "/sources/cookies/upload", Sources.SourceController, :upload_cookies
     post "/sources/cookies/save", Sources.SourceController, :save_cookies
@@ -170,6 +171,12 @@ defmodule PinchflatWeb.Router do
 
     get "/healthcheck", HealthController, :check, log: false
     get "/browser/userscripts/youtube-quick-add-source.user", BrowserUserscriptController, :youtube_quick_add
+  end
+
+  # Public so the browser can install the app before signing in; neither holds instance data.
+  scope "/", PinchflatWeb do
+    get "/manifest", PwaController, :manifest
+    get "/service_worker", PwaController, :service_worker
   end
 
   # Sharing has its own scoped token authorization; the specification is public.
