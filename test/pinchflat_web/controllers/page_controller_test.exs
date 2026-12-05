@@ -75,6 +75,22 @@ defmodule PinchflatWeb.PageControllerTest do
       assert grid =~ "<article"
     end
 
+    test "hides the List/Grid switch on phones and greys it out on Deletions", %{conn: conn} do
+      Settings.set(onboarding: false)
+
+      switch = fn html ->
+        html |> LazyHTML.from_document() |> LazyHTML.query(~S(header .max-md\:hidden > [aria-label="Media layout"]))
+      end
+
+      latest = conn |> get(~p"/") |> html_response(200) |> switch.()
+      assert Enum.count(latest) == 1
+      assert latest |> LazyHTML.query("button[disabled]") |> Enum.count() == 0
+
+      deletions = conn |> get(~p"/?tab=deletions") |> html_response(200) |> switch.()
+      assert deletions |> LazyHTML.query("button[disabled]") |> Enum.count() == 2
+      assert LazyHTML.attribute(deletions, "title") == ["Deletions has a single layout"]
+    end
+
     test "restores the custom indexed range from the URL", %{conn: conn} do
       Settings.set(onboarding: false)
       item = Pinchflat.MediaFixtures.media_item_fixture(title: "Indexed in March")

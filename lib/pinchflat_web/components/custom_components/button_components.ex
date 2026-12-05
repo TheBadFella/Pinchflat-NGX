@@ -188,6 +188,7 @@ defmodule PinchflatWeb.CustomComponents.ButtonComponents do
   attr :event, :string, default: nil
   attr :model, :string, default: nil, doc: "the Alpine property that holds the layout"
   attr :label_class, :string, default: "max-sm:sr-only"
+  attr :disabled, :boolean, default: false, doc: "greys out the switch where the page has only one layout"
   attr :rest, :global
 
   def view_toggle(assigns) do
@@ -201,6 +202,7 @@ defmodule PinchflatWeb.CustomComponents.ButtonComponents do
       <button
         :for={{value, label, icon} <- @choices}
         type="button"
+        disabled={@disabled}
         aria-pressed={to_string(value == @selected)}
         x-bind:aria-pressed={@model && "String(#{@model} === '#{value}')"}
         x-on:click={@model && "#{@model} = #{@model} === '#{@first}' ? '#{@second}' : '#{@first}'"}

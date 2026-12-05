@@ -13,7 +13,9 @@ defmodule PinchflatWeb.CustomComponents.TabComponents do
     attr :title, :string, required: true
   end
 
-  slot :tab_append, required: false
+  slot :tab_append, required: false do
+    attr :class, :any
+  end
 
   attr :wrap_append, :boolean,
     default: false,
@@ -103,7 +105,11 @@ defmodule PinchflatWeb.CustomComponents.TabComponents do
 
         <div
           :if={@tab_append != []}
-          class={["flex min-w-0 shrink-0 items-center justify-end gap-3", @wrap_append && "ml-auto"]}
+          class={[
+            "flex min-w-0 shrink-0 items-center justify-end gap-3",
+            @wrap_append && "ml-auto",
+            Enum.map(@tab_append, & &1[:class])
+          ]}
         >
           {render_slot(@tab_append)}
         </div>

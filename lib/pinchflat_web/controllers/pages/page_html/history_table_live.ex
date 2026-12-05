@@ -248,7 +248,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
             <.subtle_link href={~p"/sources/#{media_item.source_id}"}>
               <span class="text-sm text-theme-on-surface-muted">{media_item.source.custom_name}</span>
             </.subtle_link>
-            <.exclusion_reason :if={@media_state == "excluded"} item={media_item} />
+            <.exclusion_reason :if={@media_state == "excluded"} item={media_item} labelled />
             <.media_status
               :if={@media_state == "latest"}
               media_item={media_item}
@@ -1320,11 +1320,12 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   defp exclusion_sort_label(_key, _direction), do: "Sort by exclusion reason"
 
   attr :item, :map, required: true
+  attr :labelled, :boolean, default: false, doc: "names the reason for cards, which have no column header"
 
   defp exclusion_reason(assigns) do
     ~H"""
     <div class="min-w-0 break-words text-sm text-theme-on-surface">
-      {@item.exclusion_reason}
+      <span :if={@labelled} class="mr-1 text-theme-on-surface-muted">Exclusion Reason:</span>{@item.exclusion_reason}
       <p :if={@item.exclusion_reason == "Download cutoff" && @item.uploaded_at} class="text-theme-on-surface-muted">
         Publication date {DateTime.to_date(@item.uploaded_at)} falls before the download cutoff {Source.effective_download_cutoff_date(
           @item.source

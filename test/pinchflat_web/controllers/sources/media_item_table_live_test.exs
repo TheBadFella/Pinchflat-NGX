@@ -646,13 +646,14 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
       view |> element("table button[aria-label='Delete #{ctx.media_item.title}']") |> render_click()
       assert render(view) =~ "Delete files for #{ctx.media_item.title}?"
 
-      html = view |> element("#delete-media-files") |> render_click()
+      view |> element("#delete-media-files") |> render_click()
 
       media_item = Repo.reload!(ctx.media_item)
       refute File.exists?(ctx.media_item.media_filepath)
       refute media_item.media_filepath
       refute media_item.prevent_download
-      assert html =~ "Deleted the files for #{ctx.media_item.title}."
+      assert has_element?(view, ".theme-toast-stack [role=status]", "Deleted the files for #{ctx.media_item.title}.")
+      refute has_element?(view, "p[role=status]")
     end
 
     test "Delete Files and Ignore also prevents re-download", %{conn: conn, source: source} = ctx do
@@ -663,6 +664,16 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
 
       refute File.exists?(ctx.media_item.media_filepath)
       assert Repo.reload!(ctx.media_item).prevent_download
+    end
+
+    test "ignores delete events outside the Downloaded tab", %{conn: conn, source: source, media_item: media_item} do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "other"))
+
+      render_hook(view, "confirm_delete_media", %{"id" => media_item.id})
+      render_hook(view, "delete_media", %{"id" => media_item.id, "prevent_download" => "true"})
+
+      assert File.exists?(media_item.media_filepath)
+      refute Repo.reload!(media_item).prevent_download
     end
 
     test "ignores media from another source", %{conn: conn, media_item: media_item} do

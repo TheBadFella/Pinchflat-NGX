@@ -265,6 +265,7 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       )
 
       {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "excluded"})
+      assert has_element?(view, "article", "Exclusion Reason")
       assert has_element?(view, "article", "Title filter")
       assert has_element?(view, "article", "Publication date 2026-11-01 falls before the download cutoff")
       assert has_element?(view, "article", "2026-11-04")

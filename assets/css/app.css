@@ -350,6 +350,14 @@
     @apply bg-theme-primary text-theme-on-primary hover:bg-theme-primary hover:text-theme-on-primary;
   }
 
+  .theme-view-toggle > button:disabled {
+    @apply cursor-not-allowed opacity-40 hover:bg-transparent hover:text-theme-on-surface-muted;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true']:disabled {
+    @apply hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
   .theme-dropdown-option > a,
   .theme-dropdown-option > button,
   .theme-dropdown-option > form > button {

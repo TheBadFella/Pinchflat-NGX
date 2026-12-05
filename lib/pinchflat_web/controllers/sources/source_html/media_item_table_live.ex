@@ -112,6 +112,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   def render(%{total_record_count: 0, error_type_filter: "all", watch_filter: "all"} = assigns) do
     ~H"""
     <.action_feedback feedback={@action_feedback} />
+    <.delete_toast toast={@delete_toast} />
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
       <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
       <p class="ml-2">Nothing Here!</p>
@@ -124,6 +125,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
     ~H"""
     <div>
       <.action_feedback feedback={@action_feedback} />
+      <.delete_toast toast={@delete_toast} />
       <header class="mb-4 flex flex-wrap items-center gap-3">
         <span class="mr-auto flex items-center">
           <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
@@ -532,7 +534,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
         }
       )
 
-    {:ok, socket |> assign(new_assigns) |> assign(action_feedback: nil, delete_media_item: nil)}
+    {:ok, socket |> assign(new_assigns) |> assign(action_feedback: nil, delete_media_item: nil, delete_toast: nil)}
   end
 
   def handle_event("view_change", %{"view" => view}, %{assigns: %{media_state: "downloaded"}} = socket)
@@ -657,27 +659,29 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
     {:noreply, assign(socket, :action_feedback, JobActionHelpers.feedback(results))}
   end
 
-  def handle_event("confirm_delete_media", %{"id" => id}, socket) do
+  def handle_event("confirm_delete_media", %{"id" => id}, %{assigns: %{media_state: "downloaded"}} = socket) do
     {:noreply, assign(socket, :delete_media_item, source_media_item(socket, id))}
   end
 
   def handle_event("cancel_delete_media", _params, socket), do: {:noreply, assign(socket, :delete_media_item, nil)}
 
-  def handle_event("delete_media", %{"id" => id} = params, socket) do
+  def handle_event("delete_media", %{"id" => id} = params, %{assigns: %{media_state: "downloaded"}} = socket) do
     socket = assign(socket, :delete_media_item, nil)
 
     case source_media_item(socket, id) do
       nil ->
-        {:noreply, assign(socket, :action_feedback, %{type: :error, message: "That video no longer exists."})}
+        {:noreply, assign(socket, :delete_toast, delete_toast(:error, "That video no longer exists."))}
 
       media_item ->
         prevent_download = params["prevent_download"] == "true"
         result = Media.delete_media_files(media_item, %{prevent_download: prevent_download})
         broadcast_reload(socket)
 
-        {:noreply, assign(socket, :action_feedback, delete_feedback(result, media_item, prevent_download))}
+        {:noreply, assign(socket, :delete_toast, delete_feedback(result, media_item, prevent_download))}
     end
   end
+
+  def handle_event(event, _params, socket) when event in ~w(confirm_delete_media delete_media), do: {:noreply, socket}
 
   def handle_event("stop_download", %{"task-id" => task_id}, socket) do
     task = Repo.get(Task, task_id)
@@ -1325,27 +1329,44 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   end
 
   defp delete_feedback({:ok, _media_item}, media_item, true),
-    do: %{type: :info, message: "Deleted the files for #{media_item.title}. It won't be downloaded again."}
+    do: delete_toast(:info, "Deleted the files for #{media_item.title}. It won't be downloaded again.")
 
   defp delete_feedback({:ok, _media_item}, media_item, false),
-    do: %{type: :info, message: "Deleted the files for #{media_item.title}."}
+    do: delete_toast(:info, "Deleted the files for #{media_item.title}.")
 
   defp delete_feedback({:error, :watch_hold}, _media_item, _prevent_download) do
-    %{
-      type: :error,
-      message:
-        "Watch protection prevents deletion of the current files. Review the saved original and watch protection settings before trying again."
-    }
+    delete_toast(
+      :error,
+      "Watch protection prevents deletion of the current files. Review the saved original and watch protection settings before trying again."
+    )
   end
 
   defp delete_feedback({:error, reason}, media_item, _prevent_download) do
     Logger.warning("Media file deletion failed for item ##{media_item.id}: #{inspect(reason)}")
 
-    %{
-      type: :error,
-      message:
-        "Some files could not be deleted. Check filesystem permissions and storage, then retry. The media record was kept."
-    }
+    delete_toast(
+      :error,
+      "Some files could not be deleted. Check filesystem permissions and storage, then retry. The media record was kept."
+    )
+  end
+
+  # A fresh id makes each deletion show a new toast, even after an earlier one faded.
+  defp delete_toast(kind, message), do: %{id: System.unique_integer([:positive]), kind: kind, message: message}
+
+  attr :toast, :map, default: nil
+
+  defp delete_toast(assigns) do
+    ~H"""
+    <div :if={@toast} class="theme-toast-stack">
+      <.flash
+        id={"delete-toast-#{@toast.id}"}
+        kind={@toast.kind}
+        title={if @toast.kind == :error, do: "Something went wrong", else: "Done"}
+      >
+        {@toast.message}
+      </.flash>
+    </div>
+    """
   end
 
   attr :error_type, :any, default: nil
