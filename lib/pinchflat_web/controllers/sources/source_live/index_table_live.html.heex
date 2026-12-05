@@ -560,20 +560,14 @@
             </div>
           </:col>
 
-          <:col :let={source} label="Type" sort_key="collection_type">
-            <SourceHTML.collection_type_badge collection_type={source.collection_type} class="@max-5xl:hidden" />
-            <span class="hidden @max-5xl:inline-flex">
-              <.tooltip
-                tooltip={SourceHTML.collection_type_label(source.collection_type) || "Unknown"}
-                position="top"
-              >
-                <.icon
-                  name={SourceHTML.collection_type_icon(source.collection_type)}
-                  class="h-5 w-5 text-theme-on-surface-muted"
-                />
-                <span class="sr-only">{SourceHTML.collection_type_label(source.collection_type) || "Unknown"}</span>
-              </.tooltip>
-            </span>
+          <:col :let={source} label="Type" sort_key="collection_type" class="text-center">
+            <.tooltip tooltip={SourceHTML.collection_type_label(source.collection_type) || "Unknown"} position="top">
+              <.icon
+                name={SourceHTML.collection_type_icon(source.collection_type)}
+                class="h-5 w-5 text-theme-on-surface-muted"
+              />
+              <span class="sr-only">{SourceHTML.collection_type_label(source.collection_type) || "Unknown"}</span>
+            </.tooltip>
           </:col>
 
           <:col
@@ -950,7 +944,7 @@
         data-view-toggle="grid"
       >
         <.icon name="hero-squares-2x2" class="h-4 w-4" aria-hidden="true" />
-        <span class="max-sm:sr-only">Poster Grid</span>
+        <span class="max-sm:sr-only">Grid</span>
       </button>
     </div>
   </:tab_append>

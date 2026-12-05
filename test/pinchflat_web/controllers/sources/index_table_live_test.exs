@@ -909,7 +909,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       assert has_element?(view, ~s(header nav a[aria-current="page"]), "Channels & Playlists")
       assert has_element?(view, "header nav a", "Individual Videos")
-      assert has_element?(view, ~s([data-view-toggle="grid"]), "Poster Grid")
+      assert has_element?(view, ~s([data-view-toggle="grid"]), "Grid")
+      refute render(view) =~ "Poster Grid"
       assert has_element?(view, ~s(header [role="group"][aria-label="Source view"] [data-view-toggle="grid"]))
       refute html =~ "Choose a table or poster library layout."
       refute has_element?(view, "p", "Source view")
@@ -945,12 +946,13 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
     end
 
-    test "shows the source type as an icon with its name on hover when the table is narrow", %{conn: conn} do
+    test "shows the source type as an icon with its name on hover", %{conn: conn} do
       source_fixture(collection_type: :playlist)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
-      assert has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]), "Playlist")
+      refute has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]))
+      assert has_element?(view, "#source-table td .sr-only", "Playlist")
       assert has_element?(view, ~s(#source-table td [data-tooltip-anchor] [data-icon="hero-queue-list"]))
       assert has_element?(view, ~s(#source-table td [role="tooltip"]), "Playlist")
     end

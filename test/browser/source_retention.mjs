@@ -139,7 +139,7 @@ for (const width of [320, 390, 768, 1440]) {
   assert.equal(geometry.overflowingDeletes, 0, `Delete action outside its card at ${width}px`)
   screenshot(`retention-sources-${width}.png`)
 }
-await clickButton('Poster Grid')
+await clickButton('Grid')
 await page.wait('#source-poster-grid')
 for (const width of [320, 390, 768, 1440]) {
   viewport(width)
