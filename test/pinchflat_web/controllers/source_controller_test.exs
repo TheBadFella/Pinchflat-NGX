@@ -193,8 +193,8 @@ defmodule PinchflatWeb.SourceControllerTest do
       conn = get(conn, ~p"/sources?view=table")
       response = html_response(conn, 200)
 
-      assert response =~ ~s(data-source-status="Indexing Enabled, Automatically Downloads")
-      assert response =~ ~s(data-source-status="Indexing Enabled, No Automatic Downloads")
+      assert response =~ ~s(data-source-status="Indexing with Auto-Download")
+      assert response =~ ~s(data-source-status="Indexing, no Auto-Download")
     end
 
     test "greys out the Downloads switches that would do nothing", %{conn: conn} do
@@ -249,7 +249,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       table = conn |> get(~p"/sources?view=table") |> html_response(200)
       assert table =~ ~s(data-view="table")
-      refute table =~ ~s(data-view="poster-grid")
+
+      phone_grid = table |> LazyHTML.from_document() |> LazyHTML.query(~S(.md\:hidden > [data-view="poster-grid"]))
+      assert Enum.count(phone_grid) == 1
     end
 
     test "reopens the view the browser last chose", %{conn: conn} do
@@ -278,7 +280,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert html =~ "pinchflat_sources_view="
       # Sources opens in the grid, so either view button switches to and remembers the table.
-      assert html =~ ~s|x-on:click="remember(&#39;table&#39;)"|
+      assert html =~ ~s|remember(button.dataset.next)|
+      assert html =~ ~s|data-view-toggle="table" data-next="table"|
+      assert html =~ ~s|data-view-toggle="grid" data-next="table"|
     end
 
     test "starts the selected tab from the search term in the URL", %{conn: conn} do
@@ -1865,6 +1869,23 @@ defmodule PinchflatWeb.SourceControllerTest do
       end
     end
 
+    test "puts Delete and Actions beside Edit Source, with Import Downloads first in Actions", %{conn: conn} do
+      source = source_fixture(custom_name: "Header source")
+      html = conn |> get(~p"/sources/#{source}") |> html_response(200)
+      document = LazyHTML.from_document(html)
+
+      header = LazyHTML.query(document, "main nav:has(a[href='/sources/#{source.id}/edit'])")
+      assert LazyHTML.query(header, ~s(button[aria-label="Delete Header source"])) |> Enum.count() == 1
+      assert LazyHTML.query(header, "button[x-ref=trigger]") |> LazyHTML.text() =~ "Actions"
+
+      options = LazyHTML.query(header, ".theme-dropdown-option")
+      assert options |> Enum.at(0) |> LazyHTML.text() =~ "Import Downloads"
+      assert LazyHTML.query(header, "a[href='/sources/#{source.id}/import_downloads']") |> Enum.count() == 1
+
+      tab_row = LazyHTML.query(document, "header:has(nav[aria-label='Page sections'])")
+      assert LazyHTML.query(tab_row, "button[aria-label='Delete Header source']") |> Enum.empty?()
+    end
+
     test "section tabs carry the scroll position to the next tab", %{conn: conn} do
       source = source_fixture()
       html = conn |> get(~p"/sources/#{source}?#{[tab: "pending"]}") |> html_response(200)
@@ -1939,14 +1960,20 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "manual selection mode"
     end
 
-    test "shows the source type beside its link, below the status", %{conn: conn} do
+    test "shows the source type beside its link, below the status, as an icon on phones", %{conn: conn} do
       source = source_fixture(%{collection_type: :channel})
 
       response = conn |> get(~p"/sources/#{source}") |> html_response(200)
       [_, header] = String.split(response, ~s(id="source-library-header"), parts: 2)
+      [before_link, _] = String.split(header, ~s(href="#{source.original_url}"), parts: 2)
+      [_, type_row] = String.split(before_link, ~s(id="source-status-header-#{source.id}"), parts: 2)
+
+      assert type_row =~ ~r/class="[^"]*max-sm:hidden[^"]*"[^>]*title="Channel"/
+      assert type_row =~ ~r/class="inline-flex shrink-0 sm:hidden".*?data-icon="hero-tv".*?class="sr-only">Channel</s
+      assert type_row =~ ~r/role="tooltip".*?Channel/s
 
       assert header =~
-               ~r/id="source-status-header-#{source.id}".*?<\/span>\s*<\/div>.*?Channel\s*<\/span>\s*<\/span>\s*<a[^>]*href="#{Regex.escape(source.original_url)}"/s
+               ~r/<a[^>]*href="#{Regex.escape(source.original_url)}"[^>]*title="#{Regex.escape(source.original_url)}"[^>]*class="[^"]*\btruncate\b/
     end
 
     test "renders grouped source details instead of a raw attribute dump", %{conn: conn} do
@@ -1988,7 +2015,7 @@ defmodule PinchflatWeb.SourceControllerTest do
       html = conn |> get(~p"/sources/#{source}") |> html_response(200)
 
       assert html =~ ~s(id="source-status-header-#{source.id}")
-      assert html =~ ~s(data-source-status="Indexing Enabled, No Automatic Downloads")
+      assert html =~ ~s(data-source-status="Indexing, no Auto-Download")
       assert html =~ "theme-pill-info"
 
       html = conn |> get(~p"/sources/#{disabled}") |> html_response(200)

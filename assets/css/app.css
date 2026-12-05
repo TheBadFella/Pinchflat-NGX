@@ -338,6 +338,26 @@
     }
   }
 
+  .theme-view-toggle {
+    @apply inline-flex items-center gap-1 rounded-m3-sm border border-theme-outline bg-theme-surface p-1;
+  }
+
+  .theme-view-toggle > button {
+    @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-m3-xs px-3 py-2 text-sm font-medium text-theme-on-surface-muted transition hover:bg-theme-surface-2 hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-theme-bg;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true'] {
+    @apply bg-theme-primary text-theme-on-primary hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
+  .theme-view-toggle > button:disabled {
+    @apply cursor-not-allowed opacity-40 hover:bg-transparent hover:text-theme-on-surface-muted;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true']:disabled {
+    @apply hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
   .theme-dropdown-option > a,
   .theme-dropdown-option > button,
   .theme-dropdown-option > form > button {
@@ -390,6 +410,28 @@
   /* Action bar that appears under a form section when there is something to store */
   .theme-save-bar {
     @apply rounded-m3-md border border-theme-primary/35 bg-theme-surface-3 px-4 py-3;
+  }
+
+  /* Text whose details open in a tooltip on hover, keyboard focus or tap */
+  .theme-tip-trigger {
+    @apply cursor-default rounded-m3-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70;
+  }
+
+  /* The first hidden line of collapsed text, fading out above its Show more bar */
+  .theme-fade-line {
+    @apply overflow-hidden whitespace-nowrap;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.6), transparent);
+  }
+
+  /* Full-width Show more / Show less bar with a rule either side of its label */
+  .theme-show-more {
+    @apply flex min-h-11 w-full items-center gap-2 text-sm font-medium text-theme-primary transition hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 sm:min-h-9;
+  }
+
+  .theme-show-more::before,
+  .theme-show-more::after {
+    @apply h-px flex-1 bg-theme-outline/70;
+    content: '';
   }
 
   /* "i" button with a tip that opens on hover, keyboard focus or tap */

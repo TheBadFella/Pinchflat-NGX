@@ -171,11 +171,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       class="theme-surface-accent mb-6 rounded-m3-lg px-4 py-3 sm:px-5"
     >
       <h3 id="source-media-statistics-title" class="sr-only">Source media statistics</h3>
-      <dl class="grid grid-cols-2 divide-x divide-y divide-theme-outline/50 sm:grid-cols-5 sm:divide-y-0">
+      <dl class="grid grid-cols-2 sm:grid-cols-5">
         <div
-          :for={{key, label, value_class} <- @statistics_items}
+          :for={{{key, label, value_class}, index} <- Enum.with_index(@statistics_items)}
           class={[
-            "flex min-w-0 flex-col gap-1 px-3 py-2 first:pl-0 last:pr-0 sm:px-4",
+            "flex min-w-0 flex-col gap-1 border-theme-outline/50 px-3 py-2 sm:border-t-0 sm:px-4 sm:first:pl-0 sm:last:pr-0",
+            index > 0 && "sm:border-l",
+            index >= 2 && "border-t",
+            rem(index, 2) == 1 && "border-l",
             key == :unavailable && "col-span-2 sm:col-span-1"
           ]}
         >
@@ -228,7 +231,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   def source_status(%{download_media: false}, _downloading?),
     do: %{
-      label: "Indexing Enabled, No Automatic Downloads",
+      label: "Indexing, no Auto-Download",
       icon: "hero-bolt",
       pill_class: "theme-pill-info",
       switch_class: "theme-status-switch-info"
@@ -236,7 +239,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   def source_status(_source, _downloading?),
     do: %{
-      label: "Indexing Enabled, Automatically Downloads",
+      label: "Indexing with Auto-Download",
       icon: "hero-bolt",
       pill_class: "theme-pill-success",
       switch_class: "theme-status-switch-success"
@@ -248,6 +251,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :source, :map, required: true
   attr :downloading, :boolean, required: true
   attr :id_prefix, :string, required: true
+  attr :class, :any, default: nil
 
   def source_status_pill(assigns) do
     assigns = assign(assigns, :status, source_status(assigns.source, assigns.downloading))
@@ -255,10 +259,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     ~H"""
     <span
       id={"source-status-#{@id_prefix}-#{@source.id}"}
-      class={["theme-pill", @status.pill_class]}
+      class={["theme-pill", @status.pill_class, @class]}
       data-source-status={@status.label}
     >
-      <.icon name={@status.icon} class="h-3.5 w-3.5" aria-hidden="true" />
+      <.icon name={@status.icon} class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {@status.label}
     </span>
     """
@@ -344,6 +348,8 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :edit_path, :string, default: nil, doc: "adds Edit to the menu"
   attr :on_delete, :any, default: nil, doc: "a JS command for a Delete option"
   attr :row_option_class, :string, default: nil, doc: "classes for Edit and Delete, to show them only when needed"
+  attr :import_path, :string, default: nil, doc: "lists Import Downloads first"
+  attr :size, :string, default: "compact", values: ["default", "compact"]
 
   def source_actions_menu(assigns) do
     assigns =
@@ -360,9 +366,13 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       tooltip={@tooltip}
       tooltip_position={@tooltip_position}
       variant="outline"
-      size="compact"
+      size={@size}
       class="shrink-0"
     >
+      <:option :if={@import_path}><.link href={@import_path}>Import Downloads</.link></:option>
+      <:option :if={@import_path}>
+        <div class="h-px w-full bg-theme-outline/70"></div>
+      </:option>
       <:option :if={@edit_path}>
         <.link href={@edit_path} class={@row_option_class}>Edit</.link>
       </:option>
@@ -630,11 +640,12 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       |> assign(:next_check, next_check_at(assigns.pending_tasks))
       |> assign(:has_poster, source_image?(assigns.source, :poster))
       |> assign(:url_label, source_url_label(assigns.source.original_url))
+      |> assign(:description_lines, description_lines(assigns.source.description))
 
     ~H"""
-    <section id="source-library-header" class="theme-surface-accent mb-6 rounded-m3-lg px-5 py-5 sm:px-6">
-      <div class="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <div class="relative h-28 w-28 shrink-0 overflow-hidden rounded-m3-md bg-theme-surface-4 sm:h-32 sm:w-32">
+    <section id="source-library-header" class="theme-surface-accent mb-6 rounded-m3-lg px-3 py-3 sm:px-6 sm:py-5">
+      <div class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 sm:gap-x-5">
+        <div class="relative h-16 w-16 shrink-0 overflow-hidden rounded-m3-md bg-theme-surface-4 sm:row-span-2 sm:h-32 sm:w-32">
           <img
             :if={@has_poster}
             src={poster_preview_url(@source)}
@@ -649,39 +660,177 @@ defmodule PinchflatWeb.Sources.SourceHTML do
           </div>
         </div>
 
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <.source_status_pill source={@source} downloading={@downloading} id_prefix="header" />
+        <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-2">
+          <div class="flex min-w-0 flex-wrap items-start gap-2 max-sm:col-span-2">
+            <.source_status_pill
+              source={@source}
+              downloading={@downloading}
+              id_prefix="header"
+              class="max-sm:min-w-0 max-sm:shrink max-sm:gap-1 max-sm:rounded-m3-sm max-sm:px-2.5 max-sm:leading-snug"
+            />
             <span :if={@status == :error} class="theme-pill theme-pill-error">
               <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Error
             </span>
           </div>
 
-          <div class="mt-2 flex flex-col items-start gap-1.5 text-sm text-theme-on-surface-muted">
-            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-              <.collection_type_badge collection_type={@source.collection_type} />
-              <a
-                :if={@source.original_url}
-                href={@source.original_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={@source.original_url}
-                class="min-w-0 break-all text-theme-primary hover:underline"
-              >
-                {@url_label}
-              </a>
-            </div>
-            <span :if={@next_check == :now}>Next check: checking now</span>
-            <span :if={match?(%DateTime{}, @next_check)}>
-              Next check: <.datetime_in_zone datetime={@next_check} format="%Y-%m-%d %H:%M" />
+          <.next_check_countdown
+            :if={@next_check}
+            next_check={@next_check}
+            class="col-start-2 row-start-2 pt-0.5 sm:row-start-1 sm:pt-1"
+          />
+
+          <div class="col-start-1 row-start-2 flex min-w-0 items-start gap-2 text-sm text-theme-on-surface-muted sm:col-span-2">
+            <.collection_type_badge
+              collection_type={@source.collection_type}
+              class="max-sm:hidden"
+              label_class="leading-5"
+            />
+            <span class="inline-flex shrink-0 sm:hidden">
+              <.tooltip tooltip={collection_type_label(@source.collection_type) || "Unknown"} position="top">
+                <span tabindex="0" class="theme-tip-trigger inline-flex">
+                  <.icon
+                    name={collection_type_icon(@source.collection_type)}
+                    class="h-5 w-5 text-theme-on-surface-muted"
+                    aria-hidden="true"
+                  />
+                  <span class="sr-only">{collection_type_label(@source.collection_type) || "Unknown"}</span>
+                </span>
+              </.tooltip>
             </span>
-            <p :if={@source.description} class="whitespace-pre-line text-left">{String.trim(@source.description)}</p>
+            <a
+              :if={@source.original_url}
+              href={@source.original_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={@source.original_url}
+              class="min-w-0 truncate leading-5 text-theme-primary hover:underline"
+            >
+              {@url_label}
+            </a>
           </div>
         </div>
+
+        <.source_description
+          :if={@description_lines != []}
+          lines={@description_lines}
+          class="col-span-2 sm:col-span-1 sm:col-start-2"
+        />
       </div>
     </section>
     """
   end
+
+  attr :next_check, :any, required: true
+  attr :class, :any, default: nil
+
+  defp next_check_countdown(assigns) do
+    assigns =
+      assign(assigns,
+        due?: assigns.next_check == :now,
+        target: if(match?(%DateTime{}, assigns.next_check), do: DateTime.to_iso8601(assigns.next_check)),
+        label: time_until_label(assigns.next_check)
+      )
+
+    ~H"""
+    <span id="source-next-check" class={["inline-flex justify-self-end text-xs text-theme-on-surface-muted", @class]}>
+      <.tooltip
+        tooltip={if @due?, do: nil, else: "Next check: #{format_datetime_in_zone(@next_check, "%Y-%m-%d %H:%M")}"}
+        position="top"
+      >
+        <span
+          tabindex={if @due?, do: nil, else: "0"}
+          class={["inline-flex items-center gap-1 whitespace-nowrap", !@due? && "theme-tip-trigger"]}
+          x-data={"countdown(#{Jason.encode!(@target)})"}
+        >
+          <.icon name="hero-clock" class="h-3.5 w-3.5" aria-hidden="true" />
+          <span x-show="due" x-cloak={!@due?}>Checking now</span>
+          <span x-show="!due" x-cloak={@due?}>
+            <span class="max-sm:hidden">Next check in</span><span class="sm:hidden">In</span>
+            <span x-text="label">{@label}</span>
+          </span>
+        </span>
+      </.tooltip>
+    </span>
+    """
+  end
+
+  attr :lines, :list, required: true
+  attr :class, :any, default: nil
+
+  defp source_description(assigns) do
+    {shown, rest} = Enum.split(assigns.lines, 3)
+    assigns = assign(assigns, shown: Enum.join(shown, "\n"), rest: Enum.join(rest, "\n"), faded: List.first(rest))
+
+    ~H"""
+    <div
+      id="source-description"
+      class={["min-w-0 text-sm text-theme-on-surface-muted", @class]}
+      x-data="{ open: false }"
+    >
+      <p class="whitespace-pre-line text-left">{@shown}</p>
+      <div :if={@faded}>
+        <p class="theme-fade-line" x-show="!open" aria-hidden="true">{@faded}</p>
+        <p id="source-description-more" class="whitespace-pre-line text-left" x-show="open" x-cloak>{@rest}</p>
+        <button
+          type="button"
+          class="theme-show-more"
+          aria-controls="source-description-more"
+          x-bind:aria-expanded="open.toString()"
+          aria-expanded="false"
+          x-on:click="open = !open"
+        >
+          <span x-text="open ? 'Show less' : 'Show more'">Show more</span>
+          <.icon
+            name="hero-chevron-down"
+            class="h-4 w-4 transition-transform"
+            x-bind:class="open && 'rotate-180'"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  How long until `datetime`, rounded to one unit: "45 secs", "12 mins", "2 hrs" or "3 days".
+  An hour and 40 minutes reads "2 hrs". Matches the countdown in `assets/js/countdown.mjs`.
+
+  Returns a string, or nil for anything but a `DateTime`
+  """
+  def time_until_label(datetime, now \\ DateTime.utc_now())
+
+  def time_until_label(%DateTime{} = datetime, now) do
+    seconds = max(DateTime.diff(datetime, now), 0)
+    minutes = round(seconds / 60)
+    hours = round(seconds / 3600)
+
+    cond do
+      seconds < 60 -> unit_label(seconds, "sec")
+      minutes < 60 -> unit_label(minutes, "min")
+      hours < 24 -> unit_label(hours, "hr")
+      true -> unit_label(round(seconds / 86_400), "day")
+    end
+  end
+
+  def time_until_label(_datetime, _now), do: nil
+
+  defp unit_label(1, unit), do: "1 #{unit}"
+  defp unit_label(count, unit), do: "#{count} #{unit}s"
+
+  @doc """
+  A source description's lines as the page shows them, for counting whether it needs Show more.
+
+  Returns a list of strings, empty when there's no description
+  """
+  def description_lines(description) when is_binary(description) do
+    case String.trim(description) do
+      "" -> []
+      trimmed -> String.split(trimmed, ~r/\r\n|\r|\n/)
+    end
+  end
+
+  def description_lines(_description), do: []
 
   @doc """
   Grouped source settings, replacing the raw attribute dump. Unset fields stay

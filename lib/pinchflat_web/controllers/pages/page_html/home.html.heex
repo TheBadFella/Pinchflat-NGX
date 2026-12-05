@@ -70,12 +70,28 @@
 
 <div class="theme-surface-raised mt-4 p-5">
   <span class="mb-4 block text-2xl font-medium text-theme-on-surface">Media History</span>
-  <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href}>
+  <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href} wrap_append>
+    <:tab_append class="max-md:hidden">
+      <.view_toggle
+        label="Media layout"
+        selected={@history_layout}
+        choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
+        model="layout"
+        disabled={@active_tab == "deletions"}
+        title={if @active_tab == "deletions", do: "Deletions has a single layout"}
+        x-data={"{ layout: '#{@history_layout}' }"}
+        x-on:click={"
+          document.cookie = `#{@history_layout_cookie}=${layout}; path=/; max-age=31536000; SameSite=Lax`;
+          window.dispatchEvent(new CustomEvent('history-layout', { detail: { view: layout } }));
+        "}
+      />
+    </:tab_append>
+
     <:tab title="Latest" id="latest">
       {live_render(
         @conn,
         Pinchflat.Pages.HistoryTableLive,
-        session: %{"media_state" => "latest", "latest_range" => @latest_range}
+        session: %{"media_state" => "latest", "latest_range" => @latest_range, "view_mode" => @history_layout}
       )}
     </:tab>
 
@@ -83,28 +99,28 @@
       {live_render(
         @conn,
         Pinchflat.Pages.HistoryTableLive,
-        session: %{"media_state" => "pending"}
+        session: %{"media_state" => "pending", "view_mode" => @history_layout}
       )}
     </:tab>
     <:tab title="Failed" id="failed">
       {live_render(
         @conn,
         Pinchflat.Pages.HistoryTableLive,
-        session: %{"media_state" => "failed"}
+        session: %{"media_state" => "failed", "view_mode" => @history_layout}
       )}
     </:tab>
     <:tab title="Downloaded" id="downloaded">
       {live_render(
         @conn,
         Pinchflat.Pages.HistoryTableLive,
-        session: %{"media_state" => "downloaded"}
+        session: %{"media_state" => "downloaded", "view_mode" => @history_layout}
       )}
     </:tab>
     <:tab title="Excluded" id="excluded">
       {live_render(
         @conn,
         Pinchflat.Pages.HistoryTableLive,
-        session: %{"media_state" => "excluded"}
+        session: %{"media_state" => "excluded", "view_mode" => @history_layout}
       )}
     </:tab>
     <:tab title="Deletions" id="deletions">

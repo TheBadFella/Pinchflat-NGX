@@ -225,12 +225,21 @@ defmodule PinchflatWeb.CustomComponents.TextComponents do
   attr :timezone, :string, default: nil
 
   def datetime_in_zone(assigns) do
-    timezone = assigns.timezone || Application.get_env(:pinchflat, :timezone)
-    assigns = assigns |> Map.put(:timezone, timezone) |> Map.put(:format, localize_clock(assigns.format))
-
     ~H"""
-    <time>{Calendar.strftime(DateTime.shift_zone!(@datetime, @timezone), @format)}</time>
+    <time>{format_datetime_in_zone(@datetime, @format, @timezone)}</time>
     """
+  end
+
+  @doc """
+  Formats a UTC datetime like `datetime_in_zone/1`, as a string for places that take text,
+  such as a tooltip.
+
+  Returns a string
+  """
+  def format_datetime_in_zone(datetime, format \\ "%Y-%m-%d %H:%M:%S", timezone \\ nil) do
+    timezone = timezone || Application.get_env(:pinchflat, :timezone)
+
+    Calendar.strftime(DateTime.shift_zone!(datetime, timezone), localize_clock(format))
   end
 
   # Swap 24-hour clock tokens for their 12-hour (+ AM/PM) equivalents when the

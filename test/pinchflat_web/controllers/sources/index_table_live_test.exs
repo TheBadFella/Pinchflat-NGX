@@ -487,8 +487,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       switch = render_element(view, "#source-status-table-#{source.id}")
       refute switch =~ "title="
-      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing Enabled, No Automatic Downloads")
-      assert switch =~ "Indexing Enabled, No Automatic Downloads"
+      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing, no Auto-Download")
+      assert switch =~ "Indexing, no Auto-Download"
       assert has_element?(view, ~s(th button[data-label="Status"]))
       refute has_element?(view, "th button", "Enabled?")
     end
@@ -509,14 +509,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
 
       assert %{
-               label: "Indexing Enabled, No Automatic Downloads",
+               label: "Indexing, no Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-info"
              } =
                IndexTableLive.source_status(%{enabled: true, download_media: false}, false)
 
       assert %{
-               label: "Indexing Enabled, Automatically Downloads",
+               label: "Indexing with Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-success"
              } =
@@ -527,7 +527,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       for {state, expected} <- [
             {"executing", "Downloading"},
             {"available", "Downloading"},
-            {"completed", "Indexing Enabled, Automatically Downloads"}
+            {"completed", "Indexing with Auto-Download"}
           ] do
         source = source_fixture()
         media_item = media_item_fixture(source_id: source.id, media_filepath: nil)
@@ -681,12 +681,11 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       assert has_element?(view, ~s(th button[data-label="Full Index Frequency"] [data-icon="hero-clock"]))
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Daily"
-      assert render_element(view, "#source-indexing-mobile-#{daily.id}") =~ "Daily"
-      assert has_element?(view, "#source-retention-mobile-#{daily.id}")
+      assert render_element(view, "#source-indexing-grid-#{daily.id}") =~ "Daily"
       refute has_element?(view, "article p", "Retention:")
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Indexed every day"
       assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min · 6 Hours"
-      assert render_element(view, "#source-indexing-mobile-#{fast.id}") =~ "10 Min · 6 Hours"
+      assert render_element(view, "#source-indexing-grid-#{fast.id}") =~ "10 Min · 6 Hours"
       assert render_element(view, "#source-indexing-#{once.id}") =~ "Indexed only once"
 
       session = Map.put(create_session(), "initial_view_mode", "grid")
@@ -774,7 +773,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, ~s(th button[data-label="Full Index Frequency"]))
       refute has_element?(view, ~s(th button[data-label="Download Retention Cutoff"]))
       refute has_element?(view, "#source-indexing-#{video.id}")
-      refute has_element?(view, "#source-retention-mobile-#{video.id}")
+      refute has_element?(view, "#source-retention-grid-#{video.id}")
       refute has_element?(view, "#selected-source-frequency")
       refute has_element?(view, "#selected-source-cutoff-menu")
 
@@ -922,7 +921,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       assert has_element?(view, ~s(header nav a[aria-current="page"]), "Channels & Playlists")
       assert has_element?(view, "header nav a", "Individual Videos")
-      assert has_element?(view, ~s([data-view-toggle="grid"]), "Poster Grid")
+      assert has_element?(view, ~s([data-view-toggle="grid"]), "Grid")
+      refute render(view) =~ "Poster Grid"
       assert has_element?(view, ~s(header [role="group"][aria-label="Source view"] [data-view-toggle="grid"]))
       refute html =~ "Choose a table or poster library layout."
       refute has_element?(view, "p", "Source view")
@@ -958,12 +958,13 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
     end
 
-    test "shows the source type as an icon with its name on hover when the table is narrow", %{conn: conn} do
+    test "shows the source type as an icon with its name on hover", %{conn: conn} do
       source_fixture(collection_type: :playlist)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
-      assert has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]), "Playlist")
+      refute has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]))
+      assert has_element?(view, "#source-table td .sr-only", "Playlist")
       assert has_element?(view, ~s(#source-table td [data-tooltip-anchor] [data-icon="hero-queue-list"]))
       assert has_element?(view, ~s(#source-table td [role="tooltip"]), "Playlist")
     end
@@ -1706,14 +1707,15 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, "#source-table")
     end
 
-    test "renders the table when the initial view mode is table", %{conn: conn} do
+    test "renders the table when the initial view mode is table, with the grid on phones", %{conn: conn} do
       source_fixture()
 
       {:ok, view, html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       assert html =~ ~s(data-view="table")
-      assert has_element?(view, "#source-table")
-      refute has_element?(view, "#source-poster-grid")
+      assert has_element?(view, "#source-table.hidden.md\\:block")
+      assert has_element?(view, ".md\\:hidden > #source-poster-grid")
+      assert has_element?(view, "nav[aria-label=Pagination]")
     end
 
     test "falls back to the grid for an unknown initial view mode", %{conn: conn} do

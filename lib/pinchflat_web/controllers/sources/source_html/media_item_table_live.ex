@@ -3,10 +3,12 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   on_mount PinchflatWeb.Plugs.PostgresMigrationGate
   use Pinchflat.Media.MediaQuery
   import Ecto.Query, warn: false
+  require Logger
 
   alias Pinchflat.Downloading.DownloadingHelpers
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.Media
+  alias Pinchflat.Media.MediaItem
   alias Pinchflat.Repo
   alias Pinchflat.Sources
   alias Pinchflat.Tasks
@@ -110,6 +112,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   def render(%{total_record_count: 0, error_type_filter: "all", watch_filter: "all"} = assigns) do
     ~H"""
     <.action_feedback feedback={@action_feedback} />
+    <.delete_toast toast={@delete_toast} />
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
       <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
       <p class="ml-2">Nothing Here!</p>
@@ -122,42 +125,25 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
     ~H"""
     <div>
       <.action_feedback feedback={@action_feedback} />
-      <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <span class="flex items-center">
+      <.delete_toast toast={@delete_toast} />
+      <header class="mb-4 flex flex-wrap items-center gap-3">
+        <span class="mr-auto flex items-center">
           <.icon_button icon_name="hero-arrow-path" class="h-10 w-10" phx-click="reload_page" tooltip="Refresh" />
-          <span class="mx-2">
-            Showing <.localized_number number={length(@records)} /> of <.localized_number number={@filtered_record_count} />
+          <span class="mx-2 whitespace-nowrap">
+            <span class="max-sm:sr-only">Showing</span>
+            <.localized_number number={length(@records)} /> of <.localized_number number={@filtered_record_count} />
           </span>
         </span>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-          <div
-            :if={@media_state == "downloaded"}
-            class="inline-flex items-center gap-1 rounded-m3-sm border border-theme-outline bg-theme-surface p-1"
-            role="group"
-            aria-label="Media layout"
-          >
-            <button
-              :for={{value, label, icon} <- [{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-              type="button"
-              class={[
-                "inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-m3-xs px-3 py-2 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 lg:px-2 2xl:px-3",
-                if(value == @view_mode,
-                  do: "bg-theme-primary text-theme-on-primary",
-                  else: "text-theme-on-surface-muted hover:bg-theme-surface-2 hover:text-theme-on-surface"
-                )
-              ]}
-              phx-click="view_change"
-              phx-value-view={value}
-              aria-pressed={to_string(value == @view_mode)}
-              aria-label={label}
-              title={label}
-            >
-              <.icon name={icon} class="h-4 w-4" aria-hidden="true" />
-              <span class="lg:hidden 2xl:inline">{label}</span>
-            </button>
-          </div>
+        <.view_toggle
+          :if={@media_state == "downloaded"}
+          label="Media layout"
+          selected={@view_mode}
+          choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
+          event="view_change"
+        />
 
+        <div class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
           <.failed_retry_controls
             :if={@media_state == "failed"}
             transient_failure_count={@transient_failure_count}
@@ -245,7 +231,19 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                 else: "space-y-4 md:hidden"
             }>
               <article :for={media_item <- group.records} class="theme-surface-accent space-y-4 rounded-m3-lg p-4">
-                <.media_thumbnail media_item={media_item} size="card" />
+                <div class="relative">
+                  <.media_thumbnail media_item={media_item} size="card" />
+                  <div :if={@media_state == "downloaded"} class="absolute right-2 top-2 flex items-center gap-1">
+                    <.icon_button
+                      href={~p"/sources/#{@source.id}/media/#{media_item.id}/edit"}
+                      icon_name="hero-pencil-square"
+                      tooltip="Edit"
+                      size="compact"
+                      aria-label={"Edit #{media_item.title}"}
+                    />
+                    <.media_delete_button media_item={media_item} tooltip_position="bottom" />
+                  </div>
+                </div>
 
                 <div class="flex flex-col gap-3">
                   <div class="min-w-0 flex-1 space-y-2">
@@ -321,6 +319,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                       tooltip_position="bottom-left"
                     />
                     <.icon_link
+                      :if={@media_state != "downloaded"}
                       href={~p"/sources/#{@source.id}/media/#{media_item.id}/edit"}
                       icon="hero-pencil-square"
                       aria-label="Edit"
@@ -475,13 +474,16 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                 </:col>
 
                 <:col :let={media_item} label="" class="align-middle text-right">
-                  <div class="flex justify-end">
-                    <.icon_link
-                      href={~p"/sources/#{@source.id}/media/#{media_item.id}/edit"}
-                      icon="hero-pencil-square"
-                      aria-label="Edit"
-                      class="mr-4"
-                    />
+                  <div class="flex items-center justify-end gap-3">
+                    <.tooltip tooltip="Edit" position="top" tooltip_class="text-nowrap">
+                      <.icon_link
+                        href={~p"/sources/#{@source.id}/media/#{media_item.id}/edit"}
+                        icon="hero-pencil-square"
+                        aria-label={"Edit #{media_item.title}"}
+                        class={if @media_state == "downloaded", do: "mx-1", else: "mr-4"}
+                      />
+                    </.tooltip>
+                    <.media_delete_button :if={@media_state == "downloaded"} media_item={media_item} class="mr-3" />
                   </div>
                 </:col>
               </.table>
@@ -493,6 +495,8 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
       <section class="flex justify-center mt-5">
         <.live_pagination_controls page_number={@page} total_pages={@total_pages} />
       </section>
+
+      <.media_delete_dialog :if={@media_state == "downloaded"} media_item={@delete_media_item} />
     </div>
     """
   end
@@ -530,7 +534,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
         }
       )
 
-    {:ok, socket |> assign(new_assigns) |> assign(:action_feedback, nil)}
+    {:ok, socket |> assign(new_assigns) |> assign(action_feedback: nil, delete_media_item: nil, delete_toast: nil)}
   end
 
   def handle_event("view_change", %{"view" => view}, %{assigns: %{media_state: "downloaded"}} = socket)
@@ -654,6 +658,30 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
 
     {:noreply, assign(socket, :action_feedback, JobActionHelpers.feedback(results))}
   end
+
+  def handle_event("confirm_delete_media", %{"id" => id}, %{assigns: %{media_state: "downloaded"}} = socket) do
+    {:noreply, assign(socket, :delete_media_item, source_media_item(socket, id))}
+  end
+
+  def handle_event("cancel_delete_media", _params, socket), do: {:noreply, assign(socket, :delete_media_item, nil)}
+
+  def handle_event("delete_media", %{"id" => id} = params, %{assigns: %{media_state: "downloaded"}} = socket) do
+    socket = assign(socket, :delete_media_item, nil)
+
+    case source_media_item(socket, id) do
+      nil ->
+        {:noreply, assign(socket, :delete_toast, delete_toast(:error, "That video no longer exists."))}
+
+      media_item ->
+        prevent_download = params["prevent_download"] == "true"
+        result = Media.delete_media_files(media_item, %{prevent_download: prevent_download})
+        broadcast_reload(socket)
+
+        {:noreply, assign(socket, :delete_toast, delete_feedback(result, media_item, prevent_download))}
+    end
+  end
+
+  def handle_event(event, _params, socket) when event in ~w(confirm_delete_media delete_media), do: {:noreply, socket}
 
   def handle_event("stop_download", %{"task-id" => task_id}, socket) do
     task = Repo.get(Task, task_id)
@@ -1223,6 +1251,124 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   defp availability_presentation(:private), do: {"Private", "theme-danger-panel"}
   defp availability_presentation("private"), do: availability_presentation(:private)
   defp availability_presentation(_unknown), do: {"Unknown", "bg-theme-surface-3 text-theme-on-surface-muted"}
+
+  attr :media_item, :map, required: true
+  attr :tooltip_position, :string, default: "top"
+  attr :class, :string, default: ""
+
+  defp media_delete_button(assigns) do
+    ~H"""
+    <.icon_button
+      icon_name="hero-trash"
+      tooltip="Delete"
+      tooltip_position={@tooltip_position}
+      icon_class="h-5 w-5 text-theme-error"
+      size="compact"
+      class={@class}
+      aria-label={"Delete #{@media_item.title}"}
+      phx-click={JS.push("confirm_delete_media", value: %{id: @media_item.id}) |> show_modal("delete-media-modal")}
+    />
+    """
+  end
+
+  attr :media_item, :any, default: nil
+
+  defp media_delete_dialog(assigns) do
+    ~H"""
+    <.modal id="delete-media-modal" compact on_cancel={JS.push("cancel_delete_media")}>
+      <h3 id="delete-media-modal-title" class="break-words pr-8 text-lg font-semibold text-theme-on-surface">
+        {if @media_item, do: "Delete files for #{@media_item.title}?", else: "Delete files?"}
+      </h3>
+      <p id="delete-media-modal-description" class="mt-2 text-sm text-theme-on-surface-muted">
+        This deletes the downloaded video and its related files from disk. If this source downloads automatically,
+        the video downloads again on its next check. Delete Files and Ignore keeps it from downloading again.
+        Deleted files can't be recovered.
+      </p>
+      <div class="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <.button
+          type="button"
+          variant="outline"
+          size="compact"
+          phx-click={JS.exec("data-cancel", to: "#delete-media-modal")}
+        >
+          Cancel
+        </.button>
+        <.button
+          id="delete-media-files"
+          type="button"
+          variant="danger"
+          size="compact"
+          disabled={is_nil(@media_item)}
+          phx-click={delete_media_js(@media_item, false)}
+        >
+          Delete Files
+        </.button>
+        <.button
+          id="delete-media-files-and-ignore"
+          type="button"
+          variant="danger-solid"
+          size="compact"
+          disabled={is_nil(@media_item)}
+          phx-click={delete_media_js(@media_item, true)}
+        >
+          Delete Files and Ignore
+        </.button>
+      </div>
+    </.modal>
+    """
+  end
+
+  defp delete_media_js(nil, _prevent_download), do: %JS{}
+
+  defp delete_media_js(media_item, prevent_download) do
+    JS.push("delete_media", value: %{id: media_item.id, prevent_download: to_string(prevent_download)})
+    |> hide_modal("delete-media-modal")
+  end
+
+  defp source_media_item(socket, id) do
+    Repo.get_by(MediaItem, id: id, source_id: socket.assigns.source.id)
+  end
+
+  defp delete_feedback({:ok, _media_item}, media_item, true),
+    do: delete_toast(:info, "Deleted the files for #{media_item.title}. It won't be downloaded again.")
+
+  defp delete_feedback({:ok, _media_item}, media_item, false),
+    do: delete_toast(:info, "Deleted the files for #{media_item.title}.")
+
+  defp delete_feedback({:error, :watch_hold}, _media_item, _prevent_download) do
+    delete_toast(
+      :error,
+      "Watch protection prevents deletion of the current files. Review the saved original and watch protection settings before trying again."
+    )
+  end
+
+  defp delete_feedback({:error, reason}, media_item, _prevent_download) do
+    Logger.warning("Media file deletion failed for item ##{media_item.id}: #{inspect(reason)}")
+
+    delete_toast(
+      :error,
+      "Some files could not be deleted. Check filesystem permissions and storage, then retry. The media record was kept."
+    )
+  end
+
+  # A fresh id makes each deletion show a new toast, even after an earlier one faded.
+  defp delete_toast(kind, message), do: %{id: System.unique_integer([:positive]), kind: kind, message: message}
+
+  attr :toast, :map, default: nil
+
+  defp delete_toast(assigns) do
+    ~H"""
+    <div :if={@toast} class="theme-toast-stack">
+      <.flash
+        id={"delete-toast-#{@toast.id}"}
+        kind={@toast.kind}
+        title={if @toast.kind == :error, do: "Something went wrong", else: "Done"}
+      >
+        {@toast.message}
+      </.flash>
+    </div>
+    """
+  end
 
   attr :error_type, :any, default: nil
 
