@@ -432,20 +432,20 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
 
       assert html =~ "Media layout"
       assert has_element?(view, "[aria-label='Media layout']")
-      assert has_element?(view, "button[title='List'][aria-pressed='true']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='false']")
 
       # Switch to grid view
       html = render_click(view, "view_change", %{"view" => "grid"})
-      assert has_element?(view, "button[title='List'][aria-pressed='false']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='true']")
       assert html =~ "grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       assert html =~ item.title
 
       # Switch back to list view
       html = render_click(view, "view_change", %{"view" => "list"})
-      assert has_element?(view, "button[title='List'][aria-pressed='true']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='false']")
       assert html =~ "space-y-4 md:hidden"
     end
 
@@ -615,7 +615,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
       assert has_element?(view, "table #{delete_button}")
       assert has_element?(view, "article #{delete_button}")
 
-      view |> element("button[phx-value-view=grid]") |> render_click()
+      view |> element("button[data-view-toggle=grid]") |> render_click()
 
       assert has_element?(view, "article .absolute.right-2.top-2 a[aria-label='Edit #{media_item.title}']")
       assert has_element?(view, "article .absolute.right-2.top-2 #{delete_button}")

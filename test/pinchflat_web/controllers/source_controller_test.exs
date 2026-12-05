@@ -278,7 +278,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert html =~ "pinchflat_sources_view="
       # Sources opens in the grid, so either view button switches to and remembers the table.
-      assert html =~ ~s|x-on:click="remember(&#39;table&#39;)"|
+      assert html =~ ~s|remember(button.dataset.next)|
+      assert html =~ ~s|data-view-toggle="table" data-next="table"|
+      assert html =~ ~s|data-view-toggle="grid" data-next="table"|
     end
 
     test "starts the selected tab from the search term in the URL", %{conn: conn} do
@@ -1863,6 +1865,23 @@ defmodule PinchflatWeb.SourceControllerTest do
         assert form =~ ~s(x-bind:disabled="true")
         assert form =~ ~r/<button[^>]*\sdisabled[\s>]/
       end
+    end
+
+    test "puts Delete and Actions beside Edit Source, with Import Downloads first in Actions", %{conn: conn} do
+      source = source_fixture(custom_name: "Header source")
+      html = conn |> get(~p"/sources/#{source}") |> html_response(200)
+      document = LazyHTML.from_document(html)
+
+      header = LazyHTML.query(document, "main nav:has(a[href='/sources/#{source.id}/edit'])")
+      assert LazyHTML.query(header, ~s(button[aria-label="Delete Header source"])) |> Enum.count() == 1
+      assert LazyHTML.query(header, "button[x-ref=trigger]") |> LazyHTML.text() =~ "Actions"
+
+      options = LazyHTML.query(header, ".theme-dropdown-option")
+      assert options |> Enum.at(0) |> LazyHTML.text() =~ "Import Downloads"
+      assert LazyHTML.query(header, "a[href='/sources/#{source.id}/import_downloads']") |> Enum.count() == 1
+
+      tab_row = LazyHTML.query(document, "header:has(nav[aria-label='Page sections'])")
+      assert LazyHTML.query(tab_row, "button[aria-label='Delete Header source']") |> Enum.empty?()
     end
 
     test "section tabs carry the scroll position to the next tab", %{conn: conn} do

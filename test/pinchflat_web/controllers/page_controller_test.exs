@@ -52,6 +52,29 @@ defmodule PinchflatWeb.PageControllerTest do
       assert latest_conn.assigns.active_tab == "latest"
     end
 
+    test "puts the remembered List/Grid switch on the Media History tab row", %{conn: conn} do
+      Settings.set(onboarding: false)
+      Pinchflat.MediaFixtures.media_item_fixture()
+
+      html = conn |> get(~p"/") |> html_response(200)
+      document = LazyHTML.from_document(html)
+      tab_row = LazyHTML.query(document, "header:has(nav[aria-label='Page sections'])")
+
+      assert LazyHTML.query(
+               tab_row,
+               ~s([aria-label="Media layout"] button[data-view-toggle="list"][aria-pressed="true"])
+             )
+             |> Enum.count() == 1
+
+      assert html =~ "pinchflat_history_layout="
+      assert html =~ ~s(phx-hook="LayoutListener")
+
+      grid = conn |> put_req_cookie("pinchflat_history_layout", "grid") |> get(~p"/") |> html_response(200)
+      assert grid =~ ~s(layout: &#39;grid&#39;)
+      assert grid =~ ~s(data-view-toggle="grid" data-next="list")
+      assert grid =~ "<article"
+    end
+
     test "restores the custom indexed range from the URL", %{conn: conn} do
       Settings.set(onboarding: false)
       item = Pinchflat.MediaFixtures.media_item_fixture(title: "Indexed in March")

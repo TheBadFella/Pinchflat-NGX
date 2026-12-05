@@ -338,6 +338,18 @@
     }
   }
 
+  .theme-view-toggle {
+    @apply inline-flex items-center gap-1 rounded-m3-sm border border-theme-outline bg-theme-surface p-1;
+  }
+
+  .theme-view-toggle > button {
+    @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-m3-xs px-3 py-2 text-sm font-medium text-theme-on-surface-muted transition hover:bg-theme-surface-2 hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-theme-bg;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true'] {
+    @apply bg-theme-primary text-theme-on-primary hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
   .theme-dropdown-option > a,
   .theme-dropdown-option > button,
   .theme-dropdown-option > form > button {

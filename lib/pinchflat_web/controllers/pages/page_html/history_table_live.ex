@@ -37,6 +37,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
   def render(%{records: []} = assigns) do
     ~H"""
+    <.layout_listener media_state={@media_state} />
     <.action_feedback feedback={@action_feedback} />
     <.latest_controls
       :if={@media_state == "latest"}
@@ -68,6 +69,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   def render(assigns) do
     ~H"""
     <div>
+      <.layout_listener media_state={@media_state} />
       <.action_feedback feedback={@action_feedback} />
       <.latest_controls
         :if={@media_state == "latest"}
@@ -152,6 +154,15 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   end
 
   defp sort_choices, do: @sort_choices
+
+  attr :media_state, :string, required: true
+
+  # The home page's List/Grid switch sits outside this LiveView, beside the tabs, and announces its choice here.
+  defp layout_listener(assigns) do
+    ~H"""
+    <div id={"history-layout-#{@media_state}"} phx-hook="LayoutListener" data-event="history-layout" hidden></div>
+    """
+  end
 
   defp sort_value(sort_key, sort_direction), do: "#{sort_key}:#{sort_direction}"
 
@@ -507,26 +518,15 @@ defmodule Pinchflat.Pages.HistoryTableLive do
           </div>
         </form>
 
-        <div class="flex items-center justify-between gap-2">
-          <.button
-            type="button"
-            variant="outline"
-            aria-haspopup="dialog"
-            aria-controls="latest-filter-sheet"
-            phx-click={JS.dispatch("open-dialog", to: "#latest-filter-sheet")}
-          >
-            <.icon name="hero-adjustments-horizontal" class="mr-2 h-4 w-4" /> Filters
-          </.button>
-
-          <.view_choices
-            label="Latest layout"
-            event="view_change"
-            value_name="view"
-            selected={@view_mode}
-            choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-            icons_only
-          />
-        </div>
+        <.button
+          type="button"
+          variant="outline"
+          aria-haspopup="dialog"
+          aria-controls="latest-filter-sheet"
+          phx-click={JS.dispatch("open-dialog", to: "#latest-filter-sheet")}
+        >
+          <.icon name="hero-adjustments-horizontal" class="mr-2 h-4 w-4" /> Filters
+        </.button>
 
         <p id="latest-mobile-summary" class="text-xs text-theme-on-surface-muted" aria-live="polite">
           {if @grouping == "source", do: "By source", else: "Latest first"} · {sort_label(@sort_key, @sort_direction)}
@@ -541,22 +541,13 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
       <div id="latest-desktop-controls" class="hidden sm:block mb-4 space-y-3 border-b border-theme-outline/70 pb-4">
         <div class="flex flex-wrap items-end gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <.view_choices
-              label="Latest grouping"
-              event="grouping_change"
-              value_name="grouping"
-              selected={@grouping}
-              choices={[{"latest", "Latest", "hero-clock"}, {"source", "By source", "hero-rectangle-stack"}]}
-            />
-            <.view_choices
-              label="Latest layout"
-              event="view_change"
-              value_name="view"
-              selected={@view_mode}
-              choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-            />
-          </div>
+          <.view_choices
+            label="Latest grouping"
+            event="grouping_change"
+            value_name="grouping"
+            selected={@grouping}
+            choices={[{"latest", "Latest", "hero-clock"}, {"source", "By source", "hero-rectangle-stack"}]}
+          />
 
           <form action={~p"/"} method="get" class="shrink-0">
             <input type="hidden" name="tab" value="latest" /> <input type="hidden" name="from" value={@time_range.from} />
@@ -744,8 +735,6 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   attr :selected, :string, required: true
   attr :choices, :list, required: true
 
-  attr :icons_only, :boolean, default: false
-
   defp view_choices(assigns) do
     ~H"""
     <div
@@ -770,7 +759,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
         title={label}
       >
         <.icon name={icon} class="h-4 w-4" aria-hidden="true" />
-        <span class={if @icons_only, do: "sr-only", else: "lg:hidden 2xl:inline"}>{label}</span>
+        <span class="lg:hidden 2xl:inline">{label}</span>
       </button>
     </div>
     """
@@ -806,7 +795,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
          action_feedback: nil,
          media_state: media_state,
          grouping: "latest",
-         view_mode: "list",
+         view_mode: if(session["view_mode"] == "grid", do: "grid", else: "list"),
          time_range: time_range,
          error_type_filter: error_type_filter,
          sort_key: sort_key,

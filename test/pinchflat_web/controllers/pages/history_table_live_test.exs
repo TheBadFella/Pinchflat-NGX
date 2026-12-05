@@ -110,7 +110,7 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         )
 
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       assert render_element(view, "article") =~ included.title
       refute render(view) =~ excluded.title
       assert has_element?(view, "button[value=week][aria-pressed=true]")
@@ -208,7 +208,7 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       end
 
       assert has_element?(view, "tbody [data-media-status='#{queued.id}']", "Queued")
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
 
       for {label, item} <- items do
         assert has_element?(view, "article [data-media-status='#{item.id}']", label)
@@ -351,12 +351,12 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       {:ok, view, _html} =
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
-      assert has_element?(view, "button[phx-value-view=list][aria-pressed=true]")
+      assert has_element?(view, "table")
       # The list sorts by its headers, so the menu is only for the phone cards there.
       assert has_element?(view, "form#latest-sort[class*='md:hidden']")
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       refute has_element?(view, "table")
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert has_element?(view, "article")
       refute has_element?(view, "form#latest-sort[class*='md:hidden']")
 
       assert has_element?(view, "input#latest-sort-choice[value='inserted_at:desc']")
@@ -370,8 +370,21 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
       assert has_element?(view, "section[data-source-id='#{source.id}'] article")
       refute has_element?(view, "table")
-      view |> element("#latest-desktop-controls button[phx-value-view=list]") |> render_click()
+      pick_layout(view, "list")
       assert has_element?(view, "section[data-source-id='#{source.id}'] table")
+    end
+
+    test "opens in the layout picked on the home page", %{conn: conn} do
+      media_item_fixture()
+
+      {:ok, view, _html} =
+        live_isolated(conn, HistoryTableLive,
+          session: %{"media_state" => "latest", "latest_range" => @all_time_range, "view_mode" => "grid"}
+        )
+
+      assert has_element?(view, "article")
+      refute has_element?(view, "table")
+      refute has_element?(view, "#latest-desktop-controls [aria-label='Latest layout']")
     end
 
     test "mobile sheet changes grouping and sort without losing the layout", %{conn: conn} do
@@ -381,13 +394,13 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
       assert has_element?(view, "dialog#latest-filter-sheet[aria-labelledby=latest-filter-title]")
-      view |> element("#latest-mobile-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       view |> element("#latest-filter-sheet button[phx-value-grouping=source]") |> render_click()
       view |> element("#latest-mobile-sort") |> render_change(%{"sort" => "uploaded_at:asc"})
 
       assert has_element?(view, "#latest-mobile-summary", "By source")
       assert has_element?(view, "#latest-mobile-summary", "Oldest uploads")
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert has_element?(view, "article")
       refute has_element?(view, "table")
       assert has_element?(view, "#latest-mobile-custom-range input[name=range][value=custom]")
     end
@@ -397,13 +410,13 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       render_click(view, "view_change", %{"view" => "invalid"})
       render_click(view, "grouping_change", %{"grouping" => "invalid"})
       render_change(view, "latest_sort", %{"sort_key" => "bad", "sort_direction" => "bad"})
       render_change(view, "latest_sort", %{"sort" => "bad"})
       render_change(view, "latest_sort", %{"sort" => "title:desc"})
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert :sys.get_state(view.pid).socket.assigns.view_mode == "grid"
       assert has_element?(view, "button[phx-value-grouping=source][aria-pressed=true]")
       assert render(view) =~ "No media indexed in this time frame."
     end
@@ -841,5 +854,12 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
     |> String.replace(~r/<[^>]*>/, "")
     |> String.replace(~r/\s+/, " ")
     |> String.trim()
+  end
+
+  # The home page's List/Grid switch reaches the tab's LiveView through this hook element.
+  defp pick_layout(view, layout) do
+    view
+    |> element("[phx-hook=LayoutListener][data-event=history-layout]")
+    |> render_hook("view_change", %{"view" => layout})
   end
 end

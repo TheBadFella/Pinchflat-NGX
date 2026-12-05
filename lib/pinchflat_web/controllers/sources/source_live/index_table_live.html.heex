@@ -897,10 +897,11 @@
 
   <:tab_append>
     <%!-- The cookie lets the server open the list in the chosen view after leaving and coming back. --%>
-    <div
-      class="inline-flex items-center gap-1 rounded-m3-sm border border-theme-outline bg-theme-surface p-1"
-      role="group"
-      aria-label="Source view"
+    <.view_toggle
+      label="Source view"
+      selected={to_string(@view_mode)}
+      choices={[{"table", "Table", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
+      event="view_change"
       x-data="{
         remember(view) {
           const url = new URL(location.href);
@@ -909,43 +910,7 @@
           document.cookie = `pinchflat_sources_view=${view}; path=/; max-age=31536000; SameSite=Lax`;
         }
       }"
-    >
-      <button
-        type="button"
-        class={[
-          "theme-filter-button rounded-m3-xs",
-          if(@view_mode == :table,
-            do: "bg-theme-primary text-theme-on-primary",
-            else: "text-theme-on-surface-muted hover:bg-theme-surface-2 hover:text-theme-on-surface"
-          )
-        ]}
-        phx-click="view_change"
-        phx-value-view={if @view_mode == :table, do: "grid", else: "table"}
-        x-on:click={"remember('#{if @view_mode == :table, do: "grid", else: "table"}')"}
-        aria-pressed={to_string(@view_mode == :table)}
-        data-view-toggle="table"
-      >
-        <.icon name="hero-list-bullet" class="h-4 w-4" aria-hidden="true" /> <span class="max-sm:sr-only">Table</span>
-      </button>
-
-      <button
-        type="button"
-        class={[
-          "theme-filter-button rounded-m3-xs",
-          if(@view_mode == :grid,
-            do: "bg-theme-primary text-theme-on-primary",
-            else: "text-theme-on-surface-muted hover:bg-theme-surface-2 hover:text-theme-on-surface"
-          )
-        ]}
-        phx-click="view_change"
-        phx-value-view={if @view_mode == :table, do: "grid", else: "table"}
-        x-on:click={"remember('#{if @view_mode == :table, do: "grid", else: "table"}')"}
-        aria-pressed={to_string(@view_mode == :grid)}
-        data-view-toggle="grid"
-      >
-        <.icon name="hero-squares-2x2" class="h-4 w-4" aria-hidden="true" />
-        <span class="max-sm:sr-only">Grid</span>
-      </button>
-    </div>
+      x-on:click="const button = $event.target.closest('button'); if (button) remember(button.dataset.next)"
+    />
   </:tab_append>
 </.tabbed_layout>

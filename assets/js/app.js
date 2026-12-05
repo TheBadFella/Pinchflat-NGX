@@ -51,6 +51,16 @@ let liveSocket = new LiveSocket(document.body.dataset.socketPath, Socket, {
   },
   hooks: {
     ResponsiveDialog: responsiveDialog,
+    // Sends a layout picked outside the LiveView, from the window event named in data-event.
+    LayoutListener: {
+      mounted() {
+        this.onLayout = (event) => this.pushEvent('view_change', { view: event.detail.view })
+        window.addEventListener(this.el.dataset.event, this.onLayout)
+      },
+      destroyed() {
+        window.removeEventListener(this.el.dataset.event, this.onLayout)
+      }
+    },
     BrowseSearch: browseSearch,
     CommandPalette: commandPalette,
     'supress-enter-submission': {

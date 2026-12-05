@@ -344,6 +344,8 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :edit_path, :string, default: nil, doc: "adds Edit to the menu"
   attr :on_delete, :any, default: nil, doc: "a JS command for a Delete option"
   attr :row_option_class, :string, default: nil, doc: "classes for Edit and Delete, to show them only when needed"
+  attr :import_path, :string, default: nil, doc: "lists Import Downloads first"
+  attr :size, :string, default: "compact", values: ["default", "compact"]
 
   def source_actions_menu(assigns) do
     assigns =
@@ -360,9 +362,13 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       tooltip={@tooltip}
       tooltip_position={@tooltip_position}
       variant="outline"
-      size="compact"
+      size={@size}
       class="shrink-0"
     >
+      <:option :if={@import_path}><.link href={@import_path}>Import Downloads</.link></:option>
+      <:option :if={@import_path}>
+        <div class="h-px w-full bg-theme-outline/70"></div>
+      </:option>
       <:option :if={@edit_path}>
         <.link href={@edit_path} class={@row_option_class}>Edit</.link>
       </:option>
