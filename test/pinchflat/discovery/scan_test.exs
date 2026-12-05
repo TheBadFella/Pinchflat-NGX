@@ -160,6 +160,36 @@ defmodule Pinchflat.Discovery.ScanTest do
     }
   end
 
+  test "suggests channels featured by current suggestions, but only one hop past the user's sources" do
+    related_id = "UC" <> String.duplicate("d", 22)
+    {:ok, seed} = Discovery.upsert_suggestion(Map.put(suggestion_attrs(@channel_id), :generators, ["mention"]))
+    {:ok, _} = Discovery.upsert_suggestion(Map.put(suggestion_attrs(@dismissed_id), :generators, ["related"]))
+    parent = self()
+
+    assert {:ok, result} =
+             Discovery.scan(
+               manual: true,
+               mentions_enabled: false,
+               featured_enabled: false,
+               related_enabled: true,
+               generator_opts: [
+                 fetch_fun: fn source ->
+                   send(parent, {:seed, source.collection_id})
+                   [candidate(related_id, :featured)]
+                 end
+               ],
+               validation_opts: [
+                 validate_fun: fn _ -> {:ok, %{channel_id: related_id, channel_name: "Related"}} end
+               ]
+             )
+
+    assert_received {:seed, @channel_id}
+    refute_received {:seed, @dismissed_id}
+    assert [%Suggestion{external_channel_id: ^related_id, generators: "related"} = found] = result.suggestions
+    assert found.evidence == "Featured by a suggested channel"
+    assert Repo.get!(Suggestion, seed.id).state == :validated
+  end
+
   defp candidate(channel_id, generator) do
     reference = Normalizer.normalize_reference(channel_id)
     Candidate.from_reference(reference, generator, %{channel_name: "Channel #{channel_id}"})

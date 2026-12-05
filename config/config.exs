@@ -56,6 +56,7 @@ config :pinchflat,
   channel_discovery: [
     max_sources: 100,
     max_candidates: 100,
+    max_related_seeds: 10,
     max_validated: 50,
     sample_pool_size: 50,
     sample_size: 12,
