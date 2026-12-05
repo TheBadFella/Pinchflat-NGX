@@ -1,5 +1,25 @@
 # Retention browser regression
 
+## Media profile presets
+
+`profile_presets.mjs` reuses the disposable **Source actions and Paste URL**
+fixture and its `SOURCE_ACTIONS_UI_*` environment variables described below.
+With that fixture running and its manifest copied, run:
+
+```bash
+browser-axi run < test/browser/profile_presets.mjs
+```
+
+It checks selection before loading, all four presets, reselection, populated
+fields, Escape focus restoration and page overflow on New and Edit Media Profile
+at 320, 390, 768 and 1440 pixels. It also checks that the shared Source Type
+dropdown updates the indexing controls. Set `SOURCE_ACTIONS_UI_ARTIFACTS` to save
+screenshots and inspect them. This explicit browser check is not run by CI.
+It uses synthetic data and does not save profiles or start downloads. Stop the
+owned browser session and fixture container afterward.
+
+## Source retention
+
 This checks the real source form and source listings, including Alpine updates,
 profile switching, zero and positive overrides, clearing with the keyboard, a blank
 save that remains inherited, and layout at 320, 390, 768 and 1440 CSS pixels. It

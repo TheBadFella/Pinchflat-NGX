@@ -20,12 +20,12 @@ defmodule Pinchflat.Discovery.Validator do
   @absolute_max_output_bytes 1 * 1024 * 1024
 
   @type rejection :: %{candidate: Candidate.t(), reason: atom()}
-  @type result :: %{validated: [Candidate.t()], rejected: [rejection()]}
+  @type result :: %{checked_count: non_neg_integer(), validated: [Candidate.t()], rejected: [rejection()]}
 
   @doc """
   Validates at most `:max_results` candidates.
 
-  Returns `%{validated: candidates, rejected: rejection_details}`. The
+  Returns the count of candidates checked, unique validated candidates, and rejection details. The
   `:max_concurrency`, `:timeout`, and `:validate_fun` options are injectable.
   """
   @spec validate([Candidate.t()], keyword()) :: result()
@@ -86,6 +86,7 @@ defmodule Pinchflat.Discovery.Validator do
     end)
     |> then(fn result ->
       %{
+        checked_count: length(candidates),
         validated: result.validated |> Candidate.deduplicate() |> Enum.take(max_results),
         rejected: Enum.reverse(result.rejected)
       }
@@ -106,6 +107,7 @@ defmodule Pinchflat.Discovery.Validator do
     artwork_url = first_value(attrs, [:artwork_url, :thumbnail_url, "artwork_url", "thumbnail_url"])
 
     with true <- Normalizer.valid_channel_id?(external_channel_id),
+         true <- is_nil(candidate.external_channel_id) or candidate.external_channel_id == external_channel_id,
          true <- non_empty_binary?(channel_name) do
       reference = %{
         kind: :channel_id,
@@ -185,14 +187,14 @@ defmodule Pinchflat.Discovery.Validator do
   defp validate_with_yt_dlp(%Candidate{} = candidate, max_output_bytes) do
     runner = Application.get_env(:pinchflat, :yt_dlp_runner)
 
-    command_opts = [:simulate, :skip_download, :ignore_no_formats_error, :no_warnings, playlist_end: 1]
-    output_template = "%(.{channel,channel_id,channel_url,uploader,thumbnails})j"
+    command_opts = [:flat_playlist, :skip_download, :no_warnings, playlist_items: 0]
+    output_template = "playlist:%(.{_type,id,title,channel,channel_id,uploader})j"
     addl_opts = [use_cookies: false, skip_sleep_interval: true]
 
     case runner.run(candidate.canonical_url, :channel_discovery_validate, command_opts, output_template, addl_opts) do
       {:ok, output} when is_binary(output) and byte_size(output) <= max_output_bytes ->
         case Phoenix.json_library().decode(String.trim(output)) do
-          {:ok, response} when is_map(response) -> {:ok, response}
+          {:ok, %{"_type" => "playlist"} = response} -> normalize_channel_metadata(response)
           _ -> {:error, :malformed}
         end
 
@@ -208,6 +210,12 @@ defmodule Pinchflat.Discovery.Validator do
       _ ->
         {:error, :malformed}
     end
+  end
+
+  defp normalize_channel_metadata(metadata) do
+    id = first_value(metadata, ["channel_id", "id"])
+    name = first_value(metadata, ["channel", "uploader", "title"])
+    {:ok, %{channel_id: id, channel_name: name}}
   end
 
   defp first_value(map, keys) do

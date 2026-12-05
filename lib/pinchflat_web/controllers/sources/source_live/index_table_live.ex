@@ -41,7 +41,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
 
   @doc """
   Returns how often a source is indexed as a short value for the source list,
-  such as "Daily" or "10 Min" for fast indexing, and the full wording for its
+  such as "Daily" or "10 Min · Daily" for fast indexing, and the full wording for its
   tooltip.
 
   Returns `{short_label, full_label}`.
@@ -52,7 +52,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
         do: "a full index every #{index_frequency_phrase(minutes)}",
         else: "a full index when the source is added"
 
-    {"10 Min", "Fast indexing checks for new uploads every 10 minutes, with #{full_index}"}
+    {full_interval, _} = index_frequency_labels(%{index_frequency_minutes: minutes})
+    {"10 Min · #{full_interval}", "Fast indexing checks for new uploads every 10 minutes, with #{full_index}"}
   end
 
   def index_frequency_labels(%{index_frequency_minutes: minutes}) when is_integer(minutes) and minutes > 0 do
@@ -414,7 +415,10 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
       tooltip={"#{@full}."}
       tooltip_position="top"
       tooltip_class="text-center"
-      class={"w-fit #{@class} [&:has(button[aria-expanded=true])_[role=tooltip]]:hidden!"}
+      class={
+        "w-fit max-sm:[&_.theme-chip-trigger]:min-h-11 #{@class} " <>
+          "[&:has(button[aria-expanded=true])_[role=tooltip]]:hidden!"
+      }
       chevron_class={@chevron_class}
     >
       <:trigger>
@@ -1024,14 +1028,12 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
     )
   end
 
-  # Most frequent first when ascending: fast indexing counts as its 10-minute check, and sources
-  # indexed only once sort after every schedule.
+  # Sort by the full index interval, with once-only sources after recurring schedules.
   defp sort_attr(:index_frequency) do
     dynamic(
       [s],
       fragment(
-        "CASE WHEN ? THEN 10 WHEN ? <= 0 THEN 2147483647 ELSE ? END",
-        s.fast_index,
+        "CASE WHEN ? <= 0 THEN 2147483647 ELSE ? END",
         s.index_frequency_minutes,
         s.index_frequency_minutes
       )
@@ -1094,9 +1096,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
   defp source_struct(%Source{} = source), do: source
   defp source_struct(source), do: struct(Source, source)
 
+  defp source_order(:index_frequency, direction),
+    do: [{direction, sort_attr(:index_frequency)}, desc: :fast_index, asc: :id]
+
+  defp source_order(key, direction), do: [{direction, sort_attr(key)}, asc: :id]
+
   defp set_sources(%{assigns: assigns} = socket) do
     {sort_key, sort_direction} = view_sort(assigns)
-    order = [{sort_direction, sort_attr(sort_key)}, asc: :id]
+    order = source_order(sort_key, sort_direction)
 
     sources =
       if sort_key in @media_total_sort_keys do

@@ -33,12 +33,23 @@ defmodule PinchflatWeb.DeletionHistoryLiveTest do
     {:ok, _view, html} = live_isolated(conn, DeletionHistoryLive)
 
     assert html =~ "Gone Channel"
-    assert html =~ "1 media record removed from the library. Files were kept on disk."
+    assert html =~ "Files were kept on disk. Removed 1 indexed entry across all download statuses."
     assert html =~ "https://www.youtube.com/@gone"
     assert html =~ "You deleted it"
     assert html =~ "Old Video"
     assert html =~ "Retention period ended"
     assert html =~ ~s(href="/sources/#{media_item.source_id}")
+  end
+
+  test "puts the files deleted before the indexed entry total", %{conn: conn} do
+    source = source_fixture()
+    media_item_with_attachments(%{source_id: source.id})
+    media_item_fixture(source_id: source.id, media_filepath: nil, prevent_download: true)
+
+    assert {:ok, _} = Sources.delete_source(source, delete_files: true)
+    assert {:ok, _view, html} = live_isolated(conn, DeletionHistoryLive)
+
+    assert html =~ "1 downloaded media file deleted. Removed 2 indexed entries across all download statuses."
   end
 
   test "the home page has a Deletions tab", %{conn: conn} do
