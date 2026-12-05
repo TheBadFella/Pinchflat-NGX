@@ -432,21 +432,32 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
 
       assert html =~ "Media layout"
       assert has_element?(view, "[aria-label='Media layout']")
-      assert has_element?(view, "button[title='List'][aria-pressed='true']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='false']")
 
       # Switch to grid view
       html = render_click(view, "view_change", %{"view" => "grid"})
-      assert has_element?(view, "button[title='List'][aria-pressed='false']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='true']")
       assert html =~ "grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
       assert html =~ item.title
 
       # Switch back to list view
       html = render_click(view, "view_change", %{"view" => "list"})
-      assert has_element?(view, "button[title='List'][aria-pressed='true']")
-      assert has_element?(view, "button[title='Grid'][aria-pressed='false']")
+      assert has_element?(view, "button[data-view-toggle='list'][aria-pressed='true']")
+      assert has_element?(view, "button[data-view-toggle='grid'][aria-pressed='false']")
       assert html =~ "space-y-4 md:hidden"
+    end
+
+    test "keeps the layout switch on the count's row, which drops the word Showing on phones", %{
+      conn: conn,
+      source: source
+    } do
+      media_item_fixture(source_id: source.id, media_filepath: "/downloads/file.mp4")
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      assert has_element?(view, "header > [aria-label='Media layout']")
+      assert has_element?(view, "header > span.mr-auto span.max-sm\\:sr-only", "Showing")
     end
 
     test "filters failures by type and shows retry controls only when failures exist", %{conn: conn, source: source} do
@@ -598,6 +609,82 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
     }
 
     Repo.insert!(%Watch{} |> Watch.changeset(Map.merge(base, attrs)))
+  end
+
+  describe "deleting downloaded media" do
+    setup do
+      stub(UserScriptRunnerMock, :run, fn _event_type, _data -> {:ok, "", 0} end)
+      media_item = media_item_with_attachments()
+
+      {:ok, media_item: media_item, source: Repo.get!(Pinchflat.Sources.Source, media_item.source_id)}
+    end
+
+    test "list rows and grid cards offer edit and delete", %{conn: conn, source: source, media_item: media_item} do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+      delete_button = "button[aria-label='Delete #{media_item.title}']"
+
+      assert has_element?(view, "table #{delete_button}")
+      assert has_element?(view, "article #{delete_button}")
+
+      view |> element("button[data-view-toggle=grid]") |> render_click()
+
+      assert has_element?(view, "article .absolute.right-2.top-2 a[aria-label='Edit #{media_item.title}']")
+      assert has_element?(view, "article .absolute.right-2.top-2 #{delete_button}")
+    end
+
+    test "other tabs don't offer deletion", %{conn: conn, source: source} do
+      media_item_fixture(source_id: source.id, media_filepath: nil)
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "pending"))
+
+      refute has_element?(view, "button[aria-label^='Delete ']")
+      refute has_element?(view, "#delete-media-modal")
+    end
+
+    test "Delete Files removes the files and keeps the item downloadable", %{conn: conn, source: source} = ctx do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      view |> element("table button[aria-label='Delete #{ctx.media_item.title}']") |> render_click()
+      assert render(view) =~ "Delete files for #{ctx.media_item.title}?"
+
+      view |> element("#delete-media-files") |> render_click()
+
+      media_item = Repo.reload!(ctx.media_item)
+      refute File.exists?(ctx.media_item.media_filepath)
+      refute media_item.media_filepath
+      refute media_item.prevent_download
+      assert has_element?(view, ".theme-toast-stack [role=status]", "Deleted the files for #{ctx.media_item.title}.")
+      refute has_element?(view, "p[role=status]")
+    end
+
+    test "Delete Files and Ignore also prevents re-download", %{conn: conn, source: source} = ctx do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "downloaded"))
+
+      view |> element("table button[aria-label='Delete #{ctx.media_item.title}']") |> render_click()
+      view |> element("#delete-media-files-and-ignore") |> render_click()
+
+      refute File.exists?(ctx.media_item.media_filepath)
+      assert Repo.reload!(ctx.media_item).prevent_download
+    end
+
+    test "ignores delete events outside the Downloaded tab", %{conn: conn, source: source, media_item: media_item} do
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "other"))
+
+      render_hook(view, "confirm_delete_media", %{"id" => media_item.id})
+      render_hook(view, "delete_media", %{"id" => media_item.id, "prevent_download" => "true"})
+
+      assert File.exists?(media_item.media_filepath)
+      refute Repo.reload!(media_item).prevent_download
+    end
+
+    test "ignores media from another source", %{conn: conn, media_item: media_item} do
+      other_source = source_fixture()
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(other_source, "downloaded"))
+
+      render_hook(view, "delete_media", %{"id" => media_item.id, "prevent_download" => "true"})
+
+      assert File.exists?(media_item.media_filepath)
+      refute Repo.reload!(media_item).prevent_download
+    end
   end
 
   defp create_session(source, media_state \\ "pending") do

@@ -13,7 +13,13 @@ defmodule PinchflatWeb.CustomComponents.TabComponents do
     attr :title, :string, required: true
   end
 
-  slot :tab_append, required: false
+  slot :tab_append, required: false do
+    attr :class, :any
+  end
+
+  attr :wrap_append, :boolean,
+    default: false,
+    doc: "moves the tab_append content under the tabs when they don't fit beside it, instead of scrolling the tabs"
 
   def tabbed_layout(assigns) do
     first_tab_id = hd(assigns.tab).id
@@ -30,10 +36,19 @@ defmodule PinchflatWeb.CustomComponents.TabComponents do
 
     ~H"""
     <div class="w-full">
-      <header class="flex items-center justify-between gap-2 border-b border-theme-outline/70">
+      <header class={[
+        "flex items-center justify-between",
+        if(@wrap_append, do: "flex-wrap gap-x-3 gap-y-2", else: "gap-2 border-b border-theme-outline/70")
+      ]}>
         <nav
           aria-label="Page sections"
-          class="no-scrollbar flex min-w-0 flex-1 flex-nowrap gap-3 overflow-x-auto sm:gap-8"
+          class={[
+            "no-scrollbar flex flex-nowrap gap-3 overflow-x-auto sm:gap-8",
+            if(@wrap_append,
+              do: "max-w-full shrink-0 grow border-b border-theme-outline/70",
+              else: "min-w-0 flex-1"
+            )
+          ]}
           x-data="{
             restored: null,
             revealTab(tab) {
@@ -90,7 +105,11 @@ defmodule PinchflatWeb.CustomComponents.TabComponents do
 
         <div
           :if={@tab_append != []}
-          class="flex min-w-0 shrink-0 items-center justify-end gap-3"
+          class={[
+            "flex min-w-0 shrink-0 items-center justify-end gap-3",
+            @wrap_append && "ml-auto",
+            Enum.map(@tab_append, & &1[:class])
+          ]}
         >
           {render_slot(@tab_append)}
         </div>

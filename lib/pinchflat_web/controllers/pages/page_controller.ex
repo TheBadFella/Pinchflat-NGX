@@ -8,6 +8,8 @@ defmodule PinchflatWeb.Pages.PageController do
   alias Pinchflat.Repo
   alias Pinchflat.Sources.Source
 
+  @history_layout_cookie "pinchflat_history_layout"
+
   def home(%{method: "HEAD"} = conn, _params) do
     conn
     |> put_resp_content_type("text/html")
@@ -117,11 +119,14 @@ defmodule PinchflatWeb.Pages.PageController do
     downloaded_media_items = where(MediaQuery.new(), ^MediaQuery.downloaded())
     active_tab = tab_param(params, ~w(latest pending failed downloaded excluded deletions), "latest")
     setting = Settings.record()
+    history_layout = if fetch_cookies(conn).req_cookies[@history_layout_cookie] == "grid", do: "grid", else: "list"
 
     conn
     |> render(:home,
       active_tab: active_tab,
       latest_range: Map.take(params, ~w(range from to)),
+      history_layout: history_layout,
+      history_layout_cookie: @history_layout_cookie,
       tab_href: fn tab -> ~p"/?#{[tab: tab]}" end,
       media_profile_count: Repo.aggregate(MediaProfile, :count, :id),
       source_count: Repo.aggregate(Source, :count, :id),

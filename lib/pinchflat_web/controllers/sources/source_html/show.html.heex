@@ -10,12 +10,24 @@
   </div>
 
   <nav class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
-    <.button
-      href={~p"/sources/#{@source}/import_downloads"}
-      variant="secondary"
-    >
-      Import Downloads
-    </.button>
+    <.icon_button
+      icon_name="hero-trash"
+      tooltip="Delete"
+      size="large"
+      icon_class="h-5 w-5 text-theme-error"
+      aria-label={"Delete #{@source.custom_name}"}
+      phx-click={show_modal("delete-source-modal")}
+    />
+    <.source_actions_menu
+      source={@source}
+      pending_count={@pending_count}
+      downloaded_count={@media_statistics.downloaded}
+      downloading={@downloading}
+      json={Jason.Formatter.pretty_print(Phoenix.json_library().encode!(@source))}
+      import_path={~p"/sources/#{@source}/import_downloads"}
+      text="Actions"
+      size="default"
+    />
 
     <.button
       href={~p"/sources/#{@source}/edit"}
@@ -76,26 +88,6 @@
     )}
     <div x-data="{ showUnset: false }">
       <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href}>
-        <:tab_append>
-          <div class="flex items-center gap-2">
-            <.icon_button
-              icon_name="hero-trash"
-              tooltip="Delete"
-              icon_class="h-5 w-5 text-theme-error"
-              aria-label={"Delete #{@source.custom_name}"}
-              phx-click={show_modal("delete-source-modal")}
-            />
-            <.source_actions_menu
-              source={@source}
-              pending_count={@pending_count}
-              downloaded_count={@media_statistics.downloaded}
-              downloading={@downloading}
-              json={Jason.Formatter.pretty_print(Phoenix.json_library().encode!(@source))}
-              text="Actions"
-            />
-          </div>
-        </:tab_append>
-
         <:tab title="Videos" id="videos">
           {live_render(
             @conn,

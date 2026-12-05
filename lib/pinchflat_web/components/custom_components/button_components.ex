@@ -167,6 +167,58 @@ defmodule PinchflatWeb.CustomComponents.ButtonComponents do
   end
 
   @doc """
+  A two-way layout switch, such as Table and Grid. Clicking either half switches to the other
+  layout, and the current one is highlighted.
+
+  With `event`, a click sends that event with the other layout as `view`. With `model`, an Alpine
+  property holds the layout instead, for a switch outside a LiveView.
+
+  ## Examples
+
+      <.view_toggle
+        label="Media layout"
+        selected={@view_mode}
+        choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
+        event="view_change"
+      />
+  """
+  attr :label, :string, required: true
+  attr :selected, :string, required: true
+  attr :choices, :list, required: true, doc: "two `{value, label, icon}` tuples"
+  attr :event, :string, default: nil
+  attr :model, :string, default: nil, doc: "the Alpine property that holds the layout"
+  attr :label_class, :string, default: "max-sm:sr-only"
+  attr :disabled, :boolean, default: false, doc: "greys out the switch where the page has only one layout"
+  attr :rest, :global
+
+  def view_toggle(assigns) do
+    [{first, _, _}, {second, _, _}] = assigns.choices
+
+    assigns =
+      assign(assigns, first: first, second: second, next: if(assigns.selected == first, do: second, else: first))
+
+    ~H"""
+    <div class="theme-view-toggle" role="group" aria-label={@label} {@rest}>
+      <button
+        :for={{value, label, icon} <- @choices}
+        type="button"
+        disabled={@disabled}
+        aria-pressed={to_string(value == @selected)}
+        x-bind:aria-pressed={@model && "String(#{@model} === '#{value}')"}
+        x-on:click={@model && "#{@model} = #{@model} === '#{@first}' ? '#{@second}' : '#{@first}'"}
+        phx-click={@event}
+        phx-value-view={@event && @next}
+        data-view-toggle={value}
+        data-next={@next}
+      >
+        <CoreComponents.icon name={icon} class="h-4 w-4" aria-hidden="true" />
+        <span class={@label_class}>{label}</span>
+      </button>
+    </div>
+    """
+  end
+
+  @doc """
   Render a button with an icon. Optionally include a tooltip.
 
   ## Examples
