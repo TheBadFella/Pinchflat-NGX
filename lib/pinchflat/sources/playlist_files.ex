@@ -8,8 +8,9 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   Files go in the channel's fixed output folder when it contains all the
   source's downloads, or the deepest common folder otherwise. Entries use
   relative paths. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
-  only files with this source's line are ever replaced or removed, so playlist
-  files written by people or other sources are left alone.
+  only files with this source's line (or files whose source no longer exists
+  when writing a replacement) are replaced or removed, so playlist files
+  written by people or other existing sources are left alone.
   """
 
   import Ecto.Query, warn: false
@@ -22,23 +23,28 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   alias Pinchflat.Repo
   alias Pinchflat.Sources.PlaylistMembership
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Utils.FilesystemUtils
 
   @doc """
   Writes, updates or removes the source's playlist files to match its stored
-  playlist memberships and downloaded files. With `playlist_files` off, the
-  source's earlier playlist files are removed.
+  playlist memberships and downloaded files. With `playlist_files` off, or when
+  no downloaded files remain, the source's earlier playlist files are removed.
 
   Returns {:ok, written_count} | {:error, reason}
   """
   def sync(%Source{collection_type: :channel} = source) do
     downloaded = downloaded_paths(source)
 
-    case playlist_directory(source, downloaded) do
+    case directory_for(source, downloaded) do
       nil ->
         {:ok, 0}
 
       directory ->
-        playlists = if source.playlist_files, do: playlists(source, MapSet.new(downloaded)), else: []
+        playlists =
+          if source.playlist_files and downloaded != [],
+            do: playlists(source, MapSet.new(downloaded)),
+            else: []
+
         written = Enum.flat_map(playlists, &write_playlist(source, directory, &1))
         remove_stale(source, directory, written)
         {:ok, length(written)}
@@ -52,11 +58,47 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   def sync(_source), do: {:ok, 0}
 
   @doc """
+  Returns the directory where `source`'s playlist files belong, or `nil` when no
+  directory can be resolved without using the media root itself.
+  """
+  def directory_for(source, downloaded \\ nil)
+
+  def directory_for(%Source{collection_type: :channel} = source, downloaded) do
+    paths = downloaded || downloaded_paths(source)
+    candidate_paths = if paths == [], do: stored_media_paths(source), else: paths
+    media_root = Application.fetch_env!(:pinchflat, :media_directory)
+    template_dir = source_template_directory(source)
+
+    case common_directory(candidate_paths) do
+      nil -> fallback_directory(source, template_dir, media_root)
+      common -> choose_directory(common, template_dir, media_root)
+    end
+  end
+
+  def directory_for(_source, _downloaded), do: nil
+
+  @doc """
+  Removes this source's marked `.m3u` files from `directory`, leaving
+  hand-written files and other sources' files intact.
+  """
+  def delete_marked_files(%Source{collection_type: :channel} = source, directory) when is_binary(directory) do
+    directory
+    |> Path.join("*.m3u")
+    |> Path.wildcard()
+    |> Enum.filter(&ours?(source, &1))
+    |> Enum.each(&FilesystemUtils.delete_file_and_remove_empty_directories/1)
+  end
+
+  def delete_marked_files(_source, _directory), do: :ok
+
+  @doc """
   Returns the marker line that identifies a source's playlist files.
   """
   def marker(%Source{id: id}), do: "#PINCHFLAT-NGX-SOURCE:#{id}"
 
   defp playlists(source, downloaded) do
+    excluded = MapSet.new(source.excluded_playlist_ids || [])
+
     from(m in PlaylistMembership,
       join: mi in MediaItem,
       on: mi.source_id == m.source_id and mi.media_id == m.media_id,
@@ -65,7 +107,9 @@ defmodule Pinchflat.Sources.PlaylistFiles do
       select: {m.playlist_id, m.playlist_title, mi.media_filepath, mi.title, mi.duration_seconds}
     )
     |> Repo.all()
-    |> Enum.filter(fn {_id, _title, path, _item_title, _duration} -> MapSet.member?(downloaded, path) end)
+    |> Enum.filter(fn {playlist_id, _title, path, _item_title, _duration} ->
+      not MapSet.member?(excluded, playlist_id) and MapSet.member?(downloaded, path)
+    end)
     |> Enum.chunk_by(&elem(&1, 0))
     |> uniquely_named()
   end
@@ -90,7 +134,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     contents = render(source, directory, playlist)
 
     cond do
-      File.exists?(path) and not ours?(source, path) ->
+      File.exists?(path) and not replaceable?(source, path) ->
         Logger.warning("Not replacing #{path}: it was not written for source ##{source.id}")
         []
 
@@ -123,39 +167,77 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     |> Enum.each(&File.rm/1)
   end
 
-  defp ours?(source, path) do
+  defp replaceable?(%Source{id: source_id}, path) when is_integer(source_id) do
+    case read_marker_source_id(path) do
+      nil -> false
+      ^source_id -> true
+      other_id -> not Repo.exists?(from s in Source, where: s.id == ^other_id)
+    end
+  end
+
+  defp replaceable?(_source, _path), do: false
+
+  defp ours?(%Source{id: source_id}, path) when is_integer(source_id), do: read_marker_source_id(path) == source_id
+  defp ours?(_source, _path), do: false
+
+  defp read_marker_source_id(path) do
     case File.read(path) do
-      {:ok, contents} -> String.contains?(contents, "\n" <> marker(source) <> "\n")
-      _ -> false
+      {:ok, contents} ->
+        case Regex.run(~r/(?:\A|\r?\n)#PINCHFLAT-NGX-SOURCE:([0-9]+)(?:\r?\n|\z)/, contents) do
+          [_, id] -> String.to_integer(id)
+          _ -> nil
+        end
+
+      _ ->
+        nil
     end
   end
 
   defp downloaded_paths(source) do
+    source
+    |> stored_media_paths()
+    |> Enum.filter(&File.regular?/1)
+  end
+
+  defp stored_media_paths(source) do
     from(mi in MediaItem,
       where: mi.source_id == ^source.id and not is_nil(mi.media_filepath),
       select: mi.media_filepath
     )
     |> Repo.all()
-    |> Enum.filter(&File.regular?/1)
   end
 
-  defp playlist_directory(_source, []), do: nil
+  defp source_template_directory(source) do
+    source
+    |> Repo.preload(:media_profile)
+    |> DownloadOptionBuilder.build_output_path_for(source_template_options(source))
+    |> OutputPathBuilder.static_directory()
+  end
 
-  defp playlist_directory(source, downloaded) do
-    common = common_directory(downloaded)
+  defp fallback_directory(source, template_dir, media_root) do
+    cond do
+      template_dir != media_root ->
+        template_dir
 
-    directory =
-      source
-      |> Repo.preload(:media_profile)
-      |> DownloadOptionBuilder.build_output_path_for(source_template_options(source))
-      |> OutputPathBuilder.static_directory()
+      is_binary(source.series_directory) and source.series_directory != media_root ->
+        source.series_directory
 
-    media_root = Application.fetch_env!(:pinchflat, :media_directory)
+      true ->
+        nil
+    end
+  end
 
-    if common && directory != media_root &&
-         (common == directory || String.starts_with?(common, directory <> "/")),
-       do: directory,
-       else: common
+  defp choose_directory(common, template_dir, media_root) do
+    cond do
+      template_dir != media_root and (common == template_dir || String.starts_with?(common, template_dir <> "/")) ->
+        template_dir
+
+      common != media_root ->
+        common
+
+      true ->
+        nil
+    end
   end
 
   defp source_template_options(source) do
@@ -178,6 +260,8 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   end
 
   defp maybe_put_literal(map, _key, _value), do: map
+
+  defp common_directory([]), do: nil
 
   defp common_directory(paths) do
     paths
