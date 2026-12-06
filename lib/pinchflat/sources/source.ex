@@ -357,6 +357,42 @@ defmodule Pinchflat.Sources.Source do
   defp effective_cutoff(_date, _days, _today), do: nil
 
   @doc """
+  Returns true when `source` is a channel with an `index_cutoff_date` and
+  `published` resolves to a UTC date strictly before that cutoff.
+
+  Missing or unparseable dates return false.
+  """
+  def before_index_cutoff?(%__MODULE__{collection_type: :channel, index_cutoff_date: %Date{} = cutoff}, published) do
+    case parse_published_date(published) do
+      %Date{} = date -> Date.compare(date, cutoff) == :lt
+      nil -> false
+    end
+  end
+
+  def before_index_cutoff?(_source, _published), do: false
+
+  defp parse_published_date(%DateTime{} = datetime), do: DateTime.to_date(datetime)
+  defp parse_published_date(%NaiveDateTime{} = naive_datetime), do: NaiveDateTime.to_date(naive_datetime)
+  defp parse_published_date(%Date{} = date), do: date
+
+  defp parse_published_date(value) when is_binary(value) do
+    trimmed = String.trim(value)
+
+    case DateTime.from_iso8601(trimmed) do
+      {:ok, datetime, _offset} ->
+        DateTime.to_date(datetime)
+
+      _ ->
+        case Date.from_iso8601(trimmed) do
+          {:ok, date} -> date
+          _ -> nil
+        end
+    end
+  end
+
+  defp parse_published_date(_value), do: nil
+
+  @doc """
   Returns the SponsorBlock categories to remove for a source with a loaded media profile.
   A nil source value inherits the profile list; an empty list disables the action.
   """
