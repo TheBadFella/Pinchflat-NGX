@@ -9,6 +9,8 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
 
   import Ecto.Query, warn: false
 
+  require Logger
+
   alias Pinchflat.Repo
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
@@ -25,17 +27,27 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   @doc """
   Builds and persists the plan's items, then refreshes its counts.
 
-  Returns {:ok, %ReconcilePlan{}}
+  Returns {:ok, %ReconcilePlan{}} | {:error, binary()}
   """
   def build_plan_items(%ReconcilePlan{} = plan) do
-    rows =
-      plan
-      |> sources_in_scope()
-      |> Enum.flat_map(&rows_for_source(plan, &1))
-      |> detect_collisions()
+    with {:ok, rows} <- build_rows_for_sources(plan, sources_in_scope(plan)) do
+      rows = detect_collisions(rows)
+      Reconciliation.create_plan_items(rows)
+      Reconciliation.refresh_plan_counts(plan)
+    end
+  end
 
-    Reconciliation.create_plan_items(rows)
-    Reconciliation.refresh_plan_counts(plan)
+  defp build_rows_for_sources(plan, sources) do
+    Enum.reduce_while(sources, {:ok, []}, fn source, {:ok, acc} ->
+      case rows_for_source(plan, source) do
+        {:ok, rows} -> {:cont, {:ok, [rows | acc]}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, reversed_chunks} -> {:ok, reversed_chunks |> Enum.reverse() |> List.flatten()}
+      error -> error
+    end
   end
 
   defp sources_in_scope(%ReconcilePlan{source_id: nil}) do
@@ -55,18 +67,29 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
       |> Repo.preload(:metadata)
       |> Enum.map(fn %MediaItem{} = media_item -> %MediaItem{media_item | source: source} end)
 
-    item_rows =
-      media_items
-      |> Task.async_stream(&rows_for_media_item(plan, &1),
+    item_rows_result =
+      Pinchflat.Reconciliation.TaskSupervisor
+      |> Task.Supervisor.async_stream_nolink(media_items, &rows_for_media_item(plan, &1),
         max_concurrency: prediction_concurrency(plan),
         ordered: true,
-        timeout: :infinity
+        timeout: :timer.minutes(5),
+        on_timeout: :kill_task
       )
-      |> Enum.flat_map(fn {:ok, rows} -> rows end)
+      |> Enum.reduce_while({:ok, []}, fn
+        {:ok, rows}, {:ok, acc} ->
+          {:cont, {:ok, [rows | acc]}}
 
-    source_rows = rows_for_source_artifacts(plan, source, media_items)
+        {:exit, reason}, _acc ->
+          detail = Reconciliation.format_exit_reason(reason)
+          Logger.error("Reconcile build task failed for source ##{source.id}: #{detail}")
+          {:halt, {:error, "Path prediction task failed: #{detail}"}}
+      end)
 
-    item_rows ++ source_rows
+    with {:ok, reversed_chunks} <- item_rows_result do
+      item_rows = reversed_chunks |> Enum.reverse() |> List.flatten()
+      source_rows = rows_for_source_artifacts(plan, source, media_items)
+      {:ok, item_rows ++ source_rows}
+    end
   end
 
   # Path prediction shells out to yt-dlp once per media item — a cold Python start

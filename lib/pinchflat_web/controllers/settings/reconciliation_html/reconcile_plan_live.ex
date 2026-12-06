@@ -10,8 +10,8 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   @limit 20
   @filters ~w(all move backfill delete redownload skip collision)
-  # No Oban job:state broadcasts fire while a single apply job runs, so poll the
-  # DB-backed progress ourselves while a plan is applying (stops once it isn't)
+  # No Oban job:state broadcasts fire while a build or apply job runs, so poll
+  # the DB-backed progress ourselves while a plan is in progress.
   @poll_interval_ms 2_000
 
   def render(%{plan: nil} = assigns) do
@@ -175,8 +175,8 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
     {:noreply, load_assigns(socket, assigns.filter, assigns.page)}
   end
 
-  # Self-poll tick while a plan is applying — reload, then reschedule only if
-  # it's still applying (maybe_schedule_tick handles the stop condition)
+  # Self-poll tick while a plan is building or applying — reload, then
+  # reschedule only if it's still in progress (maybe_schedule_tick handles stop)
   def handle_info(:tick, %{assigns: assigns} = socket) do
     {:noreply, load_assigns(assign(socket, tick_scheduled: false), assigns.filter, assigns.page)}
   end
@@ -221,17 +221,21 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
     end
   end
 
-  # Schedules one progress-poll tick while a plan is applying, guarding against
-  # stacking timers (job:state reloads and ticks both flow through load_assigns)
+  # Schedules one progress-poll tick while a plan is building or applying,
+  # guarding against stacking timers (job:state reloads and ticks both flow through load_assigns)
   defp maybe_schedule_tick(socket) do
-    applying? = socket.assigns.plan && socket.assigns.plan.status == :applying
+    in_progress? = socket.assigns.plan && socket.assigns.plan.status in [:building, :applying]
 
-    if connected?(socket) && applying? && !socket.assigns[:tick_scheduled] do
-      Process.send_after(self(), :tick, @poll_interval_ms)
+    if connected?(socket) && in_progress? && !socket.assigns[:tick_scheduled] do
+      Process.send_after(self(), :tick, poll_interval_ms())
       assign(socket, tick_scheduled: true)
     else
       socket
     end
+  end
+
+  defp poll_interval_ms do
+    Application.get_env(:pinchflat, :reconcile_poll_interval_ms, @poll_interval_ms)
   end
 
   defp filters, do: @filters

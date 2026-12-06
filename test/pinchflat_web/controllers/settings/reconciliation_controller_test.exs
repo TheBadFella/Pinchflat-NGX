@@ -1,6 +1,7 @@
 defmodule PinchflatWeb.Settings.ReconciliationControllerTest do
   use PinchflatWeb.ConnCase
 
+  import Phoenix.LiveViewTest
   import Pinchflat.SourcesFixtures
 
   alias Pinchflat.Repo
@@ -68,6 +69,27 @@ defmodule PinchflatWeb.Settings.ReconciliationControllerTest do
       conn = post(conn, ~p"/reconciliation/apply/#{plan.id}")
 
       assert conn.assigns[:flash]["error"] =~ "no longer be applied"
+    end
+  end
+
+  describe "ReconcilePlanLive" do
+    test "keeps refreshing via tick while a plan is building", %{conn: conn} do
+      original_interval = Application.get_env(:pinchflat, :reconcile_poll_interval_ms)
+      Application.put_env(:pinchflat, :reconcile_poll_interval_ms, 20)
+      on_exit(fn -> Application.put_env(:pinchflat, :reconcile_poll_interval_ms, original_interval) end)
+
+      {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :building})
+      {:ok, view, html} = live_isolated(conn, Pinchflat.Settings.ReconcilePlanLive)
+
+      assert html =~ "Scan in progress"
+
+      {:ok, _} = Reconciliation.update_plan(plan, %{status: :ready, move_count: 2})
+
+      Process.sleep(100)
+      refreshed = render(view)
+
+      assert refreshed =~ "Ready to review"
+      assert refreshed =~ "Apply This Plan"
     end
   end
 end

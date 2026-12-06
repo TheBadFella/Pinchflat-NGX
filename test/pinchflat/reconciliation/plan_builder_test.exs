@@ -152,6 +152,18 @@ defmodule Pinchflat.Reconciliation.PlanBuilderTest do
       skip = fetch_item(plan, :skip, "media")
       assert skip.detail =~ "Sync Files on Disk"
     end
+
+    test "returns an error instead of crashing when a prediction task raises" do
+      media_item = downloaded_media_item()
+      plan = create_plan(media_item.source_id)
+
+      stub(YtDlpRunnerMock, :run, fn _url, _action, _opts, _ot, _addl ->
+        raise "prediction exploded"
+      end)
+
+      assert {:error, message} = PlanBuilder.build_plan_items(plan)
+      assert message =~ "prediction exploded"
+    end
   end
 
   describe "build_plan_items/1 (collisions)" do
