@@ -95,6 +95,97 @@ defmodule Pinchflat.Sources.PlaylistFilesTest do
     refute File.exists?(Path.join(dir, "New.m3u"))
   end
 
+  test "writes into the source's channel subfolder when Source Folder and {{ channel }} are both set", %{
+    source: source
+  } do
+    source_folder_name = "SourceFolder-#{source.id}"
+    source_folder = Path.join(Application.fetch_env!(:pinchflat, :media_directory), source_folder_name)
+    channel_name = "Channel-#{source.id}"
+    channel_dir = Path.join(source_folder, channel_name)
+    on_exit(fn -> File.rm_rf!(source_folder) end)
+
+    {:ok, source} =
+      Sources.update_source(source, %{
+        collection_name: channel_name,
+        download_subdirectory: source_folder_name,
+        output_path_template_override: "/{{ channel }}/{{ upload_yyyy_mm_dd }} - {{ title }}.{{ ext }}"
+      })
+
+    downloaded(source, channel_dir, "2026-01-01 - Alpha.mp4", %{media_id: "alpha", title: "Alpha"})
+    membership(source, "alpha", "PL1", "Talks", 0, 0)
+
+    assert {:ok, 1} = PlaylistFiles.sync(source)
+    assert File.read!(Path.join(channel_dir, "Talks.m3u")) =~ "2026-01-01 - Alpha.mp4"
+    refute File.exists?(Path.join(source_folder, "Talks.m3u"))
+  end
+
+  test "writes to SourceFolder/Channel with relative playlist subfolder entries when playlist_subfolders is on", %{
+    source: source
+  } do
+    source_folder_name = "SourceFolder-#{source.id}"
+    source_folder = Path.join(Application.fetch_env!(:pinchflat, :media_directory), source_folder_name)
+    channel_name = "Channel-#{source.id}"
+    channel_dir = Path.join(source_folder, channel_name)
+    on_exit(fn -> File.rm_rf!(source_folder) end)
+
+    {:ok, source} =
+      Sources.update_source(source, %{
+        collection_name: channel_name,
+        download_subdirectory: source_folder_name,
+        playlist_subfolders: true,
+        output_path_template_override: "/{{ channel }}/{{ upload_yyyy_mm_dd }} - {{ title }}.{{ ext }}"
+      })
+
+    downloaded(source, channel_dir, "Talks/2026-01-01 - Alpha.mp4", %{media_id: "alpha", title: "Alpha"})
+    membership(source, "alpha", "PL1", "Talks", 0, 0)
+
+    assert {:ok, 1} = PlaylistFiles.sync(source)
+    assert File.read!(Path.join(channel_dir, "Talks.m3u")) =~ "Talks/2026-01-01 - Alpha.mp4"
+    refute File.exists?(Path.join(source_folder, "Talks.m3u"))
+    refute File.exists?(Path.join([channel_dir, "Talks", "Talks.m3u"]))
+  end
+
+  test "keeps playlist files in the stable folder above per-video folders like {{ upload_year }}", %{source: source} do
+    source_folder_name = "SourceFolder-#{source.id}"
+    source_folder = Path.join(Application.fetch_env!(:pinchflat, :media_directory), source_folder_name)
+    channel_name = "Channel-#{source.id}"
+    channel_dir = Path.join(source_folder, channel_name)
+    on_exit(fn -> File.rm_rf!(source_folder) end)
+
+    {:ok, source} =
+      Sources.update_source(source, %{
+        collection_name: channel_name,
+        download_subdirectory: source_folder_name,
+        output_path_template_override: "/{{ channel }}/{{ upload_year }}/{{ title }}.{{ ext }}"
+      })
+
+    downloaded(source, channel_dir, "2026/Alpha.mp4", %{media_id: "alpha", title: "Alpha"})
+    membership(source, "alpha", "PL1", "Talks", 0, 0)
+
+    assert {:ok, 1} = PlaylistFiles.sync(source)
+    assert File.read!(Path.join(channel_dir, "Talks.m3u")) =~ "2026/Alpha.mp4"
+    refute File.exists?(Path.join([channel_dir, "2026", "Talks.m3u"]))
+  end
+
+  test "substitutes {{ channel_id }} and stays above per-video folders without Source Folder", %{source: source} do
+    channel_id = "UC-#{source.id}"
+    channel_dir = Path.join(Application.fetch_env!(:pinchflat, :media_directory), channel_id)
+    on_exit(fn -> File.rm_rf!(channel_dir) end)
+
+    {:ok, source} =
+      Sources.update_source(source, %{
+        collection_id: channel_id,
+        output_path_template_override: "/{{ channel_id }}/{{ upload_year }}/{{ title }}.{{ ext }}"
+      })
+
+    downloaded(source, channel_dir, "2026/Alpha.mp4", %{media_id: "alpha", title: "Alpha"})
+    membership(source, "alpha", "PL1", "Talks", 0, 0)
+
+    assert {:ok, 1} = PlaylistFiles.sync(source)
+    assert File.read!(Path.join(channel_dir, "Talks.m3u")) =~ "2026/Alpha.mp4"
+    refute File.exists?(Path.join([channel_dir, "2026", "Talks.m3u"]))
+  end
+
   defp downloaded(source, dir, relative, attrs) do
     path = Path.join(dir, relative)
     File.mkdir_p!(Path.dirname(path))

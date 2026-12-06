@@ -147,7 +147,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     directory =
       source
       |> Repo.preload(:media_profile)
-      |> DownloadOptionBuilder.build_output_path_for()
+      |> DownloadOptionBuilder.build_output_path_for(source_template_options(source))
       |> OutputPathBuilder.static_directory()
 
     media_root = Application.fetch_env!(:pinchflat, :media_directory)
@@ -157,6 +157,27 @@ defmodule Pinchflat.Sources.PlaylistFiles do
        do: directory,
        else: common
   end
+
+  defp source_template_options(source) do
+    %{
+      # Prevent per-video placeholders in DownloadOptionBuilder.output_options_map/1
+      # from expanding to static text when called with a bare %Source{}.
+      "media_item_id" => "%(media_item_id)S",
+      "translated_title" => "%(translated_title)S",
+      "media_playlist_index" => "%(media_playlist_index)S",
+      "media_upload_date_index" => "%(media_upload_date_index)S"
+    }
+    |> maybe_put_literal("channel", source.collection_name)
+    |> maybe_put_literal("channel_id", source.collection_id)
+    |> maybe_put_literal("playlist_channel", source.collection_name)
+    |> maybe_put_literal("playlist_channel_id", source.collection_id)
+  end
+
+  defp maybe_put_literal(map, key, value) when is_binary(value) and value != "" do
+    Map.put(map, key, OutputPathBuilder.literal_component(value))
+  end
+
+  defp maybe_put_literal(map, _key, _value), do: map
 
   defp common_directory(paths) do
     paths
