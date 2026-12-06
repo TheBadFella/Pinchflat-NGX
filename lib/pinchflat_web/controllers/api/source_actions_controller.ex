@@ -11,6 +11,8 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   alias PinchflatWeb.Schemas
   alias PinchflatWeb.Helpers.JobActionHelpers
 
+  plug :require_active_source
+
   tags(["Sources"])
 
   operation(:download_pending,
@@ -28,7 +30,7 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   )
 
   def download_pending(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     result = DownloadingHelpers.retry_pending_download_tasks(source)
     JobActionHelpers.respond(conn, result, "Download jobs created for pending media items")
   end
@@ -48,7 +50,7 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   )
 
   def redownload(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     result = DownloadingHelpers.kickoff_redownload_for_existing_media(source)
     JobActionHelpers.respond(conn, result, "Re-download jobs created for existing media items")
   end
@@ -68,7 +70,7 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   )
 
   def index(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     result = SlowIndexingHelpers.kickoff_indexing_task(source, %{force: true})
     JobActionHelpers.respond(conn, result, "Index job created")
   end
@@ -88,7 +90,7 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   )
 
   def refresh_metadata(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     result = SourceMetadataStorageWorker.kickoff_with_task(source)
     JobActionHelpers.respond(conn, result, "Metadata refresh job created")
   end
@@ -108,8 +110,22 @@ defmodule PinchflatWeb.Api.SourceActionsController do
   )
 
   def sync_files(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     result = FileSyncingWorker.kickoff_with_task(source)
     JobActionHelpers.respond(conn, result, "File sync job created")
+  end
+
+  defp require_active_source(conn, _opts) do
+    source = Sources.get_source!(conn.params["id"])
+
+    if is_nil(source.marked_for_deletion_at) do
+      assign(conn, :active_source, source)
+    else
+      raise Ecto.NoResultsError, queryable: Pinchflat.Sources.Source
+    end
+  end
+
+  defp active_source(conn, id) do
+    conn.assigns[:active_source] || Sources.get_source!(id)
   end
 end

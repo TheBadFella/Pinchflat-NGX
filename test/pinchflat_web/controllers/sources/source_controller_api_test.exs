@@ -521,4 +521,34 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
       assert updated_source.marked_for_deletion_at != nil
     end
   end
+
+  describe "sources marked for deletion over JSON API" do
+    test "show, update, and delete return 404 like a missing source without re-queueing deletion", %{conn: conn} do
+      marked = source_fixture(%{marked_for_deletion_at: DateTime.utc_now()})
+      unmarked = source_fixture(%{custom_name: "Active API Source"})
+
+      assert_error_sent 404, fn ->
+        get(conn, "/sources/#{marked.id}?_format=json")
+      end
+
+      assert_error_sent 404, fn ->
+        conn |> put_req_header("accept", "application/json") |> get("/sources/#{marked.id}")
+      end
+
+      assert_error_sent 404, fn ->
+        put(conn, "/sources/#{marked.id}", %{"source" => %{"custom_name" => "Renamed"}, "_format" => "json"})
+      end
+
+      assert_error_sent 404, fn ->
+        delete(conn, "/sources/#{marked.id}?delete_files=true&_format=json")
+      end
+
+      refute_enqueued(worker: Pinchflat.Sources.SourceDeletionWorker)
+      assert Sources.get_source!(marked.id).custom_name != "Renamed"
+
+      response = conn |> get("/sources/#{unmarked.id}?_format=json") |> json_response(200)
+      assert response["id"] == unmarked.id
+      assert response["custom_name"] == "Active API Source"
+    end
+  end
 end
