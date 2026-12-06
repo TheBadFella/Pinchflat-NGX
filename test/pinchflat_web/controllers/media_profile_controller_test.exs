@@ -331,6 +331,38 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
     end
   end
 
+  describe "quality check delay" do
+    setup [:create_media_profile]
+
+    test "edit page renders both help texts and search keywords", %{conn: conn, media_profile: media_profile} do
+      html = conn |> get(~p"/media_profiles/#{media_profile}/edit") |> html_response(200)
+
+      assert html =~ "Check for a better version after (hours)"
+      assert html =~ ~s(name="media_profile[quality_check_delay_hours]")
+      assert html =~ ~s(data-setting-keywords="quality upgrade better version 4k processing")
+      assert html =~ "Use it to refresh SponsorBlock segments."
+      assert html =~ "Only videos downloaded within two days of publication are checked"
+    end
+
+    test "saves and clears quality_check_delay_hours", %{conn: conn, media_profile: media_profile} do
+      conn =
+        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: %{quality_check_delay_hours: "24"})
+
+      assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
+      assert Profiles.get_media_profile!(media_profile.id).quality_check_delay_hours == 24
+
+      conn =
+        conn
+        |> recycle()
+        |> put(~p"/media_profiles/#{media_profile}",
+          media_profile: %{quality_check_delay_hours: ""}
+        )
+
+      assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
+      assert is_nil(Profiles.get_media_profile!(media_profile.id).quality_check_delay_hours)
+    end
+  end
+
   defp create_media_profile(_) do
     media_profile = media_profile_fixture()
 

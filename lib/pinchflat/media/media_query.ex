@@ -19,6 +19,9 @@ defmodule Pinchflat.Media.MediaQuery do
   # does not delete a file that a queued or running download will still write.
   @active_download_job_states [:available, :scheduled, :retryable, :executing, :suspended]
 
+  # Old videos downloaded long after publication already had their final formats.
+  @quality_check_freshness_days 2
+
   # This allows the module to be aliased and query methods to be used
   # all in one go
   # usage: use Pinchflat.Media.MediaQuery
@@ -620,6 +623,48 @@ defmodule Pinchflat.Media.MediaQuery do
         not (^cullable()) and
         not (^watch_replacement_blocked()) and
         ^past_redownload_delay()
+    )
+  end
+
+  def due_for_quality_check do
+    delay_and_freshness =
+      if Pinchflat.Database.postgres?() do
+        dynamic(
+          [mi, source, media_profile],
+          fragment(
+            "COALESCE(?, 0) > 0 AND ? <= NOW() - (? * INTERVAL '1 hour') AND ?::date <= ?::date + ?::integer",
+            media_profile.quality_check_delay_hours,
+            mi.media_downloaded_at,
+            media_profile.quality_check_delay_hours,
+            mi.media_downloaded_at,
+            mi.uploaded_at,
+            ^@quality_check_freshness_days
+          )
+        )
+      else
+        dynamic(
+          [mi, source, media_profile],
+          fragment(
+            "IFNULL(?, 0) > 0 AND DATETIME(?) <= DATETIME('now', '-' || ? || ' hour') AND DATE(?) <= DATE(?, '+' || ? || ' day')",
+            media_profile.quality_check_delay_hours,
+            mi.media_downloaded_at,
+            media_profile.quality_check_delay_hours,
+            mi.media_downloaded_at,
+            mi.uploaded_at,
+            ^@quality_check_freshness_days
+          )
+        )
+      end
+
+    dynamic(
+      [mi, source],
+      ^downloaded() and
+        not (^download_prevented()) and
+        not (^redownloaded()) and
+        not (^cullable()) and
+        not (^watch_replacement_blocked()) and
+        is_nil(mi.quality_checked_at) and
+        ^delay_and_freshness
     )
   end
 

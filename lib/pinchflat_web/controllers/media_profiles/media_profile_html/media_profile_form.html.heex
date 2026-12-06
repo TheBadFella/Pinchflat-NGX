@@ -391,10 +391,21 @@
               type="number"
               label="Redownload Delay (days)"
               min="0"
-              help="Delay in days until new media is redownloaded. Redownloading new media can improve its quality or SponsorBlock tags. Leave blank to not redownload"
+              help="Downloads each new video once more after this many days and replaces the file, even when no better version exists. Use it to refresh SponsorBlock segments. Only videos downloaded within this many days of their publication date are included, compared by calendar date. Turning it on also includes matching existing downloads at the next nightly run (02:00 UTC). Leave blank to turn it off."
               x-init="$watch('selectedPreset', p => p && ($el.value = presets[p], $el.dispatchEvent(new Event('change', { bubbles: true }))))"
             />
           </section>
+
+          <div data-setting data-setting-keywords="quality upgrade better version 4k processing">
+            <.input
+              field={f[:quality_check_delay_hours]}
+              type="number"
+              label="Check for a better version after (hours)"
+              min="0"
+              max="720"
+              help="Once per video, this many hours after it downloads, ask yt-dlp whether a higher resolution within this profile's preferred resolution, or a preferred codec at the same resolution, is now available, and replace the file only then. Only videos downloaded within two days of publication are checked, and videos downloaded before this option existed are not. Leave blank to turn it off."
+            />
+          </div>
         </section>
 
         <section

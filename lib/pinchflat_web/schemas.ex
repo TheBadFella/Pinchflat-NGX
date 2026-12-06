@@ -121,6 +121,12 @@ defmodule PinchflatWeb.Schemas do
           description: "Delay before redownloading",
           example: nil
         },
+        quality_check_delay_hours: %Schema{
+          type: :integer,
+          nullable: true,
+          description: "Hours after a fresh download to check once for a better version; null or 0 turns the check off",
+          example: nil
+        },
         inserted_at: %Schema{type: :string, format: :date_time, description: "Creation timestamp"},
         updated_at: %Schema{type: :string, format: :date_time, description: "Last update timestamp"}
       },
@@ -1029,6 +1035,12 @@ defmodule PinchflatWeb.Schemas do
               example: "opus,m4a"
             },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
+            quality_check_delay_hours: %Schema{
+              type: :integer,
+              nullable: true,
+              description:
+                "Hours after a fresh download to check once for a better version; null or 0 turns the check off"
+            },
             retention_period_days: %Schema{
               type: :integer,
               nullable: true,
@@ -1122,6 +1134,12 @@ defmodule PinchflatWeb.Schemas do
               example: "opus,m4a"
             },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
+            quality_check_delay_hours: %Schema{
+              type: :integer,
+              nullable: true,
+              description:
+                "Hours after a fresh download to check once for a better version; null or 0 turns the check off"
+            },
             retention_period_days: %Schema{
               type: :integer,
               nullable: true,

@@ -62,7 +62,8 @@ defmodule Pinchflat.Media.MediaItem do
     :culled_at,
     :unavailable_at,
     :unavailable_reason,
-    :media_redownloaded_at
+    :media_redownloaded_at,
+    :quality_checked_at
   ]
   # Pretty much all the fields captured at index are required.
   @required_fields ~w(
@@ -102,6 +103,7 @@ defmodule Pinchflat.Media.MediaItem do
     field :watch_enrollment_pending_at, :utc_datetime
     field :watch_postprocessing_pending, :boolean, default: false
     field :media_redownloaded_at, :utc_datetime
+    field :quality_checked_at, :utc_datetime
     field :uploaded_at, :utc_datetime
     field :upload_date_index, :integer, default: 0
     field :duration_seconds, :integer
