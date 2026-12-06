@@ -117,6 +117,31 @@ defmodule Pinchflat.Media do
   end
 
   @doc """
+  Returns up to `limit` media items due for a one-time automatic quality check,
+  ordered oldest download first.
+  """
+  def list_quality_check_due_media_items(limit \\ 50) do
+    MediaQuery.new()
+    |> MediaQuery.require_assoc(:media_profile)
+    |> where(^MediaQuery.due_for_quality_check())
+    |> order_by([mi], asc: mi.media_downloaded_at)
+    |> limit(^limit)
+    |> Repo.all()
+  end
+
+  @doc """
+  Returns true if the given media item id is still due for a one-time automatic
+  quality check.
+  """
+  def quality_check_due?(media_item_id) do
+    MediaQuery.new()
+    |> MediaQuery.require_assoc(:media_profile)
+    |> where([mi], mi.id == ^media_item_id)
+    |> where(^MediaQuery.due_for_quality_check())
+    |> Repo.exists?()
+  end
+
+  @doc """
   Returns a list of pending media_items for a given source, where
   pending means the media_item satisfies `MediaQuery.pending`. You
   should really check out that function if you need to know more

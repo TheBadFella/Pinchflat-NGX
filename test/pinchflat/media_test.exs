@@ -300,6 +300,106 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_quality_check_due_media_items/1" do
+    setup do
+      media_profile = media_profile_fixture(%{quality_check_delay_hours: 12})
+      source = source_fixture(%{media_profile_id: media_profile.id, inserted_at: now_minus(10, :days)})
+
+      {:ok, %{media_profile: media_profile, source: source}}
+    end
+
+    test "returns a fresh downloaded item past the delay", %{source: source} do
+      media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(14 * 60, :minutes),
+          media_downloaded_at: now_minus(13 * 60, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == [media_item]
+    end
+
+    test "excludes items before the configured delay", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(6 * 60, :minutes),
+          media_downloaded_at: now_minus(5 * 60, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items when option is off (nil or 0)" do
+      for delay <- [nil, 0] do
+        profile = media_profile_fixture(%{quality_check_delay_hours: delay})
+        source = source_fixture(%{media_profile_id: profile.id})
+
+        _item =
+          media_item_fixture(%{
+            source_id: source.id,
+            uploaded_at: now_minus(14 * 60, :minutes),
+            media_downloaded_at: now_minus(13 * 60, :minutes),
+            quality_checked_at: nil
+          })
+      end
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items already checked", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(14 * 60, :minutes),
+          media_downloaded_at: now_minus(13 * 60, :minutes),
+          quality_checked_at: now_minus(60, :minutes)
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items already redownloaded", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(14 * 60, :minutes),
+          media_downloaded_at: now_minus(13 * 60, :minutes),
+          media_redownloaded_at: now_minus(60, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items with prevent_download", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(14 * 60, :minutes),
+          media_downloaded_at: now_minus(13 * 60, :minutes),
+          prevent_download: true,
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items downloaded 5 days after publication", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(6, :days),
+          media_downloaded_at: now_minus(1, :days),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+  end
+
   describe "list_pending_media_items_for/1" do
     test "it returns pending without a filepath for a given source" do
       source = source_fixture()
