@@ -1,129 +1,185 @@
-<div id="other-sites-page" class="mx-auto max-w-4xl space-y-6 break-words">
-  <div>
-    <div class="flex flex-wrap items-center gap-3">
-      <h1 class="text-2xl font-bold tracking-tight text-theme-on-surface sm:text-3xl">Other Websites</h1>
-      <span class="theme-badge-warning rounded-m3-xs px-2 py-1 text-xs font-medium">Experimental</span>
-    </div>
-    <p class="mt-2 text-sm text-theme-on-surface-muted">
-      Paste a video URL to see what yt-dlp finds, then choose whether to download it.
-      This page adds individual videos, without monitoring accounts or playlists.
-    </p>
-  </div>
+<div id="other-sites-page" class="mx-auto max-w-7xl space-y-6 break-words">
+  <form id="other-sites-form" phx-change="change" phx-submit="fetch" class="space-y-6">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-3">
+          <h1 class="text-2xl font-bold tracking-tight text-theme-on-surface sm:text-3xl">Other Websites</h1>
+          <span class="theme-badge-warning rounded-m3-xs px-2 py-1 text-xs font-medium">Experimental</span>
+        </div>
+        <p class="mt-1 text-sm text-theme-on-surface-muted">
+          Download single videos from sites yt-dlp supports.
+        </p>
+      </div>
 
-  <div class="theme-surface-raised space-y-5 rounded-m3-lg p-4 sm:p-6">
-    <form id="other-sites-form" phx-change="change" phx-submit="fetch" class="space-y-5">
+      <div class="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:max-w-sm sm:items-end">
+        <div class="flex w-full min-w-0 items-center gap-2">
+          <label for="other-sites-profile" class="whitespace-nowrap text-sm font-medium text-theme-on-surface-muted">
+            Media Profile:
+          </label>
+          <div class="min-w-0 flex-1">
+            <.input
+              type="select"
+              id="other-sites-profile"
+              name="profile_id"
+              aria_label="Media profile"
+              align="right"
+              value={@profile_id || ""}
+              prompt="Choose a media profile"
+              options={Enum.map(@profiles, &{&1.name, &1.id})}
+              fit_menu
+              inputclass="min-h-11 w-full min-w-0 max-w-full text-sm"
+            />
+          </div>
+        </div>
+        <p :if={@profiles == []} class="text-sm text-theme-on-surface-muted sm:text-right">
+          <.link href={~p"/media_profiles/new"} class="font-medium text-theme-primary underline hover:opacity-85">
+            Create a media profile
+          </.link>
+          before downloading.
+        </p>
+      </div>
+    </div>
+
+    <div class="theme-surface-raised space-y-5 rounded-m3-lg p-4 sm:p-6">
       <div>
-        <label for="other-sites-url" class="mb-2 block text-sm font-medium text-theme-on-surface">Video URL</label>
-        <div class="flex flex-col gap-3 sm:flex-row">
-          <input
-            id="other-sites-url"
-            type="url"
-            name="url"
-            value={@url}
-            required
-            maxlength="2048"
-            autocomplete="off"
-            placeholder="https://peertube.tv/w/..."
-            class="theme-input min-h-11 min-w-0 flex-1 rounded-m3-sm border border-theme-outline/70 px-3 py-2 text-sm"
-          />
+        <label for="other-sites-url" class="sr-only">Video URL</label>
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div class="relative min-w-0 flex-1">
+            <input
+              id="other-sites-url"
+              type="url"
+              name="url"
+              value={@url}
+              required
+              maxlength="2048"
+              autocomplete="off"
+              placeholder="https://peertube.tv/w/..."
+              class="theme-input min-h-[44px] w-full rounded-m3-sm border border-theme-outline/70 px-4 py-2 text-sm text-theme-on-surface placeholder:text-theme-on-surface-muted focus:border-theme-primary"
+            />
+          </div>
           <.button
             id="other-sites-fetch"
             type="submit"
             variant="primary"
             disabled={@loading? or String.trim(@url) == ""}
           >
-            <.icon :if={@loading?} name="hero-arrow-path" class="mr-2 h-4 w-4 animate-spin" />
-            {if @loading?, do: "Fetching details…", else: "Fetch details"}
+            <%= if @loading? do %>
+              <.icon name="hero-arrow-path" class="mr-2 h-4 w-4 animate-spin" /> Fetching details…
+            <% else %>
+              <.icon name="hero-magnifying-glass" class="mr-2 h-4 w-4" /> Fetch details
+            <% end %>
           </.button>
         </div>
+
+        <.input
+          type="toggle"
+          id="other-sites-cookies"
+          name="use_cookies"
+          checked={@use_cookies}
+          label="Use uploaded cookies"
+          help="Uses the shared cookies file from Settings."
+        />
       </div>
 
-      <div class="sm:max-w-sm">
-        <.input
-          type="select"
-          id="other-sites-profile"
-          name="profile_id"
-          label="Media profile"
-          aria_label="Media profile"
-          value={@profile_id || ""}
-          prompt="Choose a media profile"
-          options={Enum.map(@profiles, &{&1.name, &1.id})}
-          fit_menu
-          inputclass="min-h-11 w-full text-sm"
-        />
-        <p :if={@profiles == []} class="mt-2 text-sm text-theme-on-surface-muted">
-          <.link href={~p"/media_profiles/new"} class="underline">Create a media profile</.link> before downloading.
+      <div
+        :if={is_nil(@preview) and !@loading? and is_nil(@error) and is_nil(@destination)}
+        id="other-sites-empty"
+        class="theme-surface-accent px-5 py-8 text-center"
+      >
+        <h2 class="text-lg font-semibold text-theme-on-surface">
+          Paste a video link
+        </h2>
+        <p class="mx-auto mt-2 max-w-xl text-sm text-theme-on-surface-muted">
+          Pinchflat-ngx shows what yt-dlp finds before anything downloads.
         </p>
       </div>
 
-      <.input
-        type="checkbox"
-        id="other-sites-cookies"
-        name="use_cookies"
-        checked={@use_cookies}
-        label="Use uploaded cookies"
-        help="Uses the shared cookies file in Settings for fetching details and downloading. Separate cookies per site are not available yet."
-      />
-    </form>
+      <div
+        :if={@loading?}
+        id="other-sites-loading"
+        role="status"
+        class="theme-status-card theme-status-card-info flex items-center gap-3 text-sm"
+      >
+        <.icon name="hero-arrow-path" class="h-5 w-5 shrink-0 animate-spin" />
+        <span>Inspecting the link. No media is being downloaded.</span>
+      </div>
 
-    <p :if={@loading?} role="status" class="text-sm text-theme-on-surface-muted">
-      Inspecting the link. No media is being downloaded.
-    </p>
-    <p
-      :if={@error}
-      id="other-sites-error"
-      role="alert"
-      class="theme-status-card theme-status-card-error rounded-m3-sm p-3 text-sm"
-    >
-      {@error}
-    </p>
+      <div
+        :if={@error}
+        id="other-sites-error"
+        role="alert"
+        class="theme-status-card theme-status-card-error flex items-center gap-3 text-sm"
+      >
+        <.icon name="hero-exclamation-triangle" class="h-5 w-5 shrink-0" />
+        <span class="min-w-0 break-words">{@error}</span>
+      </div>
 
-    <div
-      :if={@destination}
-      id="other-sites-destination"
-      role="status"
-      class="theme-status-card theme-status-card-info space-y-2 rounded-m3-sm p-4 text-sm"
-    >
-      <p>Video added. Open its source to check indexing and download progress.</p>
-      <.link href={~p"/sources/#{@destination}"} class="inline-flex min-h-11 items-center font-medium underline">Open video source</.link>
+      <div
+        :if={@destination}
+        id="other-sites-destination"
+        role="status"
+        class="theme-status-card theme-status-card-success space-y-2 text-sm"
+      >
+        <p>Video added. Open its source to check indexing and download progress.</p>
+        <.link href={~p"/sources/#{@destination}"} class="inline-flex min-h-11 items-center font-medium underline">
+          Open video source
+        </.link>
+      </div>
     </div>
-  </div>
+  </form>
 
   <section
     :if={@preview}
     id="other-sites-preview"
     aria-labelledby="other-sites-result-title"
+    phx-mounted={Phoenix.LiveView.JS.focus(to: "#other-sites-result-title")}
     class="theme-surface-raised space-y-5 rounded-m3-lg p-4 sm:p-6"
   >
-    <div class="flex flex-col gap-4 sm:flex-row">
+    <div class="flex flex-col gap-4 sm:flex-row sm:items-start">
       <img
         :if={@preview.thumbnail}
         src={@preview.thumbnail}
         alt=""
         referrerpolicy="no-referrer"
-        class="aspect-video w-full rounded-m3-sm object-cover sm:w-48 sm:self-start"
+        class="aspect-video w-full shrink-0 rounded-m3-sm object-cover sm:w-56"
       />
-      <div class="min-w-0 flex-1 space-y-2">
-        <span class="theme-status-info inline-flex rounded-m3-xs px-2 py-1 text-xs">{@preview.site}</span>
-        <h2 id="other-sites-result-title" class="break-words text-lg font-semibold text-theme-on-surface">
-          {@preview.title}
-        </h2>
-        <p :if={@preview.creator} class="text-sm text-theme-on-surface-muted">{@preview.creator}</p>
+      <div class="min-w-0 flex-1 space-y-3">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div class="min-w-0">
+            <h2
+              id="other-sites-result-title"
+              tabindex="-1"
+              class="break-words text-lg font-semibold text-theme-on-surface"
+            >
+              {@preview.title}
+            </h2>
+            <p :if={@preview.creator} class="mt-1 break-words text-sm text-theme-on-surface-muted">
+              {@preview.creator}
+            </p>
+          </div>
+          <div class="flex shrink-0 flex-wrap items-center gap-2 sm:justify-end">
+            <span class="theme-badge-info inline-flex rounded-m3-xs px-2.5 py-1 text-xs font-medium">
+              {@preview.site}
+            </span>
+          </div>
+        </div>
         <dl class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-theme-on-surface-muted">
           <div>
-            <dt class="inline">Duration:</dt><dd class="ml-1 inline">
+            <dt class="inline">Duration:</dt>
+            <dd class="ml-1 inline text-theme-on-surface">
               {PinchflatWeb.Browse.BrowseLive.format_duration(@preview.duration)}
             </dd>
           </div>
           <div>
-            <dt class="inline">Publication date:</dt><dd class="ml-1 inline">
+            <dt class="inline">Publication date:</dt>
+            <dd class="ml-1 inline text-theme-on-surface">
               {@preview.upload_date || "Not provided"}
             </dd>
           </div>
         </dl>
       </div>
     </div>
-    <p :if={!@preview.downloadable?} class="text-sm text-theme-error">
+    <p :if={!@preview.downloadable?} class="theme-status-card theme-status-card-error text-sm">
       This site did not provide a publication date. Downloading videos without a publication date is not supported yet.
     </p>
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-theme-outline/40 pt-4">
@@ -142,20 +198,25 @@
     </div>
   </section>
 
-  <p class="text-sm text-theme-on-surface-muted">
-    Compatibility depends on the site and the installed yt-dlp version.
-    <.link
-      href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="underline"
-    >View yt-dlp extractors</.link>
-    or <.link
-      href="https://github.com/TheBadFella/Pinchflat-NGX/issues/new/choose"
-      target="_blank"
-      rel="noopener noreferrer"
-      class="underline"
-    >share a result or report a problem</.link>.
-    Include your app version, site and error text; remove cookies and credentials from logs.
-  </p>
+  <section aria-labelledby="other-sites-compatibility-heading" class="theme-surface-raised rounded-m3-lg p-4 sm:p-6">
+    <h2 id="other-sites-compatibility-heading" class="text-base font-semibold text-theme-on-surface">
+      Compatibility
+    </h2>
+    <p class="mt-1 text-sm text-theme-on-surface-muted">
+      Compatibility depends on the site and the installed yt-dlp version.
+      <.link
+        href="https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-theme-primary underline hover:opacity-85"
+      >View yt-dlp extractors</.link>
+      or <.link
+        href="https://github.com/TheBadFella/Pinchflat-NGX/issues/new/choose"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-theme-primary underline hover:opacity-85"
+      >share a result or report a problem</.link>.
+      Include your app version, site and error text; remove cookies and credentials from logs.
+    </p>
+  </section>
 </div>

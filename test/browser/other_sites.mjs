@@ -72,6 +72,13 @@ for (const width of [320, 390, 768, 1440]) {
     'Synthetic fixture missing'
   )
   await checkLayout(['#other-sites-url', '#other-sites-fetch', profilePicker], width)
+  assert(
+    await page.eval(() => {
+      const empty = document.querySelector('#other-sites-empty')
+      return Boolean(empty) && empty.textContent.includes('Paste a video link')
+    }),
+    'Empty state missing'
+  )
   screenshot(`other-sites-empty-${width}`)
   await click('Media profile')
   await page.wait(150)
@@ -98,6 +105,10 @@ for (const width of [320, 390, 768, 1440]) {
   screenshot(`other-sites-loading-${width}`)
   await page.wait(1000)
   assert((await page.snapshot()).includes('A long example video title'), 'Preview missing')
+  assert(
+    await page.eval(() => !document.querySelector('#other-sites-empty')),
+    'Empty state should hide when preview is shown'
+  )
   await checkLayout(['#other-sites-download', '#other-sites-url', profilePicker], width)
   screenshot(`other-sites-preview-${width}`)
   await page.eval(() =>

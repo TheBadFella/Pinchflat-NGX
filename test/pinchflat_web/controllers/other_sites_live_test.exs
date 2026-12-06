@@ -307,4 +307,41 @@ defmodule PinchflatWeb.OtherSitesLiveTest do
     assert {:ok, :indexing} = Pinchflat.YoutubeBrowser.Intake.download_video(video_id, profile.id)
     assert Repo.aggregate(Source, :count) == 2
   end
+
+  test "empty state renders initially and profile select drives download", %{conn: conn} do
+    first = media_profile_fixture(%{name: "First profile"})
+    second = media_profile_fixture(%{name: "Second profile"})
+    assert {:ok, _} = Pinchflat.Profiles.set_default_media_profile(first.id)
+
+    expect(YtDlpRunnerMock, :run, fn @url, :inspect_url, _, _, _ ->
+      {:ok,
+       Jason.encode!(%{
+         id: "123",
+         title: "Selected profile video",
+         extractor_key: "PeerTube",
+         formats: [%{}],
+         upload_date: "20261201"
+       })}
+    end)
+
+    {:ok, view, _} = live_isolated(conn, OtherSitesLive)
+    assert has_element?(view, "#other-sites-empty")
+    assert render(view) =~ "Paste a video link"
+    assert render(view) =~ "Pinchflat-ngx shows what yt-dlp finds before anything downloads."
+
+    view |> render_change("change", %{"url" => @url, "profile_id" => to_string(second.id)})
+    view |> form("#other-sites-form", %{url: @url}) |> render_submit()
+    assert render_async(view) =~ "Selected profile video"
+    refute has_element?(view, "#other-sites-empty")
+
+    render_click(view, "download")
+    assert has_element?(view, "#other-sites-destination")
+    refute has_element?(view, "#other-sites-empty")
+    assert Repo.get_by!(Source, media_profile_id: second.id).custom_name == "Selected profile video"
+  end
+
+  test "no media profiles state shows Create a media profile link", %{conn: conn} do
+    {:ok, view, _} = live_isolated(conn, OtherSitesLive)
+    assert has_element?(view, "a[href='/media_profiles/new']", "Create a media profile")
+  end
 end
