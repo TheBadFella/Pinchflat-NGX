@@ -138,7 +138,7 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
       # still `:planned` and skips anything stale, so it finishes exactly the work the
       # interrupted run didn't reach without redoing what already landed.
       if plan.status in [:ready, :applying] do
-        {:ok, plan} = Reconciliation.update_plan(plan, %{status: :applying})
+        {:ok, plan} = Reconciliation.update_plan(plan, %{status: :applying, error_message: nil})
 
         with_paused_queues(fn ->
           run_apply(plan, job_id)
@@ -163,6 +163,11 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
          end) do
       {:ok, {:ok, _applied_plan}} ->
         :ok
+
+      {:ok, {:wait_timeout, message}} ->
+        Logger.warning("Reconcile apply paused for plan ##{plan.id}: #{message}")
+        {:ok, _} = Reconciliation.update_plan(plan, %{status: :ready, error_message: message})
+        {:error, message}
 
       {:ok, err} ->
         fail_plan(plan, format_error(err))
@@ -246,12 +251,12 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   end
 
   defp wait_for_other_running_jobs(job_id) do
-    timeout_ms = Application.get_env(:pinchflat, :reconcile_wait_timeout_ms, 1_800_000)
+    timeout_ms = Application.get_env(:pinchflat, :reconcile_wait_timeout_ms) || 1_800_000
     deadline = System.monotonic_time(:millisecond) + timeout_ms
-    do_wait_for_other_running_jobs(job_id, deadline)
+    do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
   end
 
-  defp do_wait_for_other_running_jobs(job_id, deadline) do
+  defp do_wait_for_other_running_jobs(job_id, timeout_ms, deadline) do
     case executing_other_job_workers(job_id) do
       [] ->
         :ok
@@ -261,16 +266,28 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
         worker_names = format_worker_names(workers)
 
         if remaining <= 0 do
-          {:error,
-           "Timed out waiting for running jobs to finish (#{worker_names}). Try applying again once they complete."}
+          {:wait_timeout,
+           "Apply waited #{format_wait_duration(timeout_ms)} for #{worker_names} to finish and stopped before moving any files. Apply again when they are done."}
         else
           Logger.info("Reconcile is waiting for running jobs to finish before moving files (#{worker_names})")
-          poll_interval = Application.get_env(:pinchflat, :db_maintenance_poll_interval, 15_000)
+          poll_interval = Application.get_env(:pinchflat, :db_maintenance_poll_interval) || 15_000
           Process.sleep(min(poll_interval, remaining))
-          do_wait_for_other_running_jobs(job_id, deadline)
+          do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
         end
     end
   end
+
+  defp format_wait_duration(timeout_ms) when timeout_ms >= 60_000 do
+    minutes = div(timeout_ms, 60_000)
+    if minutes == 1, do: "1 minute", else: "#{minutes} minutes"
+  end
+
+  defp format_wait_duration(timeout_ms) when timeout_ms >= 1_000 do
+    seconds = div(timeout_ms, 1_000)
+    if seconds == 1, do: "1 second", else: "#{seconds} seconds"
+  end
+
+  defp format_wait_duration(timeout_ms), do: "#{timeout_ms} ms"
 
   # The job ID is nil when run via `Oban.Testing.perform_job/2`
   defp executing_other_job_workers(job_id) do

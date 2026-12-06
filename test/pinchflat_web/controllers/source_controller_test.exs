@@ -2883,6 +2883,36 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(get(conn, ~p"/sources/#{unmarked}"), 200) =~ "Still Active"
       assert html_response(get(conn, ~p"/sources/#{unmarked}/edit"), 200) =~ "Still Active"
     end
+
+    test "clearing the deletion mark after final failure makes the source listed, openable, and deletable again", %{
+      conn: conn
+    } do
+      media_dir = Application.fetch_env!(:pinchflat, :media_directory)
+      blocking_dir = Path.join([media_dir, "blocking_dir_#{System.unique_integer([:positive])}"])
+      File.mkdir_p!(blocking_dir)
+      on_exit(fn -> File.rm_rf(blocking_dir) end)
+
+      source = source_fixture(%{custom_name: "Recoverable Channel"})
+      _item = media_item_fixture(%{source_id: source.id, media_filepath: blocking_dir})
+
+      delete_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(delete_conn) == ~p"/sources"
+      assert redirected_to(get(conn, ~p"/sources/#{source}")) == ~p"/sources"
+      refute html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+
+      assert {:error, {:file_delete_failed, ^blocking_dir, _reason}} =
+               perform_job(SourceDeletionWorker, %{"id" => source.id, "delete_files" => true},
+                 attempt: 3,
+                 max_attempts: 3
+               )
+
+      assert html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+      assert html_response(get(conn, ~p"/sources/#{source}"), 200) =~ "Recoverable Channel"
+
+      retry_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(retry_conn) == ~p"/sources"
+      assert Repo.reload!(source).marked_for_deletion_at != nil
+    end
   end
 
   defp position(response, text) do

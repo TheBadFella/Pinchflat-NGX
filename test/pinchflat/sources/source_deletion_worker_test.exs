@@ -1,9 +1,11 @@
 defmodule Pinchflat.Sources.SourceDeletionWorkerTest do
   use Pinchflat.DataCase
 
+  import ExUnit.CaptureLog
   import Pinchflat.MediaFixtures
   import Pinchflat.SourcesFixtures
 
+  alias Pinchflat.Sources
   alias Pinchflat.Sources.SourceDeletionWorker
 
   setup do
@@ -51,6 +53,70 @@ defmodule Pinchflat.Sources.SourceDeletionWorkerTest do
 
     test "does not blow up if the record doesn't exist" do
       assert :ok = perform_job(SourceDeletionWorker, %{id: 0})
+    end
+
+    test "keeps marked_for_deletion_at on a non-final failure so retries remain pending", %{source: source} do
+      media_dir = Application.fetch_env!(:pinchflat, :media_directory)
+      blocking_dir = Path.join([media_dir, "blocking_dir_#{System.unique_integer([:positive])}"])
+      File.mkdir_p!(blocking_dir)
+      on_exit(fn -> File.rm_rf(blocking_dir) end)
+
+      _item = media_item_fixture(%{source_id: source.id, media_filepath: blocking_dir})
+      {:ok, marked} = Sources.update_source(source, %{marked_for_deletion_at: DateTime.utc_now()})
+
+      assert {:error, {:file_delete_failed, ^blocking_dir, _reason}} =
+               perform_job(SourceDeletionWorker, %{"id" => marked.id, "delete_files" => true},
+                 attempt: 1,
+                 max_attempts: 3
+               )
+
+      assert Repo.reload!(marked).marked_for_deletion_at != nil
+    end
+
+    test "final failed attempt clears marked_for_deletion_at and logs a warning", %{source: source} do
+      media_dir = Application.fetch_env!(:pinchflat, :media_directory)
+      blocking_dir = Path.join([media_dir, "blocking_dir_#{System.unique_integer([:positive])}"])
+      File.mkdir_p!(blocking_dir)
+      on_exit(fn -> File.rm_rf(blocking_dir) end)
+
+      _item = media_item_fixture(%{source_id: source.id, media_filepath: blocking_dir})
+      {:ok, marked} = Sources.update_source(source, %{marked_for_deletion_at: DateTime.utc_now()})
+
+      log =
+        with_warning_logs(fn ->
+          assert {:error, {:file_delete_failed, ^blocking_dir, _reason}} =
+                   perform_job(SourceDeletionWorker, %{"id" => marked.id, "delete_files" => true},
+                     attempt: 3,
+                     max_attempts: 3
+                   )
+        end)
+
+      assert log =~ "clearing deletion mark"
+      reloaded = Repo.reload!(marked)
+      assert is_nil(reloaded.marked_for_deletion_at)
+      assert Enum.any?(Sources.list_sources(), &(&1.id == marked.id))
+    end
+
+    test "final failed attempt clears marked_for_deletion_at when an unexpected exception is raised", %{source: source} do
+      _item = media_item_with_attachments(%{source_id: source.id})
+      {:ok, marked} = Sources.update_source(source, %{marked_for_deletion_at: DateTime.utc_now()})
+
+      stub(UserScriptRunnerMock, :run, fn :media_deleted, _data ->
+        raise "simulated deletion crash"
+      end)
+
+      log =
+        with_warning_logs(fn ->
+          assert_raise RuntimeError, "simulated deletion crash", fn ->
+            perform_job(SourceDeletionWorker, %{"id" => marked.id, "delete_files" => true},
+              attempt: 3,
+              max_attempts: 3
+            )
+          end
+        end)
+
+      assert log =~ "clearing deletion mark"
+      assert is_nil(Repo.reload!(marked).marked_for_deletion_at)
     end
 
     test "cannot delete source with files in two folders while :local_data is left paused by ReconcileWorker", %{
@@ -135,6 +201,17 @@ defmodule Pinchflat.Sources.SourceDeletionWorkerTest do
       assert_raise Ecto.NoResultsError, fn -> Pinchflat.Sources.get_source!(source.id) end
       refute File.exists?(old_file)
       refute File.exists?(new_file)
+    end
+  end
+
+  defp with_warning_logs(fun) do
+    previous_level = Logger.level()
+    Logger.configure(level: :warning)
+
+    try do
+      capture_log([level: :warning], fun)
+    after
+      Logger.configure(level: previous_level)
     end
   end
 

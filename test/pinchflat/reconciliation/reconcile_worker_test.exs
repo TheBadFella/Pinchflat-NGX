@@ -145,7 +145,7 @@ defmodule Pinchflat.Reconciliation.ReconcileWorkerTest do
       assert message =~ "cannot be applied while legacy migration review is pending"
     end
 
-    test "hangs in :applying when another job is executing for a renamed channel" do
+    test "returns a renamed-channel plan to :ready on wait timeout and applies it once clear" do
       media_dir = Application.fetch_env!(:pinchflat, :media_directory)
 
       profile =
@@ -213,12 +213,30 @@ defmodule Pinchflat.Reconciliation.ReconcileWorkerTest do
 
       assert {:ok, {:error, message}} = result
       assert message =~ "TestJobWorker"
+      assert message =~ "stopped before moving any files"
       reloaded = Repo.reload!(plan)
-      assert reloaded.status == :failed
+      assert reloaded.status == :ready
       assert reloaded.error_message =~ "TestJobWorker"
+      assert reloaded.error_message =~ "stopped before moving any files"
+      assert File.exists?(old_file)
+      refute File.exists?(new_target)
+
+      # Once the blocking job finishes, the user can apply the same plan without rescanning.
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^other_job.id), set: [state: "completed"])
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^apply_job.id), set: [state: "discarded"])
+
+      assert {:ok, retry_task} = ReconcileWorker.kickoff_apply(reloaded)
+      retry_job = Repo.get!(Oban.Job, retry_task.job_id)
+      assert :ok = perform_job(ReconcileWorker, retry_job.args)
+
+      applied = Repo.reload!(plan)
+      assert applied.status == :applied
+      assert is_nil(applied.error_message)
+      assert File.exists?(new_target)
+      refute File.exists?(old_file)
     end
 
-    test "wait timeout marks the plan failed, names the waiting worker, and resumes paused queues" do
+    test "wait timeout returns the plan to ready, names the waiting worker, and resumes paused queues" do
       start_live_oban_queues()
       {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :ready})
 
@@ -227,11 +245,28 @@ defmodule Pinchflat.Reconciliation.ReconcileWorkerTest do
 
       assert {:error, message} = perform_job(ReconcileWorker, %{"op" => "apply", "plan_id" => plan.id})
       assert message =~ "TestJobWorker"
+      assert message =~ "stopped before moving any files"
 
       reloaded = Repo.reload!(plan)
-      assert reloaded.status == :failed
+      assert reloaded.status == :ready
       assert reloaded.error_message =~ "TestJobWorker"
       assert %{paused: false} = Oban.check_queue(queue: :local_data)
+    end
+
+    test "clears a previous wait-timeout error_message when apply starts" do
+      {:ok, plan} =
+        Reconciliation.create_plan(%{
+          mode: :local,
+          status: :ready,
+          error_message:
+            "Apply waited 30 minutes for TestJobWorker to finish and stopped before moving any files. Apply again when they are done."
+        })
+
+      assert :ok = perform_job(ReconcileWorker, %{"op" => "apply", "plan_id" => plan.id})
+
+      reloaded = Repo.reload!(plan)
+      assert reloaded.status == :applied
+      assert is_nil(reloaded.error_message)
     end
 
     test "marks the plan failed and resumes queues when apply raises" do

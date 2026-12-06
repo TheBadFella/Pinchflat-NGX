@@ -51,7 +51,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
       <p class="text-sm mb-4">
         <span class="text-theme-on-surface-muted">Status:</span>
-        <span class={status_class(@plan.status)}>{status_line(@plan)}</span>
+        <span class={status_class(@plan)}>{status_line(@plan)}</span>
       </p>
 
       <div :if={@plan.status == :applying && @progress.total > 0} class="mb-4">
@@ -235,7 +235,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   end
 
   defp poll_interval_ms do
-    Application.get_env(:pinchflat, :reconcile_poll_interval_ms, @poll_interval_ms)
+    Application.get_env(:pinchflat, :reconcile_poll_interval_ms) || @poll_interval_ms
   end
 
   defp filters, do: @filters
@@ -294,6 +294,11 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   defp maybe_append_redownload_warning(text, _plan), do: text
 
   defp status_line(%{status: :building}), do: "Scan in progress — this report fills in as it builds"
+
+  defp status_line(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
+    "Ready to review. #{message}"
+  end
+
   defp status_line(%{status: :ready}), do: "Ready to review — nothing has been changed yet"
   defp status_line(%{status: :applying}), do: "Applying — waiting for running jobs, then moving files"
 
@@ -306,10 +311,14 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   defp status_line(%{status: :failed} = plan), do: "Failed: #{plan.error_message}"
   defp status_line(%{status: :stale}), do: "Stale — superseded by a newer run or a settings change"
 
-  defp status_class(:ready), do: "text-theme-primary"
-  defp status_class(:applied), do: "theme-status-success"
-  defp status_class(:failed), do: "theme-status-error"
-  defp status_class(_status), do: "text-theme-on-surface-muted"
+  defp status_class(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
+    "theme-status-warning"
+  end
+
+  defp status_class(%{status: :ready}), do: "text-theme-primary"
+  defp status_class(%{status: :applied}), do: "theme-status-success"
+  defp status_class(%{status: :failed}), do: "theme-status-error"
+  defp status_class(_plan), do: "text-theme-on-surface-muted"
 
   defp action_class(:move), do: "text-theme-primary"
   defp action_class(:backfill), do: "theme-status-success"

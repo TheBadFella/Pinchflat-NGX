@@ -49,7 +49,7 @@ config :pinchflat,
   file_watcher_poll_interval: 1000,
   db_maintenance_poll_interval: 15_000,
   # Maximum time reconcile apply waits for other executing Oban jobs to finish
-  # while queues are paused before failing the plan and resuming queues.
+  # while queues are paused before returning the plan to ready and resuming queues.
   reconcile_wait_timeout_ms: 1_800_000,
   # How many media items reconcile applies in parallel. Only matters for the
   # network-bound online/full backfills (thumbnails/subtitles) — local moves are
