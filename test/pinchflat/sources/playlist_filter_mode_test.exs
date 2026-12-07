@@ -25,13 +25,23 @@ defmodule Pinchflat.Sources.PlaylistFilterModeTest do
       assert get_field(cs, :playlist_filter_mode) == :exclude
     end
 
-    test "rejects :include with an empty playlist list" do
-      cs = Source.changeset(%Source{}, Map.merge(base_attrs(), %{playlist_filter_mode: :include}))
-      refute cs.valid?
+    test "normalizes :include with an empty playlist list to :exclude with []" do
+      for extra <- [%{}, %{excluded_playlist_ids: []}, %{excluded_playlist_ids: [""]}] do
+        cs = Source.changeset(%Source{}, Map.merge(base_attrs(), Map.put(extra, :playlist_filter_mode, :include)))
+        assert cs.valid?
+        assert get_field(cs, :playlist_filter_mode) == :exclude
+        assert get_field(cs, :excluded_playlist_ids) == []
+        assert get_field(cs, :playlist_exclusions_synced)
+      end
 
-      assert %{
-               excluded_playlist_ids: ["Choose at least one playlist, or switch back to excluding playlists."]
-             } = errors_on(cs)
+      source =
+        source_fixture(%{excluded_playlist_ids: ["PLone"], playlist_filter_mode: :include})
+
+      cs = Source.changeset(source, %{playlist_filter_mode: :include, excluded_playlist_ids: [""]})
+      assert cs.valid?
+      assert get_field(cs, :playlist_filter_mode) == :exclude
+      assert get_field(cs, :excluded_playlist_ids) == []
+      assert get_field(cs, :playlist_exclusions_synced)
     end
 
     test "accepts :include when at least one playlist is selected" do

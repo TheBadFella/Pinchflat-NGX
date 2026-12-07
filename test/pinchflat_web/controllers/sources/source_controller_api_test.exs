@@ -525,7 +525,7 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
       assert show["excluded_playlist_ids"] == ["PLone"]
     end
 
-    test "rejects include mode without any selected playlist", %{conn: conn} do
+    test "normalizes include mode without any selected playlist to exclude with an empty list", %{conn: conn} do
       source = source_fixture()
 
       response =
@@ -534,13 +534,31 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
           "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => []},
           "_format" => "json"
         })
-        |> json_response(422)
+        |> json_response(200)
 
-      assert response["errors"]["excluded_playlist_ids"] == [
-               "Choose at least one playlist, or switch back to excluding playlists."
-             ]
+      assert response["playlist_filter_mode"] == "exclude"
+      assert response["excluded_playlist_ids"] == []
+      reloaded = Sources.get_source!(source.id)
+      assert reloaded.playlist_filter_mode == :exclude
+      assert reloaded.excluded_playlist_ids == []
 
-      assert Sources.get_source!(source.id).playlist_filter_mode == :exclude
+      included =
+        source_fixture(%{playlist_filter_mode: :include, excluded_playlist_ids: ["PLkeep"]})
+
+      cleared =
+        conn
+        |> recycle()
+        |> put("/sources/#{included.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => []},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert cleared["playlist_filter_mode"] == "exclude"
+      assert cleared["excluded_playlist_ids"] == []
+      reloaded_cleared = Sources.get_source!(included.id)
+      assert reloaded_cleared.playlist_filter_mode == :exclude
+      assert reloaded_cleared.excluded_playlist_ids == []
     end
 
     test "updates playlist_filter_mode between exclude and include", %{conn: conn} do
