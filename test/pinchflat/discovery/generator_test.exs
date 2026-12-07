@@ -57,6 +57,30 @@ defmodule Pinchflat.Discovery.GeneratorTest do
       assert {:ok, candidates} = MentionGenerator.generate(sources: sources, max_sources: 2, max_candidates: 1)
       assert length(candidates) == 1
     end
+
+    test "orders database sources randomly instead of ascending by ID" do
+      {sql, params} = Pinchflat.Repo.to_sql(:all, MentionGenerator.sources_query(1))
+
+      assert sql =~ ~r/ORDER BY RANDOM\(\)/i
+      refute sql =~ ~r/ORDER BY .*"id"/i
+      assert params == [1]
+
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @first_channel"})
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @second_channel"})
+
+      assert {:ok, [_candidate]} = MentionGenerator.generate(max_sources: 1)
+    end
+
+    @tag :postgres_only
+    test "reads sources past max_sources when PostgreSQL RANDOM() is seeded" do
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "No channel mentions here"})
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @past_limit_channel"})
+
+      Ecto.Adapters.SQL.query!(Pinchflat.Repo, "SELECT setseed(0.5)")
+
+      assert {:ok, [candidate]} = MentionGenerator.generate(max_sources: 1)
+      assert candidate.reference.key == "handle:past_limit_channel"
+    end
   end
 
   describe "FeaturedGenerator" do

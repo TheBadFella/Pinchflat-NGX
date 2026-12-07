@@ -124,21 +124,24 @@ defmodule Pinchflat.Discovery.MentionGenerator do
     end
   end
 
+  @doc false
+  def sources_query(max_sources) do
+    from s in Source,
+      left_join: metadata in SourceMetadata,
+      on: metadata.source_id == s.id,
+      order_by: fragment("RANDOM()"),
+      limit: ^max_sources,
+      select: %{
+        id: s.id,
+        collection_id: s.collection_id,
+        original_url: s.original_url,
+        description: s.description,
+        metadata_filepath: metadata.metadata_filepath
+      }
+  end
+
   defp list_sources(max_sources) do
-    Repo.all(
-      from s in Source,
-        left_join: metadata in SourceMetadata,
-        on: metadata.source_id == s.id,
-        order_by: [asc: s.id],
-        limit: ^max_sources,
-        select: %{
-          id: s.id,
-          collection_id: s.collection_id,
-          original_url: s.original_url,
-          description: s.description,
-          metadata_filepath: metadata.metadata_filepath
-        }
-    )
+    Repo.all(sources_query(max_sources))
   end
 
   defp read_metadata_for_source(source, read_metadata_fun, max_metadata_bytes) do

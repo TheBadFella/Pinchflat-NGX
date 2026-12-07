@@ -184,6 +184,37 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
     assert has_element?(view, "#discovery-suggestion-#{suggestion.external_channel_id}", "Broadcast fixture")
   end
 
+  test "explains empty results when Load more queues a scan that finds no new suggestions", %{conn: conn} do
+    suggestion_fixture()
+    {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
+
+    view |> element("#discovery-load-more") |> render_click()
+    assert has_element?(view, ~s(#discovery-load-more[disabled]))
+
+    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 0})
+
+    assert has_element?(
+             view,
+             "#discovery-status",
+             "No new channels found. Discovery reads your sources' descriptions and featured channels, so adding sources gives it more to work with."
+           )
+
+    refute has_element?(view, ~s(#discovery-load-more[disabled]))
+  end
+
+  test "uses the normal empty scan notice when Scan now finds no new suggestions", %{conn: conn} do
+    {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
+
+    view |> element("#discovery-scan") |> render_click()
+
+    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 0})
+
+    assert has_element?(view, "#discovery-status", "Scan completed. No eligible new suggestions were found.")
+
+    refute render(view) =~
+             "No new channels found. Discovery reads your sources' descriptions and featured channels, so adding sources gives it more to work with."
+  end
+
   defp suggestion_fixture(attrs \\ %{}) do
     {:ok, %Suggestion{} = suggestion} =
       Discovery.upsert_suggestion(

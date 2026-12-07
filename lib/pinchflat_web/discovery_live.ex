@@ -25,6 +25,7 @@ defmodule PinchflatWeb.DiscoveryLive do
         featured_enabled: Settings.get!(:channel_discovery_featured_enabled),
         scan_busy: false,
         scan_status: :idle,
+        scan_origin: nil,
         notice: nil
       )
       |> refresh_suggestions()
@@ -49,7 +50,7 @@ defmodule PinchflatWeb.DiscoveryLive do
       |> update(:suggestion_limit, &(&1 + @page_size))
       |> refresh_suggestions()
 
-    if more_saved_suggestions?, do: {:noreply, socket}, else: queue_scan(socket)
+    if more_saved_suggestions?, do: {:noreply, socket}, else: queue_scan(socket, :load_more)
   end
 
   def handle_event("scan", _params, %{assigns: %{scan_busy: true}} = socket) do
@@ -85,13 +86,16 @@ defmodule PinchflatWeb.DiscoveryLive do
 
   def handle_info(%Phoenix.Socket.Broadcast{topic: topic, event: event, payload: payload}, socket) do
     if topic == Discovery.completion_topic() and event == Discovery.completion_event() do
+      scan_origin = socket.assigns.scan_origin
+
       {:noreply,
        socket
        |> refresh_suggestions()
        |> assign(
          scan_busy: false,
+         scan_origin: nil,
          scan_status: completion_status(payload),
-         notice: completion_notice(payload)
+         notice: completion_notice(payload, scan_origin)
        )}
     else
       {:noreply, socket}
@@ -384,15 +388,17 @@ defmodule PinchflatWeb.DiscoveryLive do
     """
   end
 
-  defp queue_scan(%{assigns: %{scan_busy: true}} = socket), do: {:noreply, socket}
+  defp queue_scan(socket, origin \\ :scan)
+  defp queue_scan(%{assigns: %{scan_busy: true}} = socket, _origin), do: {:noreply, socket}
 
-  defp queue_scan(socket) do
+  defp queue_scan(socket, origin) do
     case Worker.kickoff() do
       {:ok, _job} ->
         {:noreply,
          assign(socket,
            scan_busy: true,
            scan_status: :queued,
+           scan_origin: origin,
            notice: "Discovery scan queued. Suggestions will refresh when it completes."
          )}
 
@@ -401,6 +407,7 @@ defmodule PinchflatWeb.DiscoveryLive do
          assign(socket,
            scan_busy: true,
            scan_status: :duplicate,
+           scan_origin: origin,
            notice: "A discovery scan is already queued or running."
          )}
 
@@ -409,6 +416,7 @@ defmodule PinchflatWeb.DiscoveryLive do
          assign(socket,
            scan_busy: false,
            scan_status: :error,
+           scan_origin: nil,
            notice: "Discovery scan could not be queued."
          )}
     end
@@ -505,20 +513,27 @@ defmodule PinchflatWeb.DiscoveryLive do
   defp completion_status(%{"status" => "failed"}), do: :error
   defp completion_status(_payload), do: :completed
 
-  defp completion_notice(%{status: :disabled}),
+  defp completion_notice(%{status: :disabled}, _origin),
     do: "Discovery is disabled in Settings. Manual scans remain available."
 
-  defp completion_notice(%{"status" => "disabled"}),
+  defp completion_notice(%{"status" => "disabled"}, _origin),
     do: "Discovery is disabled in Settings. Manual scans remain available."
 
-  defp completion_notice(%{status: :failed}), do: "Discovery scan failed. Try again when ready."
-  defp completion_notice(%{"status" => "failed"}), do: "Discovery scan failed. Try again when ready."
+  defp completion_notice(%{status: :failed}, _origin), do: "Discovery scan failed. Try again when ready."
+  defp completion_notice(%{"status" => "failed"}, _origin), do: "Discovery scan failed. Try again when ready."
 
-  defp completion_notice(%{inserted_count: 0}), do: "Scan completed. No eligible new suggestions were found."
-  defp completion_notice(%{inserted_count: 1}), do: "Scan completed. 1 suggestion is available from this scan."
+  defp completion_notice(%{inserted_count: 0}, :load_more),
+    do:
+      "No new channels found. Discovery reads your sources' descriptions and featured channels, so adding sources gives it more to work with."
 
-  defp completion_notice(%{inserted_count: count}) when is_integer(count),
+  defp completion_notice(%{inserted_count: 0}, _origin),
+    do: "Scan completed. No eligible new suggestions were found."
+
+  defp completion_notice(%{inserted_count: 1}, _origin),
+    do: "Scan completed. 1 suggestion is available from this scan."
+
+  defp completion_notice(%{inserted_count: count}, _origin) when is_integer(count),
     do: "Scan completed. #{count} suggestions are available from this scan."
 
-  defp completion_notice(_payload), do: "Discovery scan completed. Suggestions refreshed."
+  defp completion_notice(_payload, _origin), do: "Discovery scan completed. Suggestions refreshed."
 end
