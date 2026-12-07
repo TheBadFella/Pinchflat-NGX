@@ -135,7 +135,7 @@ defmodule Pinchflat.Database.QualityCheckMigrationSqliteTest do
 
     FixtureRepo.query!("UPDATE media_profiles SET quality_check_delay_minutes = 90 WHERE id = ?", [hours_profile_id])
 
-    assert [20_261_206_130_000] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :down, step: 1)
+    assert 20_261_206_130_000 in Ecto.Migrator.run(FixtureRepo, migrations_dir, :down, to: 20_261_206_120_000)
 
     columns_after_down =
       FixtureRepo.query!("PRAGMA table_info(media_profiles)").rows

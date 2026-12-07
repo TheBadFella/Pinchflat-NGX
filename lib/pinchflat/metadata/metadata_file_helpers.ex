@@ -105,17 +105,21 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
     url = media_item_with_preloads.original_url
 
     result =
-      case YtDlpMedia.download_thumbnail(url, command_opts, use_cookies: use_cookies) do
-        {:error, message, _status} when not use_cookies ->
-          if Sources.use_cookies?(source, :error_recovery) and
-               source.player_client not in Source.cookie_incompatible_player_clients() and
-               DownloadError.cookie_recoverable?(message) do
-            YtDlpMedia.download_thumbnail(url, command_opts, use_cookies: true)
-          end
+      Sources.with_cookie_options(source, :metadata, fn cookie_opts ->
+        case YtDlpMedia.download_thumbnail(url, command_opts, cookie_opts) do
+          {:error, message, _status} = err when not use_cookies ->
+            if Sources.use_cookies?(source, :error_recovery) and
+                 source.player_client not in Source.cookie_incompatible_player_clients() and
+                 DownloadError.cookie_recoverable?(message) do
+              YtDlpMedia.download_thumbnail(url, command_opts, use_cookies: true)
+            else
+              err
+            end
 
-        result ->
-          result
-      end
+          result ->
+            result
+        end
+      end)
 
     case result do
       {:ok, _} -> real_filepath

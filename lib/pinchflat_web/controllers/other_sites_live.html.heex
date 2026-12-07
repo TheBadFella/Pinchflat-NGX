@@ -70,15 +70,6 @@
             <% end %>
           </.button>
         </div>
-
-        <.input
-          type="toggle"
-          id="other-sites-cookies"
-          name="use_cookies"
-          checked={@use_cookies}
-          label="Use uploaded cookies"
-          help="Uses the shared cookies file from Settings."
-        />
       </div>
 
       <div
@@ -196,6 +187,155 @@
         <.icon name="hero-arrow-down-tray" class="mr-2 h-4 w-4" /> Download video
       </.button>
     </div>
+  </section>
+
+  <section
+    :if={@site && !@loading?}
+    id="other-sites-site-cookies"
+    aria-labelledby="other-sites-site-cookies-heading"
+    class="theme-surface-raised space-y-4 rounded-m3-lg p-4 sm:p-6"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <h2 id="other-sites-site-cookies-heading" class="text-base font-semibold text-theme-on-surface">
+        Cookies for this site
+      </h2>
+      <span
+        id="other-sites-site-cookies-status"
+        class={[
+          "inline-flex max-w-full items-center break-all rounded-m3-xs px-2.5 py-1 text-xs font-medium",
+          if(@site_cookies_present?,
+            do: "theme-badge-success",
+            else: "bg-theme-surface-4 text-theme-on-surface-muted"
+          )
+        ]}
+      >
+        {if @site_cookies_present?, do: "Using cookies for #{@site}", else: "No cookies for #{@site}"}
+      </span>
+    </div>
+
+    <form
+      id="site-cookies-form"
+      phx-submit="upload_site_cookies"
+      phx-change="validate_site_cookies"
+      class="flex flex-wrap items-center gap-3"
+    >
+      <label
+        phx-drop-target={@uploads.site_cookies.ref}
+        class="theme-button theme-button-secondary min-h-11 max-w-full cursor-pointer gap-2 focus-within:ring-2 focus-within:ring-theme-primary/70 focus-within:ring-offset-2 focus-within:ring-offset-theme-bg"
+      >
+        <.icon name="hero-arrow-up-tray" class="h-5 w-5 shrink-0" />
+        <span class="min-w-0 truncate">
+          {site_cookie_upload_label(@uploads.site_cookies.entries, @site_cookies_present?)}
+        </span>
+        <.live_file_input upload={@uploads.site_cookies} class="sr-only" />
+      </label>
+
+      <.button
+        :if={valid_site_cookie_upload?(@uploads.site_cookies)}
+        id="other-sites-cookie-save"
+        type="submit"
+        variant="primary"
+      >
+        Save file
+      </.button>
+
+      <.button
+        :if={@site_cookies_present?}
+        id="other-sites-cookie-remove"
+        type="button"
+        variant="danger"
+        phx-click="remove_site_cookies"
+        phx-value-site={@site}
+        data-confirm={"Remove cookies for #{@site}?"}
+      >
+        <.icon name="hero-trash" class="h-5 w-5" /> Remove
+      </.button>
+    </form>
+
+    <.error :for={err <- all_upload_errors(@uploads.site_cookies)}>{error_to_string(err)}</.error>
+
+    <div
+      :if={@site_cookie_error}
+      id="other-sites-cookie-error"
+      role="alert"
+      class="theme-status-card theme-status-card-error flex items-center gap-3 text-sm"
+    >
+      <.icon name="hero-exclamation-triangle" class="h-5 w-5 shrink-0" />
+      <span class="min-w-0 break-words">{@site_cookie_error}</span>
+    </div>
+
+    <div
+      :if={@site_cookie_notice}
+      id="other-sites-cookie-notice"
+      role="status"
+      class="theme-status-card theme-status-card-info flex items-center gap-3 text-sm"
+    >
+      <.icon name="hero-information-circle" class="h-5 w-5 shrink-0" />
+      <span class="min-w-0 break-words">{@site_cookie_notice}</span>
+    </div>
+  </section>
+
+  <section
+    :if={@saved_sites != []}
+    id="other-sites-saved-cookies"
+    aria-labelledby="other-sites-saved-cookies-heading"
+    class="theme-surface-raised space-y-4 rounded-m3-lg p-4 sm:p-6"
+  >
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="other-sites-saved-cookies-heading" class="text-base font-semibold text-theme-on-surface">
+        Saved site cookies
+      </h2>
+      <span class="text-xs text-theme-on-surface-muted">{length(@saved_sites)}</span>
+    </div>
+
+    <ul class="divide-y divide-theme-outline/40">
+      <li
+        :for={entry <- @saved_sites}
+        id={"saved-site-cookie-#{entry.site}"}
+        data-site={entry.site}
+        class="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div class="min-w-0 flex-1">
+          <p class="break-all font-mono text-sm font-medium text-theme-on-surface">{entry.site}</p>
+          <p class="mt-0.5 text-xs text-theme-on-surface-muted">
+            Last updated <.datetime_in_zone datetime={entry.updated_at} format="%Y-%m-%d %H:%M" />
+          </p>
+        </div>
+        <div class="flex shrink-0 items-center">
+          <.button
+            type="button"
+            variant="danger"
+            size="compact"
+            phx-click="remove_site_cookies"
+            phx-value-site={entry.site}
+            data-confirm={"Remove cookies for #{entry.site}?"}
+          >
+            <.icon name="hero-trash" class="h-4 w-4" /> Remove
+          </.button>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <section
+    id="other-sites-cookies-help"
+    aria-labelledby="other-sites-cookies-help-heading"
+    class="theme-surface-raised rounded-m3-lg p-4 sm:p-6"
+  >
+    <h2 id="other-sites-cookies-help-heading" class="text-base font-semibold text-theme-on-surface">
+      Site cookies
+    </h2>
+    <p class="mt-1 text-sm text-theme-on-surface-muted">
+      Cookies uploaded here apply only to videos from that site added on this page, and stay separate from the YouTube cookies in <strong class="font-medium text-theme-on-surface">Settings</strong>. After uploading cookies for a site, fetch details again before downloading; videos added earlier without cookies stay without them. See
+      <.link
+        href="https://github.com/kieraneglin/pinchflat/wiki/Cookies"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="font-medium text-theme-primary underline hover:opacity-85"
+      >the cookies guide</.link>
+      for how to export a Netscape <code class="font-mono">cookies.txt</code>
+      file. A cookie file holds your login sessions, so treat it like a password.
+    </p>
   </section>
 
   <section aria-labelledby="other-sites-compatibility-heading" class="theme-surface-raised rounded-m3-lg p-4 sm:p-6">

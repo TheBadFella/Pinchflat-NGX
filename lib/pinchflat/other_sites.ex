@@ -1,6 +1,7 @@
 defmodule Pinchflat.OtherSites do
   @moduledoc "Experimental inspection and one-off downloads from other yt-dlp sites."
 
+  alias Pinchflat.OtherSites.SiteCookies
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Repo
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
@@ -38,19 +39,21 @@ defmodule Pinchflat.OtherSites do
   def validate_url(_), do: {:error, :invalid_url}
 
   @doc "Fetches a single video's details without downloading it. Returns {:ok, map} | {:error, reason}."
-  def inspect_url(url, use_cookies \\ false) do
-    with {:ok, url} <- validate_url(url) do
-      inspect_valid_url(url, use_cookies)
+  def inspect_url(url, site \\ nil) do
+    with {:ok, url} <- validate_url(url),
+         {:ok, cookie_site} <- normalize_site_arg(site) do
+      inspect_valid_url(url, cookie_site)
     end
   end
 
   @doc "Queues a previously inspected video. Returns {:ok, source} | {:error, reason}."
-  def download(preview, profile_id, use_cookies \\ false)
+  def download(preview, profile_id, site \\ nil)
 
-  def download(preview, profile_id, use_cookies) when is_integer(profile_id) do
+  def download(preview, profile_id, site) when is_integer(profile_id) do
     with false <- Intake.migration_hold_active?(),
          %MediaProfile{marked_for_deletion_at: nil} <- Repo.get(MediaProfile, profile_id),
          {:ok, url} <- validate_url(preview.url),
+         {:ok, cookie_site} <- normalize_site_arg(site),
          true <- preview.downloadable? do
       # Site and host qualify IDs: PeerTube IDs, for example, belong to an instance.
       identity =
@@ -77,7 +80,8 @@ defmodule Pinchflat.OtherSites do
               media_profile_id: profile_id,
               index_frequency_minutes: 0,
               fast_index: false,
-              cookie_behaviour: if(use_cookies, do: :all_operations, else: :disabled)
+              cookie_behaviour: :disabled,
+              cookie_site: cookie_site
             },
             :pre_insert
           )
@@ -103,7 +107,7 @@ defmodule Pinchflat.OtherSites do
 
   def download(_, _, _), do: {:error, :invalid_profile}
 
-  defp inspect_valid_url(url, use_cookies) do
+  defp inspect_valid_url(url, cookie_site) do
     output_filepath = FilesystemUtils.generate_metadata_tmpfile(:json)
 
     try do
@@ -120,12 +124,12 @@ defmodule Pinchflat.OtherSites do
         {:retries, 1}
       ]
 
+      base_runner_opts = [output_filepath: output_filepath, skip_sleep_interval: true]
+
       with {:ok, output} <-
-             runner().run(url, :inspect_url, opts, @inspection_template,
-               output_filepath: output_filepath,
-               use_cookies: use_cookies,
-               skip_sleep_interval: true
-             ),
+             SiteCookies.with_runner_options(cookie_site, base_runner_opts, fn runner_opts ->
+               runner().run(url, :inspect_url, opts, @inspection_template, runner_opts)
+             end),
            {:ok, metadata} <- Jason.decode(output),
            {:ok, preview} <- preview(metadata, url) do
         {:ok, preview}
@@ -137,6 +141,20 @@ defmodule Pinchflat.OtherSites do
       File.rm(output_filepath)
     end
   end
+
+  defp normalize_site_arg(nil), do: {:ok, nil}
+
+  defp normalize_site_arg(site) when is_binary(site) do
+    normalized = site |> String.trim() |> String.downcase()
+
+    cond do
+      normalized == "" -> {:ok, nil}
+      SiteCookies.valid_site?(normalized) -> {:ok, normalized}
+      true -> {:error, :invalid_site}
+    end
+  end
+
+  defp normalize_site_arg(_), do: {:error, :invalid_site}
 
   defp preview(%{"id" => id, "extractor_key" => site, "formats" => [_ | _]} = data, url)
        when is_binary(id) and id != "" and is_binary(site) do

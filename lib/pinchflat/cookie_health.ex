@@ -46,36 +46,44 @@ defmodule Pinchflat.CookieHealth do
     cookie_path = CookieFile.filepath()
 
     if FSUtils.exists_and_nonempty?(cookie_path) do
-      tmp_id = Ecto.UUID.generate()
-      tmp_path = Path.join(System.tmp_dir!(), "pinchflat_cookie_probe_#{tmp_id}.txt")
-
-      caller = self()
-
-      cleaner =
-        spawn(fn ->
-          Process.flag(:priority, :high)
-          ref = Process.monitor(caller)
-
-          receive do
-            {:DOWN, ^ref, :process, _pid, _reason} ->
-              File.rm(tmp_path)
-
-            :done ->
-              File.rm(tmp_path)
-          end
-        end)
-
-      try do
-        content = File.read!(cookie_path)
-        File.write!(tmp_path, content, [:write, :binary, mode: 0o600])
-        File.chmod!(tmp_path, 0o600)
-        fun.(tmp_path)
-      after
-        send(cleaner, :done)
-        File.rm(tmp_path)
-      end
+      content = File.read!(cookie_path)
+      with_content_snapshot(content, fun)
     else
       {:error, :not_configured}
+    end
+  end
+
+  @doc """
+  Executes a function with an isolated snapshot copy (mode 0600) of `content`.
+  Cleans up the temporary snapshot in an after block and on caller exit.
+  """
+  def with_content_snapshot(content, fun) when is_binary(content) and is_function(fun, 1) do
+    tmp_id = Ecto.UUID.generate()
+    tmp_path = Path.join(System.tmp_dir!(), "pinchflat_cookie_probe_#{tmp_id}.txt")
+
+    caller = self()
+
+    cleaner =
+      spawn(fn ->
+        Process.flag(:priority, :high)
+        ref = Process.monitor(caller)
+
+        receive do
+          {:DOWN, ^ref, :process, _pid, _reason} ->
+            File.rm(tmp_path)
+
+          :done ->
+            File.rm(tmp_path)
+        end
+      end)
+
+    try do
+      File.write!(tmp_path, content, [:write, :binary, mode: 0o600])
+      File.chmod!(tmp_path, 0o600)
+      fun.(tmp_path)
+    after
+      send(cleaner, :done)
+      File.rm(tmp_path)
     end
   end
 

@@ -429,47 +429,21 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   end
 
   defp do_download_with_options(url, item_with_preloads, output_filepath, override_opts, options, emit_progress) do
-    client = Keyword.get(override_opts, :player_client, item_with_preloads.source.player_client)
+    source = item_with_preloads.source
+    client = Keyword.get(override_opts, :player_client, source.player_client)
     force_use_cookies = Keyword.get(override_opts, :force_use_cookies, false)
-    source_uses_cookies = Sources.use_cookies?(item_with_preloads.source, :downloading)
+    source_uses_cookies = Sources.use_cookies?(source, :downloading)
     cookie_compatible? = client not in Source.cookie_incompatible_player_clients()
     should_use_cookies = (force_use_cookies || source_uses_cookies) && cookie_compatible?
+    progress_opts = if emit_progress, do: [progress_handler: Keyword.fetch!(override_opts, :progress_handler)], else: []
+    cookie_context = [cookie_compatible?: cookie_compatible?, force_use_cookies: force_use_cookies]
 
-    runner_opts =
-      [
-        output_filepath: output_filepath,
-        use_cookies: should_use_cookies
-      ] ++ if emit_progress, do: [progress_handler: Keyword.fetch!(override_opts, :progress_handler)], else: []
-
-    if Keyword.get(override_opts, :skip_download_precheck, false) do
-      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Waiting for transfer to start"})
-
-      download_or_retry_with_cookies(
-        url,
-        item_with_preloads,
-        output_filepath,
-        override_opts,
-        options,
-        runner_opts,
-        should_use_cookies
-      )
-    else
-      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Prechecking media"})
-
-      case {
-        YtDlpMedia.get_downloadable_status(
-          url,
-          DownloadOptionBuilder.build_youtube_options_for(item_with_preloads, client),
-          use_cookies: should_use_cookies
-        ),
-        should_use_cookies
-      } do
-        {{:ok, :downloadable}, _} ->
-          maybe_report_progress(override_opts, %{
-            progress_percent: 0.0,
-            progress_status: "Waiting for transfer to start"
-          })
-
+    run_download = fn ->
+      Sources.with_cookie_options(
+        source,
+        :downloading,
+        Keyword.put(cookie_context, :base_opts, [output_filepath: output_filepath] ++ progress_opts),
+        fn runner_opts ->
           download_or_retry_with_cookies(
             url,
             item_with_preloads,
@@ -479,6 +453,34 @@ defmodule Pinchflat.Downloading.MediaDownloader do
             runner_opts,
             should_use_cookies
           )
+        end
+      )
+    end
+
+    if Keyword.get(override_opts, :skip_download_precheck, false) do
+      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Waiting for transfer to start"})
+
+      run_download.()
+    else
+      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Prechecking media"})
+
+      precheck_result =
+        Sources.with_cookie_options(source, :downloading, cookie_context, fn precheck_opts ->
+          YtDlpMedia.get_downloadable_status(
+            url,
+            DownloadOptionBuilder.build_youtube_options_for(item_with_preloads, client),
+            precheck_opts
+          )
+        end)
+
+      case {precheck_result, should_use_cookies} do
+        {{:ok, :downloadable}, _} ->
+          maybe_report_progress(override_opts, %{
+            progress_percent: 0.0,
+            progress_status: "Waiting for transfer to start"
+          })
+
+          run_download.()
 
         {{:ok, :ignorable}, _} ->
           {:error, :unsuitable_for_download}

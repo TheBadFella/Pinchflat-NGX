@@ -77,7 +77,13 @@ defmodule Pinchflat.Settings.CookieFile do
     end
   end
 
-  defp validate_contents(contents, now) do
+  @doc """
+  Validates raw `contents` as a Netscape-format cookie jar without reading from
+  disk. Returns `{:ok, %{total: n, active: n, expired: n}}` or `{:error, :empty | :invalid}`.
+  """
+  def validate_contents(contents, now \\ System.system_time(:second))
+
+  def validate_contents(contents, now) when is_binary(contents) do
     if String.trim(contents) == "" do
       {:error, :empty}
     else
@@ -98,6 +104,8 @@ defmodule Pinchflat.Settings.CookieFile do
       end
     end
   end
+
+  def validate_contents(_contents, _now), do: {:error, :invalid}
 
   # Netscape cookie format: domain \t flag \t path \t secure \t expiry \t name \t value
   # Comment lines start with `#` (except the `#HttpOnly_` domain prefix). Returns the

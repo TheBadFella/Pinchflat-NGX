@@ -370,9 +370,9 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
       [output: "#{rootname}.%(ext)s"] ++
         DownloadOptionBuilder.build_youtube_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(media_item.source, :metadata)]
-
-    case YtDlpMedia.download_thumbnail(media_item.original_url, command_opts, addl_opts) do
+    case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
+           YtDlpMedia.download_thumbnail(media_item.original_url, command_opts, addl_opts)
+         end) do
       {:ok, _} ->
         if File.exists?(row.to_path) do
           {:ok, %{thumbnail_filepath: row.to_path}}
@@ -404,9 +404,9 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
     command_opts = command_opts ++ DownloadOptionBuilder.build_youtube_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(media_item.source, :metadata)]
-
-    case YtDlpMedia.download_subtitles(media_item.original_url, command_opts, addl_opts) do
+    case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
+           YtDlpMedia.download_subtitles(media_item.original_url, command_opts, addl_opts)
+         end) do
       {:ok, _} ->
         case discover_subtitles(rootname) do
           empty when map_size(empty) == 0 ->

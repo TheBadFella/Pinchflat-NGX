@@ -30,10 +30,10 @@ defmodule Pinchflat.Sources.PlaylistMemberships do
   Returns {:ok, membership_count} | {:error, reason}
   """
   def refresh(%Source{collection_type: :channel, collection_id: channel_id} = source) when is_binary(channel_id) do
-    addl_opts = [use_cookies: Sources.use_cookies?(source, :indexing)]
-
-    with {:ok, playlists} <- playlists_for_index(source, channel_id, addl_opts),
-         {:ok, memberships} <- collect_memberships(playlists, addl_opts) do
+    with {:ok, playlists} <-
+           Sources.with_cookie_options(source, :indexing, &playlists_for_index(source, channel_id, &1)),
+         {:ok, memberships} <-
+           Sources.with_cookie_options(source, :indexing, &collect_memberships(playlists, &1)) do
       replace_memberships(source, memberships)
     end
   end
