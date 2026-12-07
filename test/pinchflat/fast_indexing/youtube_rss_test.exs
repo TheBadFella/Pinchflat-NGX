@@ -79,6 +79,35 @@ defmodule Pinchflat.FastIndexing.YoutubeRssTest do
 
       assert {:ok, ["test_1"]} = YoutubeRss.get_recent_media_ids(source)
     end
+
+    test "filters channel entries published strictly before index_cutoff_date while keeping boundary and unparseable dates" do
+      channel = source_fixture(collection_type: :channel, collection_id: "UC_rss", index_cutoff_date: ~D[2026-12-01])
+
+      rss_xml = """
+      <feed>
+        <published>2010-01-01T00:00:00+00:00</published>
+        <entry>
+          <yt:videoId>on_cutoff</yt:videoId>
+          <published>2026-12-01T00:00:00+00:00</published>
+        </entry>
+        <entry>
+          <yt:videoId>before_cutoff</yt:videoId>
+          <published>2026-11-30T23:59:59+00:00</published>
+        </entry>
+        <entry>
+          <yt:videoId>missing_date</yt:videoId>
+        </entry>
+        <entry>
+          <yt:videoId>bad_date</yt:videoId>
+          <published>invalid</published>
+        </entry>
+      </feed>
+      """
+
+      expect(HTTPClientMock, :get, fn _url -> {:ok, rss_xml} end)
+
+      assert {:ok, ["on_cutoff", "missing_date", "bad_date"]} = YoutubeRss.get_recent_media_ids(channel)
+    end
   end
 
   describe "test_api_key/1" do
