@@ -327,10 +327,19 @@ defmodule PinchflatWeb.Schemas do
           type: :boolean,
           description: "Only download playlist videos uploaded by owner_channel_id"
         },
+        playlist_filter_mode: %Schema{
+          type: :string,
+          enum: [:exclude, :include],
+          default: :exclude,
+          description:
+            "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist",
+          example: :exclude
+        },
         excluded_playlist_ids: %Schema{
           type: :array,
           items: %Schema{type: :string},
-          description: "YouTube playlist IDs to exclude from a channel source"
+          description:
+            "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
         },
         playlist_subfolders: %Schema{
           type: :boolean,
@@ -713,10 +722,18 @@ defmodule PinchflatWeb.Schemas do
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
             },
+            playlist_filter_mode: %Schema{
+              type: :string,
+              enum: [:exclude, :include],
+              default: :exclude,
+              description:
+                "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist"
+            },
             excluded_playlist_ids: %Schema{
               type: :array,
               items: %Schema{type: :string},
-              description: "YouTube playlist IDs to exclude from a channel source"
+              description:
+                "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
             },
             playlist_subfolders: %Schema{
               type: :boolean,
@@ -887,10 +904,18 @@ defmodule PinchflatWeb.Schemas do
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
             },
+            playlist_filter_mode: %Schema{
+              type: :string,
+              enum: [:exclude, :include],
+              default: :exclude,
+              description:
+                "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist"
+            },
             excluded_playlist_ids: %Schema{
               type: :array,
               items: %Schema{type: :string},
-              description: "YouTube playlist IDs to exclude from a channel source"
+              description:
+                "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
             },
             playlist_subfolders: %Schema{
               type: :boolean,

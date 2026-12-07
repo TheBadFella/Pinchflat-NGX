@@ -260,8 +260,16 @@ defmodule Pinchflat.Media.MediaQuery do
     end
   end
 
+  def matches_playlist_filter do
+    dynamic(
+      [_, source],
+      (source.playlist_filter_mode == :exclude and ^outside_excluded_playlists()) or
+        (source.playlist_filter_mode == :include and ^in_included_playlists())
+    )
+  end
+
   def outside_excluded_playlists do
-    membership = excluded_playlist_membership()
+    membership = selected_playlist_membership()
 
     dynamic(
       [_, source],
@@ -270,7 +278,16 @@ defmodule Pinchflat.Media.MediaQuery do
     )
   end
 
-  defp excluded_playlist_membership do
+  defp in_included_playlists do
+    membership = selected_playlist_membership()
+
+    dynamic(
+      [_, source],
+      source.playlist_exclusions_synced and exists(subquery(membership))
+    )
+  end
+
+  defp selected_playlist_membership do
     matches_selection =
       if Pinchflat.Database.postgres?() do
         dynamic([m, source], fragment("? = ANY(?)", m.playlist_id, source.excluded_playlist_ids))
@@ -461,7 +478,7 @@ defmodule Pinchflat.Media.MediaQuery do
         ^format_matching_profile_preference() and
         ^matches_source_text_filters() and
         ^meets_min_and_max_duration() and
-        ^uploaded_by_source_owner() and ^outside_excluded_playlists()
+        ^uploaded_by_source_owner() and ^matches_playlist_filter()
     )
   end
 
@@ -581,8 +598,10 @@ defmodule Pinchflat.Media.MediaQuery do
             END
           WHEN NOT COALESCE(?, FALSE) THEN 'Duration limit'
           WHEN NOT COALESCE(?, FALSE) THEN 'Playlist owner'
-          WHEN NOT ? THEN 'Playlist exclusions awaiting full index'
-          WHEN NOT COALESCE(?, FALSE) THEN 'Excluded playlist'
+          WHEN NOT ? THEN
+            CASE WHEN ? = 'include' THEN 'Selected playlists awaiting full index' ELSE 'Playlist exclusions awaiting full index' END
+          WHEN NOT COALESCE(?, FALSE) THEN
+            CASE WHEN ? = 'include' THEN 'Not in selected playlists' ELSE 'Excluded playlist' END
           WHEN NOT COALESCE(?, FALSE) THEN 'Keep newest limit'
           ELSE 'Source rules'
         END
@@ -598,7 +617,9 @@ defmodule Pinchflat.Media.MediaQuery do
         ^meets_min_and_max_duration(),
         ^uploaded_by_source_owner(),
         source.playlist_exclusions_synced,
-        ^outside_excluded_playlists(),
+        source.playlist_filter_mode,
+        ^matches_playlist_filter(),
+        source.playlist_filter_mode,
         ^within_keep_newest_count()
       )
     )

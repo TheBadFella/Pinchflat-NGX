@@ -373,4 +373,97 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       perform_job(MediaCollectionIndexingWorker, %{id: source.id})
     end
   end
+
+  describe "perform/1 with playlist_filter_mode: :include" do
+    test "refreshes memberships and enqueues only videos in selected playlists" do
+      stub(AppriseRunnerMock, :run, fn _, _ -> {:ok, ""} end)
+      profile = Pinchflat.ProfilesFixtures.media_profile_fixture()
+      channel_id = "UCinclude12345678901234"
+      channel_url = "https://www.youtube.com/channel/#{channel_id}"
+      today = Date.utc_today() |> Calendar.strftime("%Y%m%d")
+
+      expect(YtDlpRunnerMock, :run, fn ^channel_url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Jason.encode!(%{
+           channel: "Include Channel",
+           channel_id: channel_id,
+           playlist_id: channel_id,
+           playlist_title: "Include Channel - videos"
+         })}
+      end)
+
+      assert {:ok, source} =
+               Pinchflat.Sources.create_source(
+                 %{
+                   "original_url" => channel_url,
+                   "media_profile_id" => profile.id,
+                   "custom_name" => "Include Channel",
+                   "playlist_filter_mode" => "include",
+                   "excluded_playlist_ids" => ["PLkeep"]
+                 },
+                 run_post_commit_tasks: false
+               )
+
+      refute source.playlist_exclusions_synced
+
+      expect(YtDlpRunnerMock, :run, fn
+        "https://www.youtube.com/playlist?list=PLkeep", :get_playlist_memberships, _opts, "%(.{id})j", _addl ->
+          {:ok, Jason.encode!(%{"id" => "vid_included"})}
+      end)
+
+      stub(YtDlpRunnerMock, :run, fn
+        url, :get_media_attributes_for_collection, _opts, _ot, _addl ->
+          if String.ends_with?(url, "/videos") do
+            entries =
+              [
+                %{
+                  id: "vid_included",
+                  title: "Included Video",
+                  original_url: "https://example.com/vid_included",
+                  live_status: "not_live",
+                  description: "included",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                },
+                %{
+                  id: "vid_other_pl",
+                  title: "Other Playlist Video",
+                  original_url: "https://example.com/vid_other_pl",
+                  live_status: "not_live",
+                  description: "other",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                },
+                %{
+                  id: "vid_none",
+                  title: "Standalone Video",
+                  original_url: "https://example.com/vid_none",
+                  live_status: "not_live",
+                  description: "none",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                }
+              ]
+              |> Enum.map_join("\n", &Jason.encode!/1)
+
+            {:ok, entries}
+          else
+            {:ok, ""}
+          end
+      end)
+
+      assert {:ok, _} = perform_job(MediaCollectionIndexingWorker, %{id: source.id})
+      assert Repo.reload!(source).playlist_exclusions_synced
+
+      enqueued_ids =
+        all_enqueued(worker: MediaDownloadWorker)
+        |> Enum.map(& &1.args["id"])
+
+      included_item = Repo.get_by!(Pinchflat.Media.MediaItem, source_id: source.id, media_id: "vid_included")
+      assert enqueued_ids == [included_item.id]
+    end
+  end
 end

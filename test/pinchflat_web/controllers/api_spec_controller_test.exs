@@ -100,6 +100,22 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       end
     end
 
+    test "documents playlist_filter_mode and mode-aware excluded_playlist_ids", %{conn: conn} do
+      schemas = conn |> get("/api/spec") |> json_response(200) |> then(& &1["components"]["schemas"])
+
+      for properties <- [
+            schemas["Source"]["properties"],
+            schemas["CreateSourceRequest"]["properties"]["source"]["properties"],
+            schemas["UpdateSourceRequest"]["properties"]["source"]["properties"]
+          ] do
+        mode = properties["playlist_filter_mode"]
+        assert mode["type"] == "string"
+        assert mode["enum"] == ["exclude", "include"]
+        assert mode["default"] == "exclude"
+        assert properties["excluded_playlist_ids"]["description"] =~ "playlist_filter_mode"
+      end
+    end
+
     test "routes reference the updated source and media schemas", %{conn: conn} do
       response = conn |> get("/api/spec") |> json_response(200)
 

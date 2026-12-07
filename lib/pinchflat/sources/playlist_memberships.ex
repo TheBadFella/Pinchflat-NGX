@@ -128,7 +128,8 @@ defmodule Pinchflat.Sources.PlaylistMemberships do
         from(s in Source,
           where:
             s.id == ^source.id and s.collection_id == ^source.collection_id and
-              s.excluded_playlist_ids == ^source.excluded_playlist_ids
+              s.excluded_playlist_ids == ^source.excluded_playlist_ids and
+              s.playlist_filter_mode == ^source.playlist_filter_mode
         )
         |> Repo.update_all(set: [playlist_exclusions_synced: true])
 

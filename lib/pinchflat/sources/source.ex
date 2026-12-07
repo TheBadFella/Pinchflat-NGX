@@ -69,6 +69,7 @@ defmodule Pinchflat.Sources.Source do
     playlist_subfolders
     playlist_files
     excluded_playlist_ids
+    playlist_filter_mode
     last_indexed_at
     original_url
     download_cutoff_date
@@ -229,7 +230,10 @@ defmodule Pinchflat.Sources.Source do
     field :playlist_subfolders, :boolean, default: false
     # Channel sources only: write an .m3u file per channel playlist. See Pinchflat.Sources.PlaylistFiles.
     field :playlist_files, :boolean, default: false
+    # Holds the selected playlist IDs; `playlist_filter_mode` decides whether
+    # they are excluded or are the only playlists downloaded.
     field :excluded_playlist_ids, {:array, :string}, default: []
+    field :playlist_filter_mode, Ecto.Enum, values: [:exclude, :include], default: :exclude
     field :playlist_exclusions_synced, :boolean, default: true
     # Set by Pinchflat.Sources.SourceRemoval when YouTube reports the content removed.
     field :removed_at, :utc_datetime
@@ -408,7 +412,7 @@ defmodule Pinchflat.Sources.Source do
     |> dynamic_default(:custom_name, fn cs -> get_field(cs, :collection_name) end)
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
-    |> validate_required([:text_filter_operator])
+    |> validate_required([:text_filter_operator, :playlist_filter_mode])
     |> validate_original_url()
     |> validate_other_site_url()
     |> validate_filter_regex(:title_filter_regex)
@@ -756,18 +760,25 @@ defmodule Pinchflat.Sources.Source do
   end
 
   defp normalize_playlist_exclusions(changeset) do
-    changeset =
+    non_channel? =
       case get_field(changeset, :collection_type) do
-        type when type in [:playlist, :video] ->
-          put_change(changeset, :excluded_playlist_ids, [])
-
-        _ ->
-          update_change(changeset, :excluded_playlist_ids, fn ids ->
-            ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
-          end)
+        nil -> get_field(changeset, :source_type) in [:playlist, :video]
+        type -> type in [:playlist, :video]
       end
 
-    if changed?(changeset, :excluded_playlist_ids) or changed?(changeset, :collection_id) do
+    changeset =
+      if non_channel? do
+        changeset
+        |> put_change(:excluded_playlist_ids, [])
+        |> put_change(:playlist_filter_mode, :exclude)
+      else
+        update_change(changeset, :excluded_playlist_ids, fn ids ->
+          ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
+        end)
+      end
+
+    if changed?(changeset, :excluded_playlist_ids) or changed?(changeset, :collection_id) or
+         changed?(changeset, :playlist_filter_mode) do
       force_change(changeset, :playlist_exclusions_synced, get_field(changeset, :excluded_playlist_ids) == [])
     else
       changeset
@@ -775,13 +786,24 @@ defmodule Pinchflat.Sources.Source do
   end
 
   defp validate_playlist_exclusions(changeset) do
-    changeset
-    |> validate_length(:excluded_playlist_ids, max: 100)
-    |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
-      if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
-        do: [],
-        else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
-    end)
+    changeset =
+      changeset
+      |> validate_length(:excluded_playlist_ids, max: 100)
+      |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
+        if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
+          do: [],
+          else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
+      end)
+
+    if get_field(changeset, :playlist_filter_mode) == :include and get_field(changeset, :excluded_playlist_ids) == [] do
+      add_error(
+        changeset,
+        :excluded_playlist_ids,
+        "Choose at least one playlist, or switch back to excluding playlists."
+      )
+    else
+      changeset
+    end
   end
 
   defp validate_filter_regex(changeset, field) do

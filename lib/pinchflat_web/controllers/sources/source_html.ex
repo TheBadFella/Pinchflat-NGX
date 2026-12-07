@@ -1526,11 +1526,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         "AND downloads media that matches both filters. OR downloads media that matches either.",
         set?: both_text_filters_apply?(source)
       ),
-      field(
-        "Excluded playlists",
-        Enum.join(source.excluded_playlist_ids, ", "),
-        "Automatic downloads skip matching playlist members after a full index"
-      ),
+      playlist_filter_field(source),
       field(
         "Minimum duration",
         format_duration(source.min_duration_seconds),
@@ -1542,6 +1538,22 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         "Media longer than this is skipped"
       )
     ]
+  end
+
+  defp playlist_filter_field(%{playlist_filter_mode: :include} = source) do
+    field(
+      "Only these playlists",
+      Enum.join(source.excluded_playlist_ids, ", "),
+      "Automatic downloads only include members of these playlists after a full index"
+    )
+  end
+
+  defp playlist_filter_field(source) do
+    field(
+      "Excluded playlists",
+      Enum.join(source.excluded_playlist_ids, ", "),
+      "Automatic downloads skip matching playlist members after a full index"
+    )
   end
 
   defp download_cutoff_fields(%{collection_type: :video}), do: []
