@@ -48,6 +48,9 @@ config :pinchflat,
   expose_feed_endpoints: false,
   file_watcher_poll_interval: 1000,
   db_maintenance_poll_interval: 15_000,
+  # Maximum time reconcile apply waits for other executing Oban jobs to finish
+  # while queues are paused before returning the plan to ready and resuming queues.
+  reconcile_wait_timeout_ms: 1_800_000,
   # How many media items reconcile applies in parallel. Only matters for the
   # network-bound online/full backfills (thumbnails/subtitles) — local moves are
   # instant. Kept low by default (and tied to YT_DLP_WORKER_CONCURRENCY at runtime)

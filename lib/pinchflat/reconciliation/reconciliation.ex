@@ -184,6 +184,16 @@ defmodule Pinchflat.Reconciliation do
     count
   end
 
+  @doc """
+  Formats a task exit reason (exception, throw, timeout, or bare exit term)
+  into a readable message for logs and plan/row error details.
+  """
+  def format_exit_reason({%{__exception__: true} = exception, _stacktrace}), do: Exception.message(exception)
+  def format_exit_reason({{:nocatch, value}, _stacktrace}), do: "uncaught throw: #{inspect(value)}"
+  def format_exit_reason(:timeout), do: "task timed out"
+  def format_exit_reason({reason, _stacktrace}), do: inspect(reason)
+  def format_exit_reason(reason), do: inspect(reason)
+
   defp prune_old_plans do
     keeper_ids =
       ReconcilePlan

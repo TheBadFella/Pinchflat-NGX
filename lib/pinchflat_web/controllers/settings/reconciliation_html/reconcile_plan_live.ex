@@ -10,8 +10,8 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   @limit 20
   @filters ~w(all move backfill delete redownload skip collision)
-  # No Oban job:state broadcasts fire while a single apply job runs, so poll the
-  # DB-backed progress ourselves while a plan is applying (stops once it isn't)
+  # No Oban job:state broadcasts fire while a build or apply job runs, so poll
+  # the DB-backed progress ourselves while a plan is in progress.
   @poll_interval_ms 2_000
 
   def render(%{plan: nil} = assigns) do
@@ -51,7 +51,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
       <p class="text-sm mb-4">
         <span class="text-theme-on-surface-muted">Status:</span>
-        <span class={status_class(@plan.status)}>{status_line(@plan)}</span>
+        <span class={status_class(@plan)}>{status_line(@plan)}</span>
       </p>
 
       <div :if={@plan.status == :applying && @progress.total > 0} class="mb-4">
@@ -175,8 +175,8 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
     {:noreply, load_assigns(socket, assigns.filter, assigns.page)}
   end
 
-  # Self-poll tick while a plan is applying — reload, then reschedule only if
-  # it's still applying (maybe_schedule_tick handles the stop condition)
+  # Self-poll tick while a plan is building or applying — reload, then
+  # reschedule only if it's still in progress (maybe_schedule_tick handles stop)
   def handle_info(:tick, %{assigns: assigns} = socket) do
     {:noreply, load_assigns(assign(socket, tick_scheduled: false), assigns.filter, assigns.page)}
   end
@@ -221,17 +221,21 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
     end
   end
 
-  # Schedules one progress-poll tick while a plan is applying, guarding against
-  # stacking timers (job:state reloads and ticks both flow through load_assigns)
+  # Schedules one progress-poll tick while a plan is building or applying,
+  # guarding against stacking timers (job:state reloads and ticks both flow through load_assigns)
   defp maybe_schedule_tick(socket) do
-    applying? = socket.assigns.plan && socket.assigns.plan.status == :applying
+    in_progress? = socket.assigns.plan && socket.assigns.plan.status in [:building, :applying]
 
-    if connected?(socket) && applying? && !socket.assigns[:tick_scheduled] do
-      Process.send_after(self(), :tick, @poll_interval_ms)
+    if connected?(socket) && in_progress? && !socket.assigns[:tick_scheduled] do
+      Process.send_after(self(), :tick, poll_interval_ms())
       assign(socket, tick_scheduled: true)
     else
       socket
     end
+  end
+
+  defp poll_interval_ms do
+    Application.get_env(:pinchflat, :reconcile_poll_interval_ms) || @poll_interval_ms
   end
 
   defp filters, do: @filters
@@ -290,6 +294,11 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   defp maybe_append_redownload_warning(text, _plan), do: text
 
   defp status_line(%{status: :building}), do: "Scan in progress — this report fills in as it builds"
+
+  defp status_line(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
+    "Ready to review. #{message}"
+  end
+
   defp status_line(%{status: :ready}), do: "Ready to review — nothing has been changed yet"
   defp status_line(%{status: :applying}), do: "Applying — waiting for running jobs, then moving files"
 
@@ -302,10 +311,14 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   defp status_line(%{status: :failed} = plan), do: "Failed: #{plan.error_message}"
   defp status_line(%{status: :stale}), do: "Stale — superseded by a newer run or a settings change"
 
-  defp status_class(:ready), do: "text-theme-primary"
-  defp status_class(:applied), do: "theme-status-success"
-  defp status_class(:failed), do: "theme-status-error"
-  defp status_class(_status), do: "text-theme-on-surface-muted"
+  defp status_class(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
+    "theme-status-warning"
+  end
+
+  defp status_class(%{status: :ready}), do: "text-theme-primary"
+  defp status_class(%{status: :applied}), do: "theme-status-success"
+  defp status_class(%{status: :failed}), do: "theme-status-error"
+  defp status_class(_plan), do: "text-theme-on-surface-muted"
 
   defp action_class(:move), do: "text-theme-primary"
   defp action_class(:backfill), do: "theme-status-success"

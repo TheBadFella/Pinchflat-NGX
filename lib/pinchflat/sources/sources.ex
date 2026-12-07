@@ -1189,10 +1189,21 @@ defmodule Pinchflat.Sources do
       end
 
     if match?({:error, reason} when reason in [:watch_hold, :watch_tombstone_required], result) do
-      Repo.update_all(from(s in Source, where: s.id == ^source.id), set: [marked_for_deletion_at: nil])
+      clear_deletion_mark(source.id)
     end
 
     result
+  end
+
+  @doc """
+  Clears `marked_for_deletion_at` for a source so it becomes visible and
+  deletable again after a deletion failure.
+
+  Returns :ok
+  """
+  def clear_deletion_mark(source_id) do
+    Repo.update_all(from(s in Source, where: s.id == ^source_id), set: [marked_for_deletion_at: nil])
+    :ok
   end
 
   defp existing_media_paths(_items, false), do: []
