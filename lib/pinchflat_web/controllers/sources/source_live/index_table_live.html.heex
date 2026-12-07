@@ -208,6 +208,38 @@
             </.button_dropdown>
           </div>
 
+          <div id="selected-source-cookie-behaviour">
+            <.button_dropdown
+              text={if @done_action == :cookie_behaviour, do: "Cookies Changed", else: "Cookie Behaviour"}
+              text_class={if @done_action == :cookie_behaviour, do: "", else: "max-sm:sr-only"}
+              short_text={if @done_action != :cookie_behaviour, do: "Cookies"}
+              short_class="@5xl:hidden max-sm:sr-only"
+              long_class="@max-5xl:hidden"
+              leading_icon="hero-key"
+              aria_label="Cookie behaviour for the selected sources"
+              variant={if @done_action == :cookie_behaviour, do: "success", else: "outline"}
+              size="compact"
+              disabled={MapSet.size(@selected_ids) == 0}
+            >
+              <:option :for={{label, value} <- SourceHTML.friendly_cookie_behaviours()}>
+                <button
+                  type="button"
+                  phx-click="bulk_cookie_behaviour"
+                  phx-value-cookie_behaviour={value}
+                  data-armed={to_string(armed_for?(@armed, {:cookie_behaviour, to_string(value)}, @selected_ids))}
+                  x-on:click="if ($el.dataset.armed === 'true') dropdownOpen = false"
+                  class={
+                    armed_for?(@armed, {:cookie_behaviour, to_string(value)}, @selected_ids) && "theme-status-warning"
+                  }
+                >
+                  {if armed_for?(@armed, {:cookie_behaviour, to_string(value)}, @selected_ids),
+                    do: "Use #{label} for #{MapSet.size(@selected_ids)}?",
+                    else: label}
+                </button>
+              </:option>
+            </.button_dropdown>
+          </div>
+
           <.button
             type="button"
             variant="danger"

@@ -603,6 +603,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "requires account cookies; select When Needed or All Operations"
     end
 
+    test "uses default cookie behaviour when omitted and keeps explicit values", %{
+      conn: conn,
+      create_attrs: create_attrs
+    } do
+      assert {:ok, "when_needed"} = Settings.set(default_cookie_behaviour: "when_needed")
+
+      expect(YtDlpRunnerMock, :run, 2, &runner_function_mock/5)
+
+      defaulted_conn = post(conn, ~p"/sources", source: create_attrs)
+      assert %{id: defaulted_id} = redirected_params(defaulted_conn)
+      assert Pinchflat.Sources.get_source!(defaulted_id).cookie_behaviour == :when_needed
+
+      explicit_attrs = Map.put(create_attrs, :cookie_behaviour, "disabled")
+      explicit_conn = post(conn, ~p"/sources", source: explicit_attrs)
+      assert %{id: explicit_id} = redirected_params(explicit_conn)
+      assert Pinchflat.Sources.get_source!(explicit_id).cookie_behaviour == :disabled
+    end
+
     test "redirects to onboarding when onboarding", %{conn: conn, create_attrs: create_attrs} do
       expect(YtDlpRunnerMock, :run, 1, &runner_function_mock/5)
 

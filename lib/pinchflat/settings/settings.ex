@@ -89,6 +89,22 @@ defmodule Pinchflat.Settings do
   end
 
   @doc """
+  Returns the configured default cookie behaviour atom for new sources.
+  """
+  def default_cookie_behaviour do
+    case get!(:default_cookie_behaviour) do
+      val when val in ["disabled", "when_needed", "all_operations"] ->
+        String.to_existing_atom(val)
+
+      val when val in [:disabled, :when_needed, :all_operations] ->
+        val
+
+      _ ->
+        :disabled
+    end
+  end
+
+  @doc """
   Returns `%Ecto.Changeset{}`
   """
   def change_setting(%Setting{} = setting, attrs \\ %{}) do

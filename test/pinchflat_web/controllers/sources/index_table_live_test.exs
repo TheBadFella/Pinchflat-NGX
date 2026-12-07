@@ -1878,6 +1878,58 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
     end
   end
 
+  describe "bulk cookie behaviour" do
+    test "updates valid sources on confirm and reports an invalid source as skipped", %{conn: conn} do
+      first = source_fixture(custom_name: "Channel One", cookie_behaviour: :disabled)
+      second = source_fixture(custom_name: "Channel Two", cookie_behaviour: :when_needed)
+      android = source_fixture(custom_name: "Android Channel", player_client: :android, cookie_behaviour: :disabled)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      assert has_element?(view, "#selected-source-cookie-behaviour button[x-ref=trigger][disabled]")
+
+      render_click(view, "toggle_select_all")
+      refute has_element?(view, "#selected-source-cookie-behaviour button[x-ref=trigger][disabled]")
+
+      for label <- ["Disabled", "When Needed", "All Operations"] do
+        assert has_element?(view, "#selected-source-cookie-behaviour button[phx-click='bulk_cookie_behaviour']", label)
+      end
+
+      option = ~s(#selected-source-cookie-behaviour button[phx-value-cookie_behaviour="all_operations"])
+      view |> element(option) |> render_click()
+      assert has_element?(view, ~s(#{option}[data-armed="true"]), "Use All Operations for 3?")
+      assert Repo.reload!(first).cookie_behaviour == :disabled
+
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert Repo.reload!(first).cookie_behaviour == :all_operations
+      assert Repo.reload!(second).cookie_behaviour == :all_operations
+      assert Repo.reload!(android).cookie_behaviour == :disabled
+      assert has_element?(view, "#selected-source-cookie-behaviour button", "Cookies Changed")
+
+      notice = render_element(view, "#source-notice-toasts")
+      assert notice =~ "Updated 2 sources, skipped 1: Android Channel: Player client does not support account cookies"
+    end
+
+    test "updates all selected sources without skipped message and works on Individual Videos tab", %{conn: conn} do
+      video = source_fixture(custom_name: "Single Video", collection_type: :video, cookie_behaviour: :disabled)
+      session = Map.put(create_session(), "source_type", "videos")
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: session)
+      render_click(view, "toggle_select_all")
+
+      option = ~s(#selected-source-cookie-behaviour button[phx-value-cookie_behaviour="when_needed"])
+      view |> element(option) |> render_click()
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert Repo.reload!(video).cookie_behaviour == :when_needed
+      notice = render_element(view, "#source-notice-toasts")
+      assert notice =~ "Updated 1 source."
+      refute notice =~ "skipped"
+    end
+  end
+
   # Lets an armed bulk action accept its confirming click, as it does once the double-click window passes.
   defp ripen_armed(view) do
     ref = :sys.get_state(view.pid).socket.assigns.armed |> elem(2)
