@@ -8,6 +8,7 @@ defmodule PinchflatWeb.SourceControllerTest do
 
   alias Pinchflat.Repo
   alias Pinchflat.Settings
+  alias Pinchflat.Sources
   alias Pinchflat.Sources.CustomPoster
   alias Pinchflat.Media.FileSyncingWorker
   alias Pinchflat.Sources.SourceDeletionWorker
@@ -2849,6 +2850,158 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert html =~ "is not a valid regular expression"
       assert html =~ ~r/<details[^>]*open[^>]*>.*?Output path template overrides/s
+    end
+  end
+
+  describe "channel playlist filter mode form" do
+    test "renders both playlist filter mode options and search keywords on new and edit channel forms", %{
+      conn: conn
+    } do
+      channel = source_fixture(collection_type: :channel)
+
+      for path <- [~p"/sources/new", ~p"/sources/#{channel}/edit"] do
+        html = conn |> get(path) |> html_response(200)
+        assert html =~ "Channel playlists"
+        refute html =~ "Exclude channel playlists"
+        assert html =~ "Skip selected playlists"
+        assert html =~ "Download only selected playlists"
+        assert html =~ "Videos in these playlists stay indexed but do not download automatically."
+        assert html =~ "Only videos in at least one of these playlists download automatically."
+        assert html =~ ~s(data-setting-keywords="exclude skip include only channel playlists")
+        assert html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="exclude"/
+      end
+    end
+
+    test "keeps channel playlists section hidden and disabled on playlist and video forms", %{conn: conn} do
+      playlist = source_fixture(collection_type: :playlist)
+      video = source_fixture(collection_type: :video)
+
+      for source <- [playlist, video] do
+        html = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+        doc = LazyHTML.from_document(html)
+        section_html = doc |> LazyHTML.query("#source-playlist-exclusions") |> LazyHTML.to_html()
+
+        assert html =~ ~r/collectionType:\s*(?:&#39;|')#{source.collection_type}(?:&#39;|')/
+
+        assert section_html =~ "collectionType === &#39;channel&#39;" or
+                 section_html =~ "collectionType === 'channel'"
+
+        assert section_html =~ "x-bind:data-setting-inapplicable"
+        assert section_html =~ "x-bind:disabled"
+      end
+    end
+
+    test "saves include mode with a playlist on HTML create and edit", %{conn: conn} do
+      profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Form Channel",
+           channel_id: "UC_include_form_create",
+           playlist_id: "UC_include_form_create",
+           playlist_title: "Include Form Channel"
+         })}
+      end)
+
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      create_conn =
+        post(conn, ~p"/sources",
+          source: %{
+            source_type: :channel,
+            original_url: "https://www.youtube.com/channel/UC_include_form_create",
+            media_profile_id: profile.id,
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_create"]
+          }
+        )
+
+      assert %{id: id} = redirected_params(create_conn)
+      created = Sources.get_source!(id)
+      assert created.playlist_filter_mode == :include
+      assert created.excluded_playlist_ids == ["PLkeep_create"]
+
+      edit_html = conn |> recycle() |> get(~p"/sources/#{created}/edit") |> html_response(200)
+      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert edit_html =~ "Only videos in at least one of these playlists download automatically."
+
+      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+
+      update_conn =
+        conn
+        |> recycle()
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_update"]
+          }
+        )
+
+      assert redirected_to(update_conn) == ~p"/sources/#{channel}?#{[tab: "source"]}"
+      updated = Sources.get_source!(channel.id)
+      assert updated.playlist_filter_mode == :include
+      assert updated.excluded_playlist_ids == ["PLkeep_update"]
+    end
+
+    test "shows validation error for include with no playlist and keeps chosen mode on failed create and edit", %{
+      conn: conn
+    } do
+      profile = media_profile_fixture()
+
+      create_html =
+        conn
+        |> post(~p"/sources",
+          source: %{
+            source_type: :channel,
+            original_url: "https://www.youtube.com/@include_empty_channel",
+            media_profile_id: profile.id,
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: [""]
+          }
+        )
+        |> html_response(200)
+
+      assert create_html =~ "Choose at least one playlist, or switch back to excluding playlists."
+      assert create_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert create_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
+
+      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+
+      edit_html =
+        conn
+        |> recycle()
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: [""]
+          }
+        )
+        |> html_response(200)
+
+      assert edit_html =~ "Choose at least one playlist, or switch back to excluding playlists."
+      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert edit_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
+      assert Sources.get_source!(channel.id).playlist_filter_mode == :exclude
+    end
+
+    test "failed edit from another field keeps chosen include mode and selected playlists", %{conn: conn} do
+      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+
+      html =
+        conn
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_retry"],
+            retention_period_days: -1
+          }
+        )
+        |> html_response(200)
+
+      assert html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
+      assert html =~ "PLkeep_retry"
     end
   end
 

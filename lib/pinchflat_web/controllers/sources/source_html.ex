@@ -1140,7 +1140,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     <div
       role="group"
       aria-label={@aria_label}
-      class="inline-flex items-center gap-0.5 rounded-md border border-theme-outline p-0.5"
+      class="flex w-full flex-col items-stretch gap-0.5 rounded-md border border-theme-outline p-0.5 sm:inline-flex sm:w-auto sm:flex-row sm:items-center"
     >
       <button
         :for={{label, value} <- @options}
@@ -2137,6 +2137,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   def text_filter_operator_value(form) do
     if to_string(form[:text_filter_operator].value) == "and", do: "and", else: "or"
+  end
+
+  def playlist_filter_mode_value(form) do
+    if to_string(form[:playlist_filter_mode].value) == "include", do: "include", else: "exclude"
   end
 
   defp both_text_filters_apply?(source) do
