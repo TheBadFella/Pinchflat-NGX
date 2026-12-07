@@ -627,7 +627,7 @@ defmodule Pinchflat.YtDlp.CommandRunner do
   defp validate_candidate_runtime(candidate, qjs) do
     args = ["--ignore-config", "--no-js-runtimes", "--js-runtimes", "quickjs:#{qjs}"]
 
-    case run_quietly(candidate, args) do
+    case run_quietly(candidate, args, expected_exit_codes: [2]) do
       {:ok, _output} ->
         :ok
 
@@ -660,8 +660,8 @@ defmodule Pinchflat.YtDlp.CommandRunner do
     end
   end
 
-  defp run_quietly(command, args) do
-    case CliUtils.wrap_cmd(command, args, stderr_to_stdout: true) do
+  defp run_quietly(command, args, opts \\ []) do
+    case CliUtils.wrap_cmd(command, args, [stderr_to_stdout: true], opts) do
       {output, 0} -> {:ok, output}
       {output, status} -> {:error, {status, output}}
     end

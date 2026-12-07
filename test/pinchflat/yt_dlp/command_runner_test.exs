@@ -510,8 +510,16 @@ defmodule Pinchflat.YtDlp.CommandRunnerTest do
       File.cp!(source, executable)
       File.chmod!(executable, 0o755)
 
-      assert {:ok, _output} = Runner.update("stable")
+      log =
+        with_debug_logs(fn ->
+          capture_log(fn ->
+            assert {:ok, _output} = Runner.update("stable")
+          end)
+        end)
 
+      refute log =~ "[error]"
+      assert log =~ "[debug]"
+      assert log =~ "exited: 2"
       assert File.read!(executable) == File.read!(source)
       assert Path.wildcard(executable <> ".*") == []
     end
@@ -521,10 +529,16 @@ defmodule Pinchflat.YtDlp.CommandRunnerTest do
       File.cp!(source, executable)
       File.chmod!(executable, 0o755)
 
-      assert {:error, message} = Runner.update("stable")
+      log =
+        with_debug_logs(fn ->
+          capture_log(fn ->
+            assert {:error, message} = Runner.update("stable")
+            assert message =~ "Refusing to replace yt-dlp"
+            assert message =~ "no such option"
+          end)
+        end)
 
-      assert message =~ "Refusing to replace yt-dlp"
-      assert message =~ "no such option"
+      assert log =~ "no such option"
       assert File.read!(executable) == File.read!(source)
       assert Path.wildcard(executable <> ".*") == []
     end
