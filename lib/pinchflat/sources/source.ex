@@ -844,9 +844,18 @@ defmodule Pinchflat.Sources.Source do
         |> put_change(:excluded_playlist_ids, [])
         |> put_change(:playlist_filter_mode, :exclude)
       else
-        update_change(changeset, :excluded_playlist_ids, fn ids ->
-          ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
-        end)
+        changeset =
+          update_change(changeset, :excluded_playlist_ids, fn ids ->
+            ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
+          end)
+
+        # An empty include selection means no filter, which matches exclude mode with an empty list.
+        if get_field(changeset, :playlist_filter_mode) == :include and
+             get_field(changeset, :excluded_playlist_ids) == [] do
+          put_change(changeset, :playlist_filter_mode, :exclude)
+        else
+          changeset
+        end
       end
 
     if changed?(changeset, :excluded_playlist_ids) or changed?(changeset, :collection_id) or
@@ -858,24 +867,13 @@ defmodule Pinchflat.Sources.Source do
   end
 
   defp validate_playlist_exclusions(changeset) do
-    changeset =
-      changeset
-      |> validate_length(:excluded_playlist_ids, max: 100)
-      |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
-        if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
-          do: [],
-          else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
-      end)
-
-    if get_field(changeset, :playlist_filter_mode) == :include and get_field(changeset, :excluded_playlist_ids) == [] do
-      add_error(
-        changeset,
-        :excluded_playlist_ids,
-        "Choose at least one playlist, or switch back to excluding playlists."
-      )
-    else
-      changeset
-    end
+    changeset
+    |> validate_length(:excluded_playlist_ids, max: 100)
+    |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
+      if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
+        do: [],
+        else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
+    end)
   end
 
   defp validate_filter_regex(changeset, field) do

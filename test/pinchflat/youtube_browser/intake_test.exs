@@ -213,6 +213,34 @@ defmodule Pinchflat.YoutubeBrowser.IntakeTest do
       assert Repo.reload!(source).cookie_behaviour == :all_operations
       assert Repo.aggregate(from(s in Source, where: s.collection_id == ^video_id), :count, :id) == 1
     end
+
+    test "uses default_cookie_behaviour when omitted for video download and channel subscription, keeping explicit opts" do
+      assert {:ok, "when_needed"} = Pinchflat.Settings.set(default_cookie_behaviour: "when_needed")
+      profile = media_profile_fixture()
+
+      assert {:ok, :indexing} = Intake.download_video("vid_default_wn", profile.id)
+
+      assert Repo.get_by!(Source, collection_id: "vid_default_wn", media_profile_id: profile.id).cookie_behaviour ==
+               :when_needed
+
+      assert {:ok, :indexing} = Intake.download_video("vid_explicit_dis", profile.id, cookie_behaviour: :disabled)
+
+      assert Repo.get_by!(Source, collection_id: "vid_explicit_dis", media_profile_id: profile.id).cookie_behaviour ==
+               :disabled
+
+      assert {:ok, channel_default} =
+               Intake.subscribe_channel("UC_intake_default_01", profile.id, channel_title: "Chan Default")
+
+      assert channel_default.cookie_behaviour == :when_needed
+
+      assert {:ok, channel_explicit} =
+               Intake.subscribe_channel("UC_intake_explicit_01", profile.id,
+                 channel_title: "Chan Explicit",
+                 cookie_behaviour: :all_operations
+               )
+
+      assert channel_explicit.cookie_behaviour == :all_operations
+    end
   end
 
   describe "indexed intake titles" do

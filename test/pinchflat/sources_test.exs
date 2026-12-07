@@ -2051,4 +2051,33 @@ defmodule Pinchflat.SourcesTest do
       assert Sources.search_sources(" ") == []
     end
   end
+
+  describe "set_selected_sources_cookie_behaviour/2" do
+    test "updates valid sources and skips incompatible player clients with the first reason" do
+      first = source_fixture(%{custom_name: "Alpha", cookie_behaviour: :disabled})
+      second = source_fixture(%{custom_name: "Bravo", cookie_behaviour: :when_needed})
+
+      incompatible =
+        source_fixture(%{custom_name: "Android Chan", player_client: :android, cookie_behaviour: :disabled})
+
+      ids = Enum.map([first, second, incompatible], &to_string(&1.id))
+
+      assert {:ok, %{updated: 2, skipped: 1, first_error: {^incompatible, changeset}}} =
+               Sources.set_selected_sources_cookie_behaviour(ids, :all_operations)
+
+      assert "does not support account cookies; set Cookie Behaviour to Disabled" in errors_on(changeset).player_client
+      assert Repo.reload!(first).cookie_behaviour == :all_operations
+      assert Repo.reload!(second).cookie_behaviour == :all_operations
+      assert Repo.reload!(incompatible).cookie_behaviour == :disabled
+    end
+
+    test "rejects invalid cookie behaviour or invalid source selections" do
+      source = source_fixture()
+
+      assert {:error, :invalid_cookie_behaviour} =
+               Sources.set_selected_sources_cookie_behaviour(["#{source.id}"], "bogus")
+
+      assert {:error, :invalid_selection} = Sources.set_selected_sources_cookie_behaviour([], :when_needed)
+    end
+  end
 end

@@ -417,7 +417,7 @@ defmodule PinchflatWeb.Browse.BrowseLive do
 
       true ->
         socket = assign(socket, paste_downloading?: true, paste_error: nil)
-        opts = [cookie_behaviour: default_cookie_behaviour()] ++ intake_options(socket.assigns.paste_yt_dlp)
+        opts = [cookie_behaviour: Settings.default_cookie_behaviour()] ++ intake_options(socket.assigns.paste_yt_dlp)
 
         case YoutubeBrowser.download_video(video.id, profile_id, opts) do
           {:ok, outcome} ->
@@ -535,7 +535,7 @@ defmodule PinchflatWeb.Browse.BrowseLive do
       {:noreply, put_flash(socket, :error, "Please select a media profile first.")}
     else
       opts =
-        [cookie_behaviour: default_cookie_behaviour()] ++
+        [cookie_behaviour: Settings.default_cookie_behaviour()] ++
           if YtDlpOptionsHelpers.truthy?(params["from_detail"] || params["from-detail"]) do
             intake_options(socket.assigns.detail_yt_dlp)
           else
@@ -670,7 +670,10 @@ defmodule PinchflatWeb.Browse.BrowseLive do
        |> assign(:confirming_channel, nil)}
     else
       title = Map.get(params, "title") || "YouTube Channel #{channel_id}"
-      opts = [channel_title: title] ++ intake_options(socket.assigns.subscribe_yt_dlp)
+
+      opts =
+        [channel_title: title, cookie_behaviour: Settings.default_cookie_behaviour()] ++
+          intake_options(socket.assigns.subscribe_yt_dlp)
 
       case YoutubeBrowser.subscribe_channel(channel_id, profile_id, opts) do
         {:ok, _source} ->
@@ -1383,19 +1386,6 @@ defmodule PinchflatWeb.Browse.BrowseLive do
       String.trim(draft.yt_dlp_options) != "" -> {:present, draft.yt_dlp_options}
       draft.yt_dlp_options_edited? -> {:present, ""}
       true -> :absent
-    end
-  end
-
-  defp default_cookie_behaviour do
-    case Settings.get!(:default_cookie_behaviour) do
-      val when val in ["disabled", "when_needed", "all_operations"] ->
-        String.to_existing_atom(val)
-
-      val when val in [:disabled, :when_needed, :all_operations] ->
-        val
-
-      _ ->
-        :disabled
     end
   end
 

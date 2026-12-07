@@ -30,10 +30,12 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.SlowIndexing.SlowIndexingHelpers
   alias Pinchflat.FastIndexing.FastIndexingHelpers
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
+  alias Pinchflat.Settings
   alias Pinchflat.Settings.PendingMediaItemOptions
   alias Pinchflat.Settings.ScopedYtDlpOptions
 
   @selection_limit 500
+  @cookie_behaviours [:disabled, :when_needed, :all_operations]
 
   @automated_metadata_lock_fields %{
     custom_name: :custom_name_locked,
@@ -197,6 +199,52 @@ defmodule Pinchflat.Sources do
   def set_selected_sources_fast_index(ids, enabled) when is_boolean(enabled) do
     update_selected_collection_indexing(ids, %{fast_index: enabled})
   end
+
+  @doc """
+  Sets cookie behaviour for up to #{@selection_limit} selected sources through `update_source/2`.
+  Sources whose settings fail validation are skipped and counted, with the first error returned.
+
+  Returns {:ok, %{updated: integer(), skipped: integer(), first_error: {Source.t(), term()} | nil}} | {:error, term()}
+  """
+  def set_selected_sources_cookie_behaviour(ids, behaviour) do
+    case parse_cookie_behaviour(behaviour) do
+      {:ok, behaviour_atom} ->
+        Repo.transaction(fn ->
+          case get_selected_sources(ids, lock: true) do
+            {:ok, sources} ->
+              Enum.reduce(
+                sources,
+                %{updated: 0, skipped: 0, first_error: nil},
+                &set_cookie_behaviour(&1, &2, behaviour_atom)
+              )
+
+            {:error, reason} ->
+              Repo.rollback(reason)
+          end
+        end)
+
+      :error ->
+        {:error, :invalid_cookie_behaviour}
+    end
+  end
+
+  defp set_cookie_behaviour(source, acc, behaviour) do
+    case update_source(source, %{cookie_behaviour: behaviour}) do
+      {:ok, _updated} -> %{acc | updated: acc.updated + 1}
+      {:error, reason} -> %{acc | skipped: acc.skipped + 1, first_error: acc.first_error || {source, reason}}
+    end
+  end
+
+  defp parse_cookie_behaviour(behaviour) when behaviour in @cookie_behaviours, do: {:ok, behaviour}
+
+  defp parse_cookie_behaviour(behaviour) when is_binary(behaviour) do
+    case Enum.find(@cookie_behaviours, &(Atom.to_string(&1) == behaviour)) do
+      nil -> :error
+      atom -> {:ok, atom}
+    end
+  end
+
+  defp parse_cookie_behaviour(_), do: :error
 
   defp update_selected_collection_indexing(ids, attrs) do
     Repo.transaction(fn ->
@@ -1054,6 +1102,8 @@ defmodule Pinchflat.Sources do
   Returns {:ok, %Source{}} | {:error, %Ecto.Changeset{}}
   """
   def create_source(attrs, opts \\ []) do
+    attrs = put_default_cookie_behaviour(attrs)
+
     case change_source(%Source{}, attrs, :initial) do
       %Ecto.Changeset{valid?: true} ->
         %Source{}
@@ -1066,6 +1116,18 @@ defmodule Pinchflat.Sources do
         Repo.insert(changeset)
     end
   end
+
+  defp put_default_cookie_behaviour(attrs) when is_map(attrs) do
+    if Map.get(attrs, :cookie_behaviour) in [nil, ""] and
+         Map.get(attrs, "cookie_behaviour") in [nil, ""] do
+      key = if Enum.any?(Map.keys(attrs), &is_binary/1), do: "cookie_behaviour", else: :cookie_behaviour
+      Map.put(attrs, key, Settings.default_cookie_behaviour())
+    else
+      attrs
+    end
+  end
+
+  defp put_default_cookie_behaviour(attrs), do: attrs
 
   @doc """
   Enriches attrs for the New Source form using metadata from `original_url`.

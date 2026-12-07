@@ -603,6 +603,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "requires account cookies; select When Needed or All Operations"
     end
 
+    test "uses default cookie behaviour when omitted and keeps explicit values", %{
+      conn: conn,
+      create_attrs: create_attrs
+    } do
+      assert {:ok, "when_needed"} = Settings.set(default_cookie_behaviour: "when_needed")
+
+      expect(YtDlpRunnerMock, :run, 2, &runner_function_mock/5)
+
+      defaulted_conn = post(conn, ~p"/sources", source: create_attrs)
+      assert %{id: defaulted_id} = redirected_params(defaulted_conn)
+      assert Pinchflat.Sources.get_source!(defaulted_id).cookie_behaviour == :when_needed
+
+      explicit_attrs = Map.put(create_attrs, :cookie_behaviour, "disabled")
+      explicit_conn = post(conn, ~p"/sources", source: explicit_attrs)
+      assert %{id: explicit_id} = redirected_params(explicit_conn)
+      assert Pinchflat.Sources.get_source!(explicit_id).cookie_behaviour == :disabled
+    end
+
     test "redirects to onboarding when onboarding", %{conn: conn, create_attrs: create_attrs} do
       expect(YtDlpRunnerMock, :run, 1, &runner_function_mock/5)
 
@@ -2867,6 +2885,7 @@ defmodule PinchflatWeb.SourceControllerTest do
         assert html =~ "Download only selected playlists"
         assert html =~ "Videos in these playlists stay indexed but do not download automatically."
         assert html =~ "Only videos in at least one of these playlists download automatically."
+        assert html =~ "Leaving every playlist unticked downloads everything."
         assert html =~ ~s(data-setting-keywords="exclude skip include only channel playlists")
         assert html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="exclude"/
       end
@@ -2944,31 +2963,44 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert updated.excluded_playlist_ids == ["PLkeep_update"]
     end
 
-    test "shows validation error for include with no playlist and keeps chosen mode on failed create and edit", %{
+    test "saves include with no playlist as exclude with an empty list on HTML create and edit", %{
       conn: conn
     } do
       profile = media_profile_fixture()
 
-      create_html =
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Empty Channel",
+           channel_id: "UC_include_empty_channel",
+           playlist_id: "UC_include_empty_channel",
+           playlist_title: "Include Empty Channel"
+         })}
+      end)
+
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      create_conn =
         conn
         |> post(~p"/sources",
           source: %{
             source_type: :channel,
-            original_url: "https://www.youtube.com/@include_empty_channel",
+            original_url: "https://www.youtube.com/channel/UC_include_empty_channel",
             media_profile_id: profile.id,
             playlist_filter_mode: "include",
             excluded_playlist_ids: [""]
           }
         )
-        |> html_response(200)
 
-      assert create_html =~ "Choose at least one playlist, or switch back to excluding playlists."
-      assert create_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
-      assert create_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
+      assert %{id: id} = redirected_params(create_conn)
+      created = Sources.get_source!(id)
+      assert created.playlist_filter_mode == :exclude
+      assert created.excluded_playlist_ids == []
 
-      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+      channel =
+        source_fixture(collection_type: :channel, playlist_filter_mode: :include, excluded_playlist_ids: ["PLkeep"])
 
-      edit_html =
+      edit_conn =
         conn
         |> recycle()
         |> put(~p"/sources/#{channel}",
@@ -2977,12 +3009,15 @@ defmodule PinchflatWeb.SourceControllerTest do
             excluded_playlist_ids: [""]
           }
         )
-        |> html_response(200)
 
-      assert edit_html =~ "Choose at least one playlist, or switch back to excluding playlists."
-      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
-      assert edit_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
-      assert Sources.get_source!(channel.id).playlist_filter_mode == :exclude
+      assert redirected_to(edit_conn) == ~p"/sources/#{channel}?#{[tab: "source"]}"
+      updated = Sources.get_source!(channel.id)
+      assert updated.playlist_filter_mode == :exclude
+      assert updated.excluded_playlist_ids == []
+
+      edit_html = conn |> recycle() |> get(~p"/sources/#{channel}/edit") |> html_response(200)
+      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="exclude"/
+      assert edit_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")exclude(?:&quot;|")/
     end
 
     test "failed edit from another field keeps chosen include mode and selected playlists", %{conn: conn} do

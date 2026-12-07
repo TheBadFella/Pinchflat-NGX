@@ -7,6 +7,7 @@ defmodule PinchflatWeb.Sources.ImportLive do
 
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Repo
+  alias Pinchflat.Settings
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
 
@@ -193,7 +194,8 @@ defmodule PinchflatWeb.Sources.ImportLive do
         attrs = %{
           "original_url" => url,
           "media_profile_id" => profile_id,
-          "download_media" => socket.assigns.download_media
+          "download_media" => socket.assigns.download_media,
+          "cookie_behaviour" => Settings.default_cookie_behaviour()
         }
 
         socket
