@@ -10,6 +10,7 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
   alias PinchflatWeb.DiscoveryLive
 
   @channel_id "UC" <> String.duplicate("a", 22)
+  @second_channel_id "UC" <> String.duplicate("b", 22)
 
   test "renders Channel Discovery in the app shell", %{conn: conn} do
     html = conn |> get(~p"/discovery") |> html_response(200)
@@ -185,13 +186,51 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
   end
 
   test "explains empty results when Load more queues a scan that finds no new suggestions", %{conn: conn} do
-    suggestion_fixture()
+    first =
+      suggestion_fixture(%{
+        external_channel_id: @channel_id,
+        canonical_url: "https://www.youtube.com/channel/#{@channel_id}",
+        channel_name: "Channel One",
+        score: 10
+      })
+
+    second =
+      suggestion_fixture(%{
+        external_channel_id: @second_channel_id,
+        canonical_url: "https://www.youtube.com/channel/#{@second_channel_id}",
+        channel_name: "Channel Two",
+        score: 9
+      })
+
     {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
 
     view |> element("#discovery-load-more") |> render_click()
     assert has_element?(view, ~s(#discovery-load-more[disabled]))
 
-    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 0})
+    assert {:ok, %Suggestion{id: first_id}} =
+             Discovery.upsert_suggestion(%{
+               external_channel_id: first.external_channel_id,
+               canonical_url: first.canonical_url,
+               channel_name: "Channel One",
+               evidence: "Re-validated evidence",
+               score: 10,
+               state: :validated
+             })
+
+    assert {:ok, %Suggestion{id: second_id}} =
+             Discovery.upsert_suggestion(%{
+               external_channel_id: second.external_channel_id,
+               canonical_url: second.canonical_url,
+               channel_name: "Channel Two",
+               evidence: "Re-validated evidence",
+               score: 9,
+               state: :validated
+             })
+
+    assert first_id == first.id
+    assert second_id == second.id
+
+    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 2})
 
     assert has_element?(
              view,
@@ -200,6 +239,41 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
            )
 
     refute has_element?(view, ~s(#discovery-load-more[disabled]))
+
+    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 0})
+    assert has_element?(view, "#discovery-status", "Scan completed. No eligible new suggestions were found.")
+  end
+
+  test "shows the scan count notice when Load more finds a new validated suggestion", %{conn: conn} do
+    first =
+      suggestion_fixture(%{
+        external_channel_id: @channel_id,
+        canonical_url: "https://www.youtube.com/channel/#{@channel_id}",
+        channel_name: "Channel One",
+        score: 10
+      })
+
+    {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
+
+    view |> element("#discovery-load-more") |> render_click()
+    assert has_element?(view, ~s(#discovery-load-more[disabled]))
+
+    new_suggestion =
+      suggestion_fixture(%{
+        external_channel_id: @second_channel_id,
+        canonical_url: "https://www.youtube.com/channel/#{@second_channel_id}",
+        channel_name: "New Channel",
+        score: 9
+      })
+
+    assert :ok = Discovery.broadcast_completion(%{status: :completed, inserted_count: 2})
+
+    assert has_element?(view, "#discovery-status", "Scan completed. 2 suggestions are available from this scan.")
+    assert has_element?(view, "#discovery-suggestion-#{first.external_channel_id}")
+    assert has_element?(view, "#discovery-suggestion-#{new_suggestion.external_channel_id}", "New Channel")
+
+    refute render(view) =~
+             "No new channels found. Discovery reads your sources' descriptions and featured channels, so adding sources gives it more to work with."
   end
 
   test "uses the normal empty scan notice when Scan now finds no new suggestions", %{conn: conn} do
