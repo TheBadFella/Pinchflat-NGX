@@ -1,9 +1,13 @@
 defmodule Pinchflat.Discovery.ValidatorTest do
   use ExUnit.Case, async: true
 
+  import Mox
+
   alias Pinchflat.Discovery.Candidate
   alias Pinchflat.Discovery.Normalizer
   alias Pinchflat.Discovery.Validator
+
+  setup :verify_on_exit!
 
   @channel_id "UC" <> String.duplicate("a", 22)
 
@@ -51,6 +55,24 @@ defmodule Pinchflat.Discovery.ValidatorTest do
 
     assert {:error, :malformed} =
              Validator.normalize_validated_candidate(original, %{channel_id: different_id, channel_name: "Other"})
+  end
+
+  test "passes expected_exit_codes: [1] to yt-dlp for expected missing handle lookups" do
+    candidate = candidate("missing_handle")
+
+    expect(YtDlpRunnerMock, :run, fn url, :channel_discovery_validate, _command_opts, _template, addl_opts ->
+      assert url == "https://www.youtube.com/@missing_handle"
+      assert Keyword.get(addl_opts, :use_cookies) == false
+      assert Keyword.get(addl_opts, :skip_sleep_interval) == true
+      assert 1 in Keyword.get(addl_opts, :expected_exit_codes, [])
+
+      {:error, "ERROR: [youtube:tab] @missing_handle: Unable to download API page: HTTP Error 404", 1}
+    end)
+
+    result = Validator.validate([candidate])
+
+    assert result.validated == []
+    assert [%{candidate: ^candidate, reason: :missing}] = result.rejected
   end
 
   defp candidate(handle) do

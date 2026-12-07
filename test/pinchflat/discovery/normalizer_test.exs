@@ -51,4 +51,25 @@ defmodule Pinchflat.Discovery.NormalizerTest do
   test "does not treat email-like text as a handle mention" do
     assert Normalizer.normalize("contact person@example.com for details") == []
   end
+
+  test "enforces YouTube handle rules for mentions and channel URLs" do
+    assert Normalizer.normalize("@.name @ab @_x1") == []
+
+    assert Normalizer.normalize(
+             "https://www.youtube.com/@.name https://www.youtube.com/@ab https://www.youtube.com/@_x1"
+           ) == []
+
+    assert Enum.map(Normalizer.normalize("@abc @a.b-c_d"), & &1.key) == [
+             "handle:abc",
+             "handle:a.b-c_d"
+           ]
+
+    assert Enum.map(
+             Normalizer.normalize("https://www.youtube.com/@abc https://www.youtube.com/@a.b-c_d"),
+             & &1.key
+           ) == [
+             "handle:abc",
+             "handle:a.b-c_d"
+           ]
+  end
 end
