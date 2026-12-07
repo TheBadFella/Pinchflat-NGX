@@ -802,10 +802,10 @@
             </div>
 
             <p class="my-2 text-sm text-theme-on-surface-muted">
-              <span x-text="playlistFilterMode === 'include' ? 'Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped.' : 'Videos in these playlists stay indexed but do not download automatically.'">
+              <span x-text="playlistFilterMode === 'include' ? 'Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists.' : 'Videos in these playlists stay indexed but do not download automatically.'">
                 {if playlist_filter_mode_value(f) == "include",
                   do:
-                    "Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped.",
+                    "Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists.",
                   else: "Videos in these playlists stay indexed but do not download automatically."}
               </span>
               Membership updates on a full index.
