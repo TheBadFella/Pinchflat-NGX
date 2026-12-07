@@ -382,12 +382,13 @@
               />
               <.error :for={error <- f[:index_cutoff_date].errors}>{translate_error(error)}</.error>
               <.help>
-                Stop indexing a channel when it reaches videos whose publication date is before this cutoff date. This
-                saves time on channels with a large back catalog, and Fast Indexing skips videos published before this
-                cutoff date too. A full index of a channel with few videos can still stop slightly late, so use the
-                Download Cutoff Date to block downloads strictly, and set this date a few days <em>before</em>
-                the Download Cutoff Date for safety. It only applies to YouTube channels and is ignored for playlists.
-                Leave blank to index everything.
+                Stop indexing a channel when it reaches videos whose publication date is before this date, and don't
+                download videos published before it automatically, including ones already in the list. This saves time
+                on channels with a large back catalog. Unlike the Download Cutoff Date, it never deletes files you
+                already have. A video published before this date shows under Excluded as Indexing cutoff; use
+                <strong>Force Download</strong>
+                on it to download it anyway. It only applies to YouTube channels and
+                is ignored for playlists. Leave blank to index everything.
               </.help>
             </div>
             <p x-cloak x-show="looksLikePlaylist" class="mt-1 text-sm text-theme-warning">

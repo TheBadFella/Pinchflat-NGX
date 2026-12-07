@@ -167,6 +167,29 @@ defmodule Pinchflat.Media.MediaQuery do
     end
   end
 
+  @doc """
+  Allows items on or after a channel source's Indexing Cutoff Date, and every item
+  on other sources or sources without one. Matches `Source.before_index_cutoff?/2`.
+
+  Used only for download eligibility. It must never feed cleanup or retention:
+  setting an Indexing Cutoff Date does not delete files.
+  """
+  def upload_date_after_index_cutoff do
+    if Pinchflat.Database.postgres?() do
+      dynamic(
+        [mi, source],
+        source.collection_type != :channel or is_nil(source.index_cutoff_date) or
+          fragment("?::date >= ?", mi.uploaded_at, source.index_cutoff_date)
+      )
+    else
+      dynamic(
+        [mi, source],
+        source.collection_type != :channel or is_nil(source.index_cutoff_date) or
+          fragment("date(?) >= ?", mi.uploaded_at, source.index_cutoff_date)
+      )
+    end
+  end
+
   def format_matching_profile_preference do
     dynamic(
       [mi, source, media_profile],
@@ -475,6 +498,7 @@ defmodule Pinchflat.Media.MediaQuery do
         not (^download_prevented()) and
         ^AvailabilityPolicy.query_condition() and
         ^upload_date_after_source_cutoff(today) and
+        ^upload_date_after_index_cutoff() and
         ^format_matching_profile_preference() and
         ^matches_source_text_filters() and
         ^meets_min_and_max_duration() and
@@ -587,6 +611,7 @@ defmodule Pinchflat.Media.MediaQuery do
         CASE
           WHEN NOT COALESCE(?, FALSE) THEN 'Availability'
           WHEN NOT COALESCE(?, FALSE) THEN 'Download cutoff'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Indexing cutoff'
           WHEN NOT COALESCE(?, FALSE) THEN 'Shorts or livestream setting'
           WHEN NOT COALESCE(?, FALSE) THEN
             CASE
@@ -608,6 +633,7 @@ defmodule Pinchflat.Media.MediaQuery do
         """,
         ^AvailabilityPolicy.query_condition(),
         ^upload_date_after_source_cutoff(),
+        ^upload_date_after_index_cutoff(),
         ^format_matching_profile_preference(),
         ^matches_source_text_filters(),
         source.description_filter_regex,
