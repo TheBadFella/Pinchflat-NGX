@@ -13,10 +13,11 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.MediaWatch
   alias Pinchflat.Tasks
   alias Pinchflat.Tasks.Task
-  alias Pinchflat.Sources.Source
-  alias Pinchflat.Sources.DirectoryMove
   alias Pinchflat.Sources.CustomPoster
+  alias Pinchflat.Sources.DirectoryMove
+  alias Pinchflat.Sources.PlaylistFiles
   alias Pinchflat.Sources.SavedTitleFilter
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.SourceDeletionWorker
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Profiles.MediaProfile
@@ -38,6 +39,20 @@ defmodule Pinchflat.Sources do
     custom_name: :custom_name_locked,
     description: :description_locked
   }
+
+  @playlist_file_sync_fields ~w(
+    playlist_files
+    excluded_playlist_ids
+    download_subdirectory
+    output_path_template_override
+    output_path_template_shorts_override
+    media_profile_id
+    custom_name
+    collection_name
+    collection_id
+    collection_type
+    playlist_subfolders
+  )a
 
   @doc """
   Pauses downloads for up to #{@selection_limit} available sources without disabling monitoring
@@ -1146,9 +1161,10 @@ defmodule Pinchflat.Sources do
     result =
       with false <- Enum.any?(items, &(MediaWatch.watched?(&1.id) or Media.pending_first_artifact?(&1))),
            existing_paths = existing_media_paths(items, delete_files),
+           playlist_directory = if(delete_files, do: PlaylistFiles.directory_for(source, existing_paths)),
            :ok <- delete_source_items(items, delete_files) do
         Tasks.delete_tasks_for(source)
-        if delete_files, do: delete_source_files(source)
+        if delete_files, do: delete_source_files(source, playlist_directory)
         delete_internal_metadata_files(source)
 
         case Repo.delete(source) do
@@ -1304,13 +1320,15 @@ defmodule Pinchflat.Sources do
     end
   end
 
-  defp delete_source_files(source) do
+  defp delete_source_files(source, playlist_directory) do
     mapped_struct = Map.from_struct(source)
 
     Source.filepath_attributes()
     |> Enum.map(fn field -> mapped_struct[field] end)
     |> Enum.filter(&is_binary/1)
     |> Enum.each(&FilesystemUtils.delete_file_and_remove_empty_directories/1)
+
+    PlaylistFiles.delete_marked_files(source, playlist_directory)
   end
 
   defp delete_internal_metadata_files(source) do
@@ -1766,7 +1784,8 @@ defmodule Pinchflat.Sources do
     results = [
       maybe_handle_media_tasks(changeset, source),
       maybe_run_indexing_task(changeset, source),
-      maybe_run_metadata_storage_task(changeset, source)
+      maybe_run_metadata_storage_task(changeset, source),
+      maybe_sync_playlist_files(changeset, source)
     ]
 
     warnings =
@@ -1811,6 +1830,13 @@ defmodule Pinchflat.Sources do
       {:error, reason} ->
         ScopedYtDlpOptions.restore(:source, changeset.data.id, prior, payload)
         {:error, directory_move_error(changeset, reason)}
+
+      {:ok, %Source{} = source} ->
+        if Keyword.get(opts, :run_post_commit_tasks, true) do
+          maybe_sync_playlist_files(changeset, source)
+        end
+
+        {:ok, source}
 
       result ->
         result
@@ -2179,6 +2205,19 @@ defmodule Pinchflat.Sources do
 
     :ok
   end
+
+  defp maybe_sync_playlist_files(
+         %{data: %{__meta__: %{state: :loaded}}, changes: changes},
+         %Source{collection_type: :channel} = source
+       ) do
+    if Enum.any?(@playlist_file_sync_fields, &Map.has_key?(changes, &1)) do
+      _ = PlaylistFiles.sync(source)
+    end
+
+    :ok
+  end
+
+  defp maybe_sync_playlist_files(_changeset, _source), do: :ok
 
   defp maybe_apply_automated_metadata_locks(source, attrs, opts) do
     if Keyword.get(opts, :automated_metadata_refresh, false) do
