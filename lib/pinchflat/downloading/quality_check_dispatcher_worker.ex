@@ -1,7 +1,8 @@
 defmodule Pinchflat.Downloading.QualityCheckDispatcherWorker do
   @moduledoc """
-  Hourly cron worker that dispatches one-time quality checks for freshly
-  downloaded media items whose profile has `quality_check_delay_hours` enabled.
+  Cron worker that runs every 10 minutes and dispatches one-time quality checks
+  for freshly downloaded media items whose profile has
+  `quality_check_delay_minutes` enabled.
   """
 
   use Oban.Worker,

@@ -181,6 +181,24 @@ defmodule Pinchflat.ProfilesTest do
       assert errors_on(changeset)[:video_codec_preference]
     end
 
+    test "validates quality_check_delay_minutes within 0..2880" do
+      media_profile = media_profile_fixture()
+
+      for valid <- [0, 40, 2880, nil] do
+        assert {:ok, updated} =
+                 Profiles.update_media_profile(media_profile, %{quality_check_delay_minutes: valid})
+
+        assert updated.quality_check_delay_minutes == valid
+      end
+
+      for invalid <- [-1, 2881] do
+        assert {:error, changeset} =
+                 Profiles.update_media_profile(media_profile, %{quality_check_delay_minutes: invalid})
+
+        assert errors_on(changeset)[:quality_check_delay_minutes]
+      end
+    end
+
     test "updating with invalid data returns error changeset" do
       media_profile = media_profile_fixture()
 

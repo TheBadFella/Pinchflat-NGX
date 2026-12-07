@@ -19,7 +19,7 @@ defmodule Pinchflat.Downloading.QualityCheckTest do
     Pinchflat.Settings.set(video_codec_preference: "")
     Pinchflat.Settings.set(audio_codec_preference: "")
 
-    profile = media_profile_fixture(%{preferred_resolution: :"2160p", quality_check_delay_hours: 12})
+    profile = media_profile_fixture(%{preferred_resolution: :"2160p", quality_check_delay_minutes: 30})
     source = source_fixture(%{media_profile_id: profile.id})
 
     {:ok, profile: profile, source: source}
@@ -27,7 +27,7 @@ defmodule Pinchflat.Downloading.QualityCheckTest do
 
   describe "QualityUpgradeCheck.check/1" do
     test "returns :skipped for an audio-only profile" do
-      profile = media_profile_fixture(%{preferred_resolution: :audio, quality_check_delay_hours: 12})
+      profile = media_profile_fixture(%{preferred_resolution: :audio, quality_check_delay_minutes: 30})
       source = source_fixture(%{media_profile_id: profile.id})
       item = due_item(source, %{video_height: 360})
 
@@ -122,18 +122,24 @@ defmodule Pinchflat.Downloading.QualityCheckTest do
   end
 
   describe "QualityCheckDispatcherWorker" do
+    test "runs every 10 minutes in the runtime Oban cron config" do
+      plugins = Application.get_env(:pinchflat, Oban)[:plugins]
+      assert {Oban.Plugins.Cron, [crontab: crontab]} = Enum.find(plugins, &match?({Oban.Plugins.Cron, _}, &1))
+      assert {"*/10 * * * *", QualityCheckDispatcherWorker} in crontab
+    end
+
     test "enqueues only due items, at most 50, ordered oldest download first", %{source: source} do
       _not_due =
         due_item(source, %{
-          uploaded_at: now_minus(2 * 60, :minutes),
-          media_downloaded_at: now_minus(60, :minutes)
+          uploaded_at: now_minus(40, :minutes),
+          media_downloaded_at: now_minus(20, :minutes)
         })
 
       items =
         for i <- 1..52 do
           due_item(source, %{
-            uploaded_at: now_minus((100 - i) * 60, :minutes),
-            media_downloaded_at: now_minus((100 - i) * 60, :minutes)
+            uploaded_at: now_minus(130 - i, :minutes),
+            media_downloaded_at: now_minus(130 - i, :minutes)
           })
         end
 
@@ -241,8 +247,8 @@ defmodule Pinchflat.Downloading.QualityCheckTest do
   defp due_item(source, attrs) do
     defaults = %{
       source_id: source.id,
-      uploaded_at: now_minus(14 * 60, :minutes),
-      media_downloaded_at: now_minus(13 * 60, :minutes),
+      uploaded_at: now_minus(45, :minutes),
+      media_downloaded_at: now_minus(35, :minutes),
       media_filepath: "/tmp/test/media/#{Ecto.UUID.generate()}.mp4",
       quality_checked_at: nil
     }
