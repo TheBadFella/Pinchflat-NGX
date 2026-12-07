@@ -1336,6 +1336,9 @@ defmodule Pinchflat.Pages.HistoryTableLive do
           @item.source
         )}.
       </p>
+      <p :if={@item.exclusion_reason == "Indexing cutoff" && @item.uploaded_at} class="text-theme-on-surface-muted">
+        Publication date {DateTime.to_date(@item.uploaded_at)} falls before the Indexing Cutoff Date {@item.source.index_cutoff_date}.
+      </p>
     </div>
     """
   end
