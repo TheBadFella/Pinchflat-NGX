@@ -43,6 +43,7 @@ defmodule Pinchflat.Sources do
   @playlist_file_sync_fields ~w(
     playlist_files
     excluded_playlist_ids
+    playlist_filter_mode
     download_subdirectory
     output_path_template_override
     output_path_template_shorts_override

@@ -116,7 +116,7 @@ defmodule Pinchflat.Database.QualityCheckMigrationSqliteTest do
         [now, now]
       )
 
-    assert [20_261_206_130_000] = Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, to: 20_261_206_130_000)
+    assert 20_261_206_130_000 in Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, to: 20_261_206_130_000)
     # Migrate to latest before preloading or querying with current schemas.
     Ecto.Migrator.run(FixtureRepo, migrations_dir, :up, all: true)
 

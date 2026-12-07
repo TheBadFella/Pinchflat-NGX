@@ -1255,6 +1255,95 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_pending_media_items_for/1 when filtering by playlist mode" do
+    alias Pinchflat.Sources.PlaylistMembership
+
+    defp insert_membership!(source, media_id, playlist_id, position \\ 0) do
+      Repo.insert!(%PlaylistMembership{
+        source_id: source.id,
+        media_id: media_id,
+        playlist_id: playlist_id,
+        playlist_title: playlist_id,
+        position: position,
+        entry_index: 0
+      })
+    end
+
+    test "include mode downloads only videos in a selected playlist and skips unselected or playlistless videos" do
+      source =
+        source_fixture(%{excluded_playlist_ids: ["PLkeep"], playlist_filter_mode: :include})
+        |> Ecto.Changeset.change(playlist_exclusions_synced: true)
+        |> Repo.update!()
+
+      included = media_item_fixture(%{source_id: source.id, media_id: "included", media_filepath: nil})
+      both = media_item_fixture(%{source_id: source.id, media_id: "both", media_filepath: nil})
+      other_playlist = media_item_fixture(%{source_id: source.id, media_id: "other", media_filepath: nil})
+      _no_playlist = media_item_fixture(%{source_id: source.id, media_id: "none", media_filepath: nil})
+
+      insert_membership!(source, included.media_id, "PLkeep")
+      insert_membership!(source, both.media_id, "PLother", 0)
+      insert_membership!(source, both.media_id, "PLkeep", 1)
+      insert_membership!(source, other_playlist.media_id, "PLother")
+
+      assert Media.list_pending_media_items_for(source) == [included, both]
+
+      reasons =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where(^MediaQuery.for_source(source))
+        |> select([mi], %{media_id: mi.media_id})
+        |> select_merge(^%{exclusion_reason: MediaQuery.exclusion_reason()})
+        |> Repo.all()
+        |> Map.new(&{&1.media_id, &1.exclusion_reason})
+
+      assert reasons["other"] == "Not in selected playlists"
+      assert reasons["none"] == "Not in selected playlists"
+    end
+
+    test "exclude mode skips videos in a selected playlist and keeps unselected or playlistless videos" do
+      source =
+        source_fixture(%{excluded_playlist_ids: ["PLskip"], playlist_filter_mode: :exclude})
+        |> Ecto.Changeset.change(playlist_exclusions_synced: true)
+        |> Repo.update!()
+
+      skipped = media_item_fixture(%{source_id: source.id, media_id: "skipped", media_filepath: nil})
+      other_playlist = media_item_fixture(%{source_id: source.id, media_id: "other", media_filepath: nil})
+      no_playlist = media_item_fixture(%{source_id: source.id, media_id: "none", media_filepath: nil})
+
+      insert_membership!(source, skipped.media_id, "PLskip")
+      insert_membership!(source, other_playlist.media_id, "PLother")
+
+      assert Media.list_pending_media_items_for(source) == [other_playlist, no_playlist]
+
+      reason =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where([mi], mi.id == ^skipped.id)
+        |> select([mi], ^MediaQuery.exclusion_reason())
+        |> Repo.one!()
+
+      assert reason == "Excluded playlist"
+    end
+
+    test "holds downloads while playlist_exclusions_synced is false in include mode" do
+      source = source_fixture(%{excluded_playlist_ids: ["PLkeep"], playlist_filter_mode: :include})
+      included = media_item_fixture(%{source_id: source.id, media_id: "included", media_filepath: nil})
+      insert_membership!(source, included.media_id, "PLkeep")
+
+      refute source.playlist_exclusions_synced
+      assert Media.list_pending_media_items_for(source) == []
+
+      reason =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where([mi], mi.id == ^included.id)
+        |> select([mi], ^MediaQuery.exclusion_reason())
+        |> Repo.one!()
+
+      assert reason == "Selected playlists awaiting full index"
+    end
+  end
+
   describe "reconcile_availability_policy/2" do
     test "keeps a legacy prevented item blocked when provenance is unavailable" do
       source = source_fixture()

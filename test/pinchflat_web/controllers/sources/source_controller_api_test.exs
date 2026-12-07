@@ -491,6 +491,109 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
     end
   end
 
+  describe "playlist_filter_mode over JSON API" do
+    test "creates a channel source in include mode and returns playlist_filter_mode", %{conn: conn} do
+      media_profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Channel",
+           channel_id: "UC_include_channel",
+           playlist_id: "UC_include_channel",
+           playlist_title: "Include Channel - videos"
+         })}
+      end)
+
+      attrs = %{
+        "source" => %{
+          "original_url" => "https://www.youtube.com/channel/UC_include_channel",
+          "media_profile_id" => media_profile.id,
+          "custom_name" => "Include Channel",
+          "playlist_filter_mode" => "include",
+          "excluded_playlist_ids" => ["PLone"]
+        },
+        "_format" => "json"
+      }
+
+      response = conn |> post("/sources", attrs) |> json_response(201)
+      assert response["playlist_filter_mode"] == "include"
+      assert response["excluded_playlist_ids"] == ["PLone"]
+
+      show = conn |> recycle() |> get("/sources/#{response["id"]}?_format=json") |> json_response(200)
+      assert show["playlist_filter_mode"] == "include"
+      assert show["excluded_playlist_ids"] == ["PLone"]
+    end
+
+    test "rejects include mode without any selected playlist", %{conn: conn} do
+      source = source_fixture()
+
+      response =
+        conn
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => []},
+          "_format" => "json"
+        })
+        |> json_response(422)
+
+      assert response["errors"]["excluded_playlist_ids"] == [
+               "Choose at least one playlist, or switch back to excluding playlists."
+             ]
+
+      assert Sources.get_source!(source.id).playlist_filter_mode == :exclude
+    end
+
+    test "updates playlist_filter_mode between exclude and include", %{conn: conn} do
+      source = source_fixture()
+
+      updated =
+        conn
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => ["PLkeep"]},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert updated["playlist_filter_mode"] == "include"
+      assert updated["excluded_playlist_ids"] == ["PLkeep"]
+
+      reverted =
+        conn
+        |> recycle()
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "exclude", "excluded_playlist_ids" => ["PLkeep"]},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert reverted["playlist_filter_mode"] == "exclude"
+      assert Sources.get_source!(source.id).playlist_filter_mode == :exclude
+    end
+
+    test "forces playlist sources to exclude mode with an empty list", %{conn: conn} do
+      media_profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok, source_details_return_fixture(%{playlist_id: "PLonly", playlist_title: "Only playlist"})}
+      end)
+
+      attrs = %{
+        "source" => %{
+          "original_url" => "https://www.youtube.com/playlist?list=PLonly",
+          "media_profile_id" => media_profile.id,
+          "custom_name" => "Playlist Source",
+          "playlist_filter_mode" => "include",
+          "excluded_playlist_ids" => ["PLonly"]
+        },
+        "_format" => "json"
+      }
+
+      response = conn |> post("/sources", attrs) |> json_response(201)
+      assert response["playlist_filter_mode"] == "exclude"
+      assert response["excluded_playlist_ids"] == []
+    end
+  end
+
   describe "delete/2 JSON API" do
     test "a protected source returns JSON conflict without scheduling deletion", %{conn: conn} do
       profile = media_profile_fixture() |> Ecto.Changeset.change(watch_window_days: 14) |> Repo.update!()

@@ -167,7 +167,8 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   defp maybe_refresh_playlist_memberships(%Source{collection_type: :channel} = source)
-       when source.playlist_subfolders or source.playlist_files or source.excluded_playlist_ids != [] do
+       when source.playlist_subfolders or source.playlist_files or source.excluded_playlist_ids != [] or
+              source.playlist_filter_mode == :include do
     case PlaylistMemberships.refresh(source) do
       {:ok, count} ->
         Logger.info("Recorded #{count} playlist memberships for source #{source.id}")

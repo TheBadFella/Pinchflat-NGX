@@ -97,7 +97,8 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   def marker(%Source{id: id}), do: "#PINCHFLAT-NGX-SOURCE:#{id}"
 
   defp playlists(source, downloaded) do
-    excluded = MapSet.new(source.excluded_playlist_ids || [])
+    selected = MapSet.new(source.excluded_playlist_ids || [])
+    include_only? = source.playlist_filter_mode == :include
 
     from(m in PlaylistMembership,
       join: mi in MediaItem,
@@ -108,7 +109,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     )
     |> Repo.all()
     |> Enum.filter(fn {playlist_id, _title, path, _item_title, _duration} ->
-      not MapSet.member?(excluded, playlist_id) and MapSet.member?(downloaded, path)
+      MapSet.member?(selected, playlist_id) == include_only? and MapSet.member?(downloaded, path)
     end)
     |> Enum.chunk_by(&elem(&1, 0))
     |> uniquely_named()

@@ -722,12 +722,14 @@
             class="mt-5"
             x-cloak
             x-show="collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)"
+            x-bind:data-setting-inapplicable="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)) ? 'true' : false"
             data-setting
-            data-setting-keywords="exclude skip channel playlists"
+            data-setting-keywords="exclude skip include only channel playlists"
             x-effect="resetPlaylists(sourceUrl.trim())"
             x-data={"""
             {
-              selectedPlaylists: #{Phoenix.json_library().encode!(f[:excluded_playlist_ids].value || [])},
+              playlistFilterMode: #{Phoenix.json_library().encode!(playlist_filter_mode_value(f))},
+              selectedPlaylists: #{Phoenix.json_library().encode!(Enum.reject(f[:excluded_playlist_ids].value || [], &(&1 in [nil, ""])))},
               channelPlaylists: [],
               playlistUrl: #{Phoenix.json_library().encode!(f[:original_url].value || "")},
               playlistMessage: '',
@@ -779,11 +781,38 @@
             }
             """}
           >
-            <p class="text-sm font-medium text-theme-on-surface">Exclude channel playlists</p>
+            <p class="text-sm font-medium text-theme-on-surface">Channel playlists</p>
+
+            <div class="mt-2">
+              <input
+                type="hidden"
+                name={f[:playlist_filter_mode].name}
+                value={playlist_filter_mode_value(f)}
+                x-bind:value="playlistFilterMode"
+                x-bind:disabled="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist))"
+              />
+              <.segmented_control
+                model="playlistFilterMode"
+                aria_label="Channel playlists mode"
+                options={[
+                  {"Skip selected playlists", "'exclude'"},
+                  {"Download only selected playlists", "'include'"}
+                ]}
+              />
+            </div>
 
             <p class="my-2 text-sm text-theme-on-surface-muted">
-              Skip automatic downloads for videos in the selected playlists. Membership updates on a full index.
-              Fast indexing can download a new video before it appears in a playlist. Existing files are kept.
+              <span x-text="playlistFilterMode === 'include' ? 'Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists.' : 'Videos in these playlists stay indexed but do not download automatically.'">
+                {if playlist_filter_mode_value(f) == "include",
+                  do:
+                    "Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists.",
+                  else: "Videos in these playlists stay indexed but do not download automatically."}
+              </span>
+              Membership updates on a full index.
+              <span x-show="playlistFilterMode !== 'include'">
+                Fast indexing can download a new video before it appears in a playlist.
+              </span>
+              Existing files are kept.
             </p>
 
             <.button
@@ -798,7 +827,7 @@
             <p class="mt-2 text-sm text-theme-on-surface-muted" role="status" x-text="playlistMessage"></p>
 
             <fieldset
-              aria-label="Playlists to exclude"
+              aria-label="Channel playlists"
               x-bind:disabled="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist))"
               class="mt-2 max-h-72 min-w-0 overflow-y-auto"
             >
@@ -812,11 +841,12 @@
                     x-bind:value="playlist.id"
                     x-bind:checked="selectedPlaylists.includes(playlist.id)"
                     x-on:change="togglePlaylist(playlist.id, $event.target.checked)"
-                  /> <span class="break-all" x-text="playlist.title"></span>
+                  /> <span class="min-w-0 [overflow-wrap:anywhere]" x-text="playlist.title"></span>
                 </label>
               </template>
             </fieldset>
 
+            <.error :for={error <- f[:playlist_filter_mode].errors}>{translate_error(error)}</.error>
             <.error :for={error <- f[:excluded_playlist_ids].errors}>{translate_error(error)}</.error>
           </section>
         </section>

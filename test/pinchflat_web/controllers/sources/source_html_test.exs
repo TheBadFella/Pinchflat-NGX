@@ -161,6 +161,22 @@ defmodule PinchflatWeb.Sources.SourceHTMLTest do
       refute flags["Filters"]
       assert flags["Storage"]
     end
+
+    test "labels selected playlists according to playlist_filter_mode" do
+      include_source =
+        source_fixture(%{playlist_filter_mode: :include, excluded_playlist_ids: ["PLone"]})
+        |> Repo.preload(:media_profile)
+
+      exclude_source =
+        source_fixture(%{playlist_filter_mode: :exclude, excluded_playlist_ids: ["PLtwo"]})
+        |> Repo.preload(:media_profile)
+
+      include_filters = Enum.find(SourceHTML.info_groups(include_source), &(&1.title == "Filters"))
+      exclude_filters = Enum.find(SourceHTML.info_groups(exclude_source), &(&1.title == "Filters"))
+
+      assert Enum.find(include_filters.fields, &(&1.label == "Only these playlists")).value == "PLone"
+      assert Enum.find(exclude_filters.fields, &(&1.label == "Excluded playlists")).value == "PLtwo"
+    end
   end
 
   describe "time_until_label/2" do

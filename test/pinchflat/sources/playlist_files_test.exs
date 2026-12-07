@@ -267,6 +267,24 @@ defmodule Pinchflat.Sources.PlaylistFilesTest do
   end
 
   @tag :tmp_dir
+  test "include mode writes files only for the selected playlists", %{tmp_dir: dir, source: source} do
+    downloaded(source, dir, "a.mp4", %{media_id: "a", title: "Alpha"})
+    membership(source, "a", "PLkeep", "Keep", 0, 0)
+    membership(source, "a", "PLother", "Other", 1, 0)
+    assert {:ok, 2} = PlaylistFiles.sync(source)
+
+    assert {:ok, updated} =
+             Sources.update_source(source, %{playlist_filter_mode: :include, excluded_playlist_ids: ["PLkeep"]})
+
+    assert File.exists?(Path.join(dir, "Keep.m3u"))
+    refute File.exists?(Path.join(dir, "Other.m3u"))
+
+    assert {:ok, _} = Sources.update_source(updated, %{playlist_filter_mode: :exclude})
+    refute File.exists?(Path.join(dir, "Keep.m3u"))
+    assert File.exists?(Path.join(dir, "Other.m3u"))
+  end
+
+  @tag :tmp_dir
   test "saving a source does not block on playlist file I/O errors", %{tmp_dir: dir, source: source} do
     downloaded(source, dir, "a.mp4", %{media_id: "a", title: "Alpha"})
     membership(source, "a", "PLlong", String.duplicate("a", 253), 0, 0)
