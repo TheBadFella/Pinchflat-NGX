@@ -143,7 +143,6 @@ defmodule Pinchflat.OtherSites do
   end
 
   defp normalize_site_arg(nil), do: {:ok, nil}
-  defp normalize_site_arg(false), do: {:ok, nil}
 
   defp normalize_site_arg(site) when is_binary(site) do
     normalized = site |> String.trim() |> String.downcase()

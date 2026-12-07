@@ -42,7 +42,7 @@ defmodule PinchflatWeb.CommandPaletteLive do
       detail: "Experimental",
       icon: "hero-arrow-down-tray",
       path: "/other_websites",
-      keywords: "other websites download url yt-dlp experimental"
+      keywords: "other websites download url yt-dlp experimental cookies site"
     },
     %{
       name: "Media Profiles",

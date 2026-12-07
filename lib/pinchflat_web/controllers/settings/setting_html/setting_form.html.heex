@@ -484,6 +484,20 @@
   <div id="settings-default-cookie-behaviour" data-setting data-setting-label="Default Cookie Behavior for New Sources">
     {live_render(@conn, Pinchflat.Settings.DefaultCookieBehaviourLive, id: "default-cookie-behaviour-live")}
   </div>
+  <div
+    id="settings-other-site-cookies"
+    data-setting
+    data-setting-label="Other Websites cookies"
+    data-setting-keywords="other websites site cookies cookies.txt"
+    class="mt-6 border-t border-theme-outline/60 pt-4 text-sm text-theme-on-surface-muted"
+  >
+    <p>
+      Cookies here are for YouTube sources and global settings. Upload cookies for other sites per site on <.link
+        href={~p"/other_websites"}
+        class="font-medium text-theme-primary underline hover:opacity-85"
+      >Other Websites</.link>.
+    </p>
+  </div>
 </section>
 
 <section
