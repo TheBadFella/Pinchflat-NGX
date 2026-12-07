@@ -12,6 +12,7 @@ defmodule Pinchflat.YoutubeBrowser.Intake do
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Repo
+  alias Pinchflat.Settings
   alias Pinchflat.Settings.PendingMediaItemOptions
   alias Pinchflat.Settings.ScopedYtDlpOptions
   alias Pinchflat.Settings.YtDlpConfigFile
@@ -596,21 +597,23 @@ defmodule Pinchflat.YoutubeBrowser.Intake do
     options_source_key = {__MODULE__, :channel_options_source_id}
     Process.delete(options_source_key)
 
-    source_attrs = %{
-      collection_type: :channel,
-      source_type: :channel,
-      collection_id: channel_id,
-      collection_name: channel_name,
-      custom_name: channel_name,
-      original_url: "https://www.youtube.com/channel/#{channel_id}",
-      media_profile_id: profile_id,
-      download_media: download_media,
-      index_frequency_minutes: index_frequency_minutes,
-      download_cutoff_date: download_cutoff_date,
-      download_cutoff_days: download_cutoff_days,
-      fast_index: false,
-      enabled: true
-    }
+    source_attrs =
+      %{
+        collection_type: :channel,
+        source_type: :channel,
+        collection_id: channel_id,
+        collection_name: channel_name,
+        custom_name: channel_name,
+        original_url: "https://www.youtube.com/channel/#{channel_id}",
+        media_profile_id: profile_id,
+        download_media: download_media,
+        index_frequency_minutes: index_frequency_minutes,
+        download_cutoff_date: download_cutoff_date,
+        download_cutoff_days: download_cutoff_days,
+        fast_index: false,
+        enabled: true
+      }
+      |> maybe_put_cookie_behaviour(opts)
 
     changeset =
       %Source{}
@@ -772,10 +775,14 @@ defmodule Pinchflat.YoutubeBrowser.Intake do
   end
 
   defp maybe_put_cookie_behaviour(attrs, opts) do
-    case option(opts, :cookie_behaviour, nil) do
-      nil -> attrs
-      behaviour -> Map.put(attrs, :cookie_behaviour, behaviour)
-    end
+    behaviour =
+      case option(opts, :cookie_behaviour, nil) do
+        nil -> Settings.default_cookie_behaviour()
+        "" -> Settings.default_cookie_behaviour()
+        explicit -> explicit
+      end
+
+    Map.put(attrs, :cookie_behaviour, behaviour)
   end
 
   defp option(opts, key, default) when is_map(opts) do

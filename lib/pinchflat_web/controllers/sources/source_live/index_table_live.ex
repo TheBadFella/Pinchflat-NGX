@@ -906,6 +906,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
       else: {:noreply, socket}
   end
 
+  def handle_event("bulk_cookie_behaviour", %{"cookie_behaviour" => behaviour}, socket) do
+    allowed = Enum.map(SourceHTML.friendly_cookie_behaviours(), fn {_label, value} -> to_string(value) end)
+
+    if behaviour in allowed,
+      do: bulk_click(socket, {:cookie_behaviour, behaviour}),
+      else: {:noreply, socket}
+  end
+
   def handle_event("bulk_job", %{"action" => name}, socket) do
     case {List.keyfind(bulk_jobs(), name, 0), socket.assigns.job_running} do
       {{_name, job, _label}, nil} -> bulk_click(socket, {:job, job})
@@ -1190,6 +1198,35 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
     respond_to_bulk_indexing(socket, result, :fast_index, label)
   end
 
+  defp run_bulk_action(socket, {:cookie_behaviour, behaviour}, ids) do
+    case Sources.set_selected_sources_cookie_behaviour(ids, behaviour) do
+      {:ok, %{updated: updated, skipped: 0}} ->
+        Process.send_after(self(), {:clear_done, :cookie_behaviour}, @bulk_done_ms)
+        notice = {:success, "Updated #{updated} #{source_noun(updated)}."}
+        {:noreply, socket |> assign(:done_action, :cookie_behaviour) |> set_sources() |> put_notice(notice)}
+
+      {:ok, %{updated: updated, skipped: skipped, first_error: first_error}} ->
+        reason = first_error |> format_bulk_error() |> String.trim_trailing(".")
+        message = "Updated #{updated} #{source_noun(updated)}, skipped #{skipped}: #{reason}."
+
+        socket =
+          if updated > 0 do
+            Process.send_after(self(), {:clear_done, :cookie_behaviour}, @bulk_done_ms)
+            socket |> assign(:done_action, :cookie_behaviour) |> set_sources() |> put_notice({:success, message})
+          else
+            put_notice(socket, {:error, message})
+          end
+
+        {:noreply, socket}
+
+      {:error, _reason} ->
+        notice =
+          {:error, "Nothing changed. Refresh and select up to #{Sources.selection_limit()} available sources."}
+
+        {:noreply, put_notice(socket, notice)}
+    end
+  end
+
   defp run_bulk_action(socket, action, ids) do
     result =
       case action do
@@ -1213,6 +1250,22 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
         {:noreply, put_notice(socket, notice)}
     end
   end
+
+  defp source_noun(1), do: "source"
+  defp source_noun(_count), do: "sources"
+
+  defp format_bulk_error({source, %Ecto.Changeset{} = changeset}) do
+    reason =
+      changeset.errors
+      |> Enum.map_join("; ", fn {field, error} ->
+        "#{Phoenix.Naming.humanize(field)} #{PinchflatWeb.CoreComponents.translate_error(error)}"
+      end)
+
+    "#{source.custom_name}: #{reason}"
+  end
+
+  defp format_bulk_error({source, reason}), do: "#{source.custom_name}: #{inspect(reason)}"
+  defp format_bulk_error(nil), do: "validation failed"
 
   defp respond_to_bulk_indexing(socket, result, action, label) do
     case result do

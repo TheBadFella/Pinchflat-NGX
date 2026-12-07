@@ -157,7 +157,10 @@ defmodule PinchflatWeb.Sources.SourceController do
     default_profile_id =
       Profiles.default_media_profile_id(profiles) || if(profile = List.first(profiles), do: profile.id, else: nil)
 
-    default_source = %Source{cookie_behaviour: default_cookie_behaviour(), media_profile_id: default_profile_id}
+    default_source = %Source{
+      cookie_behaviour: Settings.default_cookie_behaviour(),
+      media_profile_id: default_profile_id
+    }
 
     # This lets me preload the settings from another source for more efficient creation
     %Source{} =
@@ -174,7 +177,7 @@ defmodule PinchflatWeb.Sources.SourceController do
     prefill_attrs =
       params
       |> prefill_source_attrs()
-      |> Sources.enrich_new_source_attrs_from_url(cookie_behaviour: default_cookie_behaviour())
+      |> Sources.enrich_new_source_attrs_from_url(cookie_behaviour: Settings.default_cookie_behaviour())
 
     render(
       conn,
@@ -1244,10 +1247,6 @@ defmodule PinchflatWeb.Sources.SourceController do
     |> where([mp], is_nil(mp.marked_for_deletion_at))
     |> order_by(asc: :name)
     |> Repo.all()
-  end
-
-  defp default_cookie_behaviour do
-    String.to_existing_atom(Settings.get!(:default_cookie_behaviour))
   end
 
   defp get_onboarding_layout do
