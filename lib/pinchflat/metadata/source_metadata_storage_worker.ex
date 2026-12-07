@@ -304,8 +304,10 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
       [output: DownloadOptionBuilder.build_output_path_for(source)] ++
         DownloadOptionBuilder.build_youtube_options_for(source)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(source, :metadata)]
-    details_result = MediaCollection.get_source_details(source.original_url, runner_opts, addl_opts)
+    details_result =
+      Sources.with_cookie_options(source, :metadata, fn addl_opts ->
+        MediaCollection.get_source_details(source.original_url, runner_opts, addl_opts)
+      end)
 
     case maybe_ignore_unavailable_source_metadata(source, details_result) do
       {:ok, %{filepath: filepath}} when is_binary(filepath) ->
@@ -343,7 +345,6 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
     tmp_output_path = "#{tmp_directory()}/#{StringUtils.random_string(16)}/source_image.%(ext)S"
     base_opts = [convert_thumbnails: "jpg", output: tmp_output_path]
     base_opts = if source.collection_type == :video, do: [:no_playlist | base_opts], else: base_opts
-    should_use_cookies = Sources.use_cookies?(source, :metadata)
 
     opts =
       if source.collection_type == :channel do
@@ -354,7 +355,9 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
 
     opts = opts ++ DownloadOptionBuilder.build_youtube_options_for(source)
 
-    MediaCollection.get_source_metadata(source.original_url, opts, use_cookies: should_use_cookies)
+    Sources.with_cookie_options(source, :metadata, fn addl_opts ->
+      MediaCollection.get_source_metadata(source.original_url, opts, addl_opts)
+    end)
   end
 
   defp source_name_from_metadata(source, metadata) do

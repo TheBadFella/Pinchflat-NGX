@@ -10,6 +10,7 @@ defmodule Pinchflat.Sources.Source do
   alias __MODULE__
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Metadata.SourceMetadata
+  alias Pinchflat.OtherSites.SiteCookies
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Repo
   alias Pinchflat.Tasks.Task
@@ -59,6 +60,7 @@ defmodule Pinchflat.Sources.Source do
     index_frequency_minutes
     fast_index
     cookie_behaviour
+    cookie_site
     player_client
     player_client_fallbacks
     selection_mode
@@ -242,6 +244,7 @@ defmodule Pinchflat.Sources.Source do
     field :index_frequency_minutes, :integer, default: 60 * 24
     field :fast_index, :boolean, default: false
     field :cookie_behaviour, Ecto.Enum, values: [:disabled, :when_needed, :all_operations], default: :disabled
+    field :cookie_site, :string
     field :player_client, Ecto.Enum, values: @player_client_values
     field :player_client_fallbacks, {:array, :string}, default: []
     field :selection_mode, Ecto.Enum, values: [:all, :manual], default: :all
@@ -451,6 +454,7 @@ defmodule Pinchflat.Sources.Source do
     |> validate_required([:text_filter_operator, :playlist_filter_mode])
     |> validate_original_url()
     |> validate_other_site_url()
+    |> normalize_and_validate_cookie_site()
     |> validate_filter_regex(:title_filter_regex)
     |> validate_filter_regex(:description_filter_regex)
     |> normalize_episode_number_regex()
@@ -728,6 +732,38 @@ defmodule Pinchflat.Sources.Source do
       )
     else
       changeset
+    end
+  end
+
+  defp normalize_and_validate_cookie_site(changeset) do
+    if other_site_changeset?(changeset) do
+      changeset
+      |> update_change(:cookie_site, fn
+        value when is_binary(value) ->
+          case value |> String.trim() |> String.downcase() do
+            "" -> nil
+            normalized -> normalized
+          end
+
+        value ->
+          value
+      end)
+      |> validate_change(:cookie_site, fn :cookie_site, site ->
+        if SiteCookies.valid_site?(site) do
+          []
+        else
+          [cookie_site: "must be a valid hostname"]
+        end
+      end)
+    else
+      if get_field(changeset, :cookie_site), do: put_change(changeset, :cookie_site, nil), else: changeset
+    end
+  end
+
+  defp other_site_changeset?(changeset) do
+    case get_field(changeset, :collection_id) do
+      "yt-dlp:" <> _ -> true
+      _ -> false
     end
   end
 

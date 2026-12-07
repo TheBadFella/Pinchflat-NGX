@@ -207,9 +207,9 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
         DownloadOptionBuilder.build_quality_options_for(media_item.source) ++
         DownloadOptionBuilder.build_youtube_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(media_item.source, :metadata)]
-
-    case YtDlpMedia.get_media_attributes(media_item.original_url, command_opts, addl_opts) do
+    case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
+           YtDlpMedia.get_media_attributes(media_item.original_url, command_opts, addl_opts)
+         end) do
       {:ok, %YtDlpMedia{predicted_media_filepath: filepath}} when is_binary(filepath) ->
         {:ok, Path.rootname(filepath) <> Path.extname(media_item.media_filepath)}
 

@@ -46,7 +46,7 @@ defmodule Pinchflat.YtDlp.MediaCollection do
 
     runner_opts =
       [output_filepath: output_filepath, use_cookies: use_cookies] ++
-        Keyword.take(addl_opts, [:expected_exit_codes])
+        Keyword.take(addl_opts, [:expected_exit_codes, :cookies_filepath])
 
     action = :get_media_attributes_for_collection
 

@@ -575,12 +575,43 @@ defmodule Pinchflat.Sources do
 
   Returns boolean()
   """
+  def use_cookies?(%Source{cookie_site: site}, _operation) when is_binary(site) and site != "", do: false
+
   def use_cookies?(source, operation) when operation in [:indexing, :downloading, :metadata, :error_recovery] do
     case source.cookie_behaviour do
       :disabled -> false
       :all_operations -> true
       :when_needed -> operation in [:indexing, :error_recovery]
     end
+  end
+
+  @doc """
+  Resolves yt-dlp runner cookie options for `source` and `operation`, invoking
+  `fun` with those options merged into `:base_opts`.
+
+  When `source.cookie_site` is set, an isolated snapshot of that site's cookie
+  file is passed as `:cookies_filepath` with `use_cookies: false`. Otherwise
+  `use_cookies` is resolved from `use_cookies?/2`.
+  """
+  def with_cookie_options(source, operation, opts \\ [], fun)
+
+  def with_cookie_options(%Source{cookie_site: site}, _operation, opts, fun)
+      when is_binary(site) and site != "" and is_function(fun, 1) do
+    base_opts = Keyword.get(opts, :base_opts, [])
+
+    if Keyword.get(opts, :cookie_compatible?, true) do
+      Pinchflat.OtherSites.SiteCookies.with_runner_options(site, base_opts, fun)
+    else
+      fun.(Keyword.merge(base_opts, use_cookies: false))
+    end
+  end
+
+  def with_cookie_options(source, operation, opts, fun) when is_function(fun, 1) do
+    base_opts = Keyword.get(opts, :base_opts, [])
+    force_use_cookies = Keyword.get(opts, :force_use_cookies, false)
+    cookie_compatible? = Keyword.get(opts, :cookie_compatible?, true)
+    should_use = (force_use_cookies || use_cookies?(source, operation)) && cookie_compatible?
+    fun.(Keyword.merge(base_opts, use_cookies: should_use))
   end
 
   @doc """

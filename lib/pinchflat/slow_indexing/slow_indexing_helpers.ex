@@ -112,11 +112,18 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       base_indexing_options(source) ++
         build_download_archive_options(source, was_forced, :all) ++ build_index_cutoff_options(source, :all)
 
-    runner_opts = [raw_metadata: true, use_cookies: Sources.use_cookies?(source, :indexing), expected_exit_codes: [1]]
-    result = MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
+    result =
+      Sources.with_cookie_options(
+        source,
+        :indexing,
+        [base_opts: [raw_metadata: true, expected_exit_codes: [1]]],
+        fn runner_opts ->
+          MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
+        end
+      )
 
     with {:ok, metadata} <-
-           handle_removed_source(source, check_video_placeholder(source, result, command_opts, runner_opts)) do
+           handle_removed_source(source, check_video_placeholder(source, result, command_opts)) do
       persist_single_video_index(source, metadata, command_opts)
     end
   end
@@ -137,18 +144,21 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   # With --ignore-no-formats-error, yt-dlp can return a placeholder and hide the
   # removal error. Check again only for that response, keeping the existing
   # indexing behavior for temporary failures and access restrictions.
-  defp check_video_placeholder(source, {:ok, [%{"title" => "youtube video #" <> _}]} = result, command_opts, opts) do
+  defp check_video_placeholder(source, {:ok, [%{"title" => "youtube video #" <> _}]} = result, command_opts) do
     checked =
-      MediaCollection.get_media_attributes_for_collection(
-        source.original_url,
-        command_opts,
-        Keyword.put(opts, :strict_availability, true)
+      Sources.with_cookie_options(
+        source,
+        :indexing,
+        [base_opts: [raw_metadata: true, expected_exit_codes: [1], strict_availability: true]],
+        fn runner_opts ->
+          MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
+        end
       )
 
     if SourceRemoval.removal_message(checked), do: checked, else: result
   end
 
-  defp check_video_placeholder(_source, result, _command_opts, _opts), do: result
+  defp check_video_placeholder(_source, result, _command_opts), do: result
 
   # When YouTube says the content is gone, the source is turned off and
   # `:source_removed` is returned. Any other failure raises as before, so the
@@ -289,7 +299,6 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   # for a sufficiently long time.
   defp setup_file_watcher_and_kickoff_indexing(source, opts, translated_titles) do
     was_forced = Keyword.get(opts, :was_forced, false)
-    should_use_cookies = Sources.use_cookies?(source, :indexing)
 
     base_command_opts = base_indexing_options(source) |> Enum.reject(&match?({:output, _}, &1))
 
@@ -307,7 +316,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
             build_download_archive_options(source, was_forced, content_type) ++
             build_index_cutoff_options(source, content_type)
 
-        run_indexing_command(source, url, content_type, command_opts, should_use_cookies, translated_titles)
+        run_indexing_command(source, url, content_type, command_opts, translated_titles)
       end)
 
     {successes, errors} = Enum.split_with(results, &match?({:ok, _}, &1))
@@ -338,7 +347,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       build_dateafter_options(source)
   end
 
-  defp run_indexing_command(source, url, content_type, command_opts, should_use_cookies, translated_titles) do
+  defp run_indexing_command(source, url, content_type, command_opts, translated_titles) do
     {:ok, pid} = FileFollowerServer.start_link()
 
     handler = fn filepath ->
@@ -348,15 +357,17 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     # Exit code 1 is declared as expected so the runner logs it at debug instead
     # of error — failures are logged here instead, where we can tell a channel
     # legitimately missing a shorts/streams tab apart from a real error.
-    runner_opts = [
+    base_runner_opts = [
       source: source,
       content_type: content_type,
       file_listener_handler: handler,
-      use_cookies: should_use_cookies,
       expected_exit_codes: [1]
     ]
 
-    result = MediaCollection.get_media_attributes_for_collection(url, command_opts, runner_opts)
+    result =
+      Sources.with_cookie_options(source, :indexing, [base_opts: base_runner_opts], fn runner_opts ->
+        MediaCollection.get_media_attributes_for_collection(url, command_opts, runner_opts)
+      end)
 
     # Finish streaming writes before the caller persists the corrected final predictions.
     monitor = Process.monitor(pid)

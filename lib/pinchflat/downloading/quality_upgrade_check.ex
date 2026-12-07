@@ -146,10 +146,11 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
         DownloadOptionBuilder.build_quality_options_for(media_item) ++
         DownloadOptionBuilder.build_config_file_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(source, :downloading)]
-
     with :ok <- QualityOptionBuilder.preflight(source.media_profile),
-         {:ok, output} <- runner().run(media_item.original_url, :check_formats, command_opts, template, addl_opts),
+         {:ok, output} <-
+           Sources.with_cookie_options(source, :downloading, fn addl_opts ->
+             runner().run(media_item.original_url, :check_formats, command_opts, template, addl_opts)
+           end),
          {:ok, %{"formats" => formats} = info} when is_list(formats) <- Phoenix.json_library().decode(output) do
       {:ok, info}
     else
