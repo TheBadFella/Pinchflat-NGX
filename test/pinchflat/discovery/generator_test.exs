@@ -57,6 +57,19 @@ defmodule Pinchflat.Discovery.GeneratorTest do
       assert {:ok, candidates} = MentionGenerator.generate(sources: sources, max_sources: 2, max_candidates: 1)
       assert length(candidates) == 1
     end
+
+    test "orders database sources randomly instead of ascending by ID" do
+      {sql, params} = Pinchflat.Repo.to_sql(:all, MentionGenerator.sources_query(1))
+
+      assert sql =~ ~r/ORDER BY RANDOM\(\)/i
+      refute sql =~ ~r/ORDER BY .*"id"/i
+      assert params == [1]
+
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @first_channel"})
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @second_channel"})
+
+      assert {:ok, [_candidate]} = MentionGenerator.generate(max_sources: 1)
+    end
   end
 
   describe "FeaturedGenerator" do

@@ -202,6 +202,32 @@ defmodule Pinchflat.Reconciliation.PlanApplierTest do
       statuses = plan |> list_rows() |> Enum.map(& &1.status) |> Enum.sort()
       assert statuses == [:done, :failed]
     end
+
+    test "records an exited parallel group as failed and continues applying remaining groups" do
+      original_concurrency = Application.get_env(:pinchflat, :reconcile_backfill_concurrency)
+      Application.put_env(:pinchflat, :reconcile_backfill_concurrency, 2)
+      on_exit(fn -> Application.put_env(:pinchflat, :reconcile_backfill_concurrency, original_concurrency) end)
+
+      first = downloaded_media_item()
+      second = media_item_with_attachments(%{source_id: first.source_id})
+      plan = ready_plan(first.source_id)
+      target = new_target_path()
+
+      create_row(plan, first, :backfill, "subtitles", to_path: Path.rootname(new_target_path()) <> ".en.srt")
+      create_row(plan, second, :move, "media", from_path: second.media_filepath, to_path: target)
+
+      expect(YtDlpRunnerMock, :run, fn _url, :download_subtitles, _opts, _ot, _addl ->
+        exit(:group_crash)
+      end)
+
+      assert {:ok, applied} = PlanApplier.apply_plan(plan)
+
+      assert applied.status == :applied
+      assert applied.error_count == 1
+      assert File.exists?(target)
+      assert [%{status: :failed, detail: detail}, %{status: :done}] = list_rows(plan)
+      assert detail =~ ":group_crash"
+    end
   end
 
   describe "apply_plan/1 (re-downloads)" do

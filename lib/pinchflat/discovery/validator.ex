@@ -189,7 +189,7 @@ defmodule Pinchflat.Discovery.Validator do
 
     command_opts = [:flat_playlist, :skip_download, :no_warnings, playlist_items: 0]
     output_template = "playlist:%(.{_type,id,title,channel,channel_id,uploader})j"
-    addl_opts = [use_cookies: false, skip_sleep_interval: true]
+    addl_opts = [use_cookies: false, skip_sleep_interval: true, expected_exit_codes: [1]]
 
     case runner.run(candidate.canonical_url, :channel_discovery_validate, command_opts, output_template, addl_opts) do
       {:ok, output} when is_binary(output) and byte_size(output) <= max_output_bytes ->

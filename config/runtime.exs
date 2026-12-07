@@ -272,7 +272,7 @@ cron_jobs = [
   {System.get_env("RETENTION_CRON", "0 1 * * *"), Pinchflat.Downloading.MediaRetentionWorker,
    timezone: System.get_env("RETENTION_TIMEZONE", "Etc/UTC")},
   {"0 2 * * *", Pinchflat.Downloading.MediaQualityUpgradeWorker},
-  {"20 * * * *", Pinchflat.Downloading.QualityCheckDispatcherWorker},
+  {"*/10 * * * *", Pinchflat.Downloading.QualityCheckDispatcherWorker},
   # Discovery is opt-in in the database. The worker cancels this cheap
   # scheduled job while disabled, so a setting change does not require a
   # runtime config reload or a scheduler restart.

@@ -70,15 +70,58 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   # apply runs inside the Ecto SQL sandbox in tests, and a spawned process
   # wouldn't share the sandbox connection. SQLite serializes writes regardless.
   defp apply_groups(groups, fun) do
+    group_list = Map.to_list(groups)
+
     case backfill_concurrency() do
       1 ->
-        Enum.each(groups, fun)
+        Enum.each(group_list, fn {media_item_id, item_rows} = group ->
+          try do
+            fun.(group)
+          rescue
+            exception ->
+              handle_group_failure(media_item_id, item_rows, {exception, __STACKTRACE__})
+          catch
+            :throw, value ->
+              handle_group_failure(media_item_id, item_rows, {{:nocatch, value}, __STACKTRACE__})
+
+            :exit, reason ->
+              handle_group_failure(media_item_id, item_rows, reason)
+          end
+        end)
 
       max ->
-        groups
-        |> Task.async_stream(fun, max_concurrency: max, timeout: :infinity, ordered: false)
-        |> Stream.run()
+        stream =
+          Task.Supervisor.async_stream_nolink(
+            Pinchflat.Reconciliation.TaskSupervisor,
+            group_list,
+            fun,
+            max_concurrency: max,
+            ordered: true,
+            timeout: :timer.minutes(10),
+            on_timeout: :kill_task
+          )
+
+        group_list
+        |> Enum.zip(stream)
+        |> Enum.each(fn
+          {_group, {:ok, _result}} ->
+            :ok
+
+          {{media_item_id, item_rows}, {:exit, reason}} ->
+            handle_group_failure(media_item_id, item_rows, reason)
+        end)
     end
+  end
+
+  defp handle_group_failure(media_item_id, item_rows, reason) do
+    detail = Reconciliation.format_exit_reason(reason)
+    Logger.error("Reconcile apply task failed for media item ##{media_item_id}: #{detail}")
+
+    row_ids = Enum.map(item_rows, & &1.id)
+    now = DateTime.utc_now(:second)
+
+    from(rpi in ReconcilePlanItem, where: rpi.id in ^row_ids and rpi.status == :planned)
+    |> Repo.update_all(set: [status: :failed, detail: "Apply task failed: #{detail}", updated_at: now])
   end
 
   defp backfill_concurrency do

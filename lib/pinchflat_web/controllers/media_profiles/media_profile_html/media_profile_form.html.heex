@@ -398,12 +398,12 @@
 
           <div data-setting data-setting-keywords="quality upgrade better version 4k processing">
             <.input
-              field={f[:quality_check_delay_hours]}
+              field={f[:quality_check_delay_minutes]}
               type="number"
-              label="Check for a better version after (hours)"
+              label="Check for a better version after (minutes)"
               min="0"
-              max="720"
-              help="Once per video, this many hours after it downloads, ask yt-dlp whether a higher resolution within this profile's preferred resolution, or a preferred codec at the same resolution, is now available, and replace the file only then. Only videos downloaded within two days of publication are checked, and videos downloaded before this option existed are not. Leave blank to turn it off."
+              max="2880"
+              help="Once per video, this many minutes after it downloads, ask yt-dlp whether a higher resolution within this profile's preferred resolution, or a preferred codec at the same resolution, is now available, and replace the file only then. Checks run every 10 minutes. 30 to 60 minutes covers most videos; long 4K or 8K uploads can take YouTube several hours to finish processing. Only videos downloaded within two days of publication are checked, and videos downloaded before this option existed are not. Leave blank to turn it off."
             />
           </div>
         </section>

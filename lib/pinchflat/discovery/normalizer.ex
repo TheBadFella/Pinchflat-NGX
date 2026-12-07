@@ -8,10 +8,10 @@ defmodule Pinchflat.Discovery.Normalizer do
   """
 
   @channel_id_regex ~r/^UC[A-Za-z0-9_-]{22}$/
-  @handle_regex ~r/^[A-Za-z0-9._-]{2,30}$/
+  @handle_regex ~r/^[A-Za-z0-9][A-Za-z0-9._-]{2,29}$/
   @youtube_url_regex ~r{https?://(?:www\.|m\.)?(?:youtube\.com|youtu\.be)/[^\s<>"']+}i
   @channel_id_token_regex ~r/\bUC[A-Za-z0-9_-]{20,}\b/
-  @handle_token_regex ~r/(?:^|[^A-Za-z0-9_])(@[A-Za-z0-9._-]{2,30})/
+  @handle_token_regex ~r/(?:^|[^A-Za-z0-9_])(@[A-Za-z0-9][A-Za-z0-9._-]{2,29})/
   @channel_suffixes ~w(featured videos shorts streams live)
   @reserved_custom_paths ~w(
     about channel channels community c clip embed feed featured live membership

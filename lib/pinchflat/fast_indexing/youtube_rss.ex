@@ -39,17 +39,10 @@ defmodule Pinchflat.FastIndexing.YoutubeRss do
 
     case http_client().get(rss_url_for_source(source)) do
       {:ok, response} ->
-        response = to_string(response)
-        media_id_regex = ~r/<yt:videoId>(.*?)<\/yt:videoId>/
-
-        # Don't get on me about using regex to search XML.
-        # The content is known, well-formed, and simple.
         media_ids =
-          media_id_regex
-          |> Regex.scan(response)
-          |> Enum.map(fn [_, id] -> String.trim(id) end)
-          |> Enum.filter(&(String.length(&1) > 0))
-          |> Enum.uniq()
+          response
+          |> to_string()
+          |> parse_media_ids(source)
 
         Logger.debug("Media ids fetched from RSS: #{inspect(media_ids)}")
 
@@ -57,6 +50,41 @@ defmodule Pinchflat.FastIndexing.YoutubeRss do
 
       {:error, _reason} ->
         {:error, "Failed to fetch RSS feed"}
+    end
+  end
+
+  # Don't get on me about using regex to search XML.
+  # The content is known, well-formed, and simple.
+  defp parse_media_ids(response, source) do
+    items =
+      case Regex.scan(~r/<entry\b[^>]*>(.*?)<\/entry>/s, response) do
+        [] ->
+          # Bare <yt:videoId> fragments (used in simple test fixtures) have no <entry> wrapper.
+          ~r/<yt:videoId>(.*?)<\/yt:videoId>/s
+          |> Regex.scan(response)
+          |> Enum.map(fn [_, id] -> {id, nil} end)
+
+        entries ->
+          Enum.map(entries, fn [_, entry_xml] ->
+            id = first_tag_value(entry_xml, ~r/<yt:videoId>(.*?)<\/yt:videoId>/s)
+            published = first_tag_value(entry_xml, ~r/<published>(.*?)<\/published>/s)
+            {id, published}
+          end)
+      end
+
+    items
+    |> Enum.reject(fn {id, published} ->
+      is_nil(id) or Source.before_index_cutoff?(source, published)
+    end)
+    |> Enum.map(fn {id, _published} -> String.trim(id) end)
+    |> Enum.filter(&(String.length(&1) > 0))
+    |> Enum.uniq()
+  end
+
+  defp first_tag_value(xml, regex) do
+    case Regex.run(regex, xml) do
+      [_, value] -> String.trim(value)
+      _ -> nil
     end
   end
 

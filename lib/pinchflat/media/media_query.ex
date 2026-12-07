@@ -653,10 +653,10 @@ defmodule Pinchflat.Media.MediaQuery do
         dynamic(
           [mi, source, media_profile],
           fragment(
-            "COALESCE(?, 0) > 0 AND ? <= NOW() - (? * INTERVAL '1 hour') AND ?::date <= ?::date + ?::integer",
-            media_profile.quality_check_delay_hours,
+            "COALESCE(?, 0) > 0 AND ? <= NOW() - (? * INTERVAL '1 minute') AND ?::date <= ?::date + ?::integer",
+            media_profile.quality_check_delay_minutes,
             mi.media_downloaded_at,
-            media_profile.quality_check_delay_hours,
+            media_profile.quality_check_delay_minutes,
             mi.media_downloaded_at,
             mi.uploaded_at,
             ^@quality_check_freshness_days
@@ -666,10 +666,10 @@ defmodule Pinchflat.Media.MediaQuery do
         dynamic(
           [mi, source, media_profile],
           fragment(
-            "IFNULL(?, 0) > 0 AND DATETIME(?) <= DATETIME('now', '-' || ? || ' hour') AND DATE(?) <= DATE(?, '+' || ? || ' day')",
-            media_profile.quality_check_delay_hours,
+            "IFNULL(?, 0) > 0 AND DATETIME(?) <= DATETIME('now', '-' || ? || ' minute') AND DATE(?) <= DATE(?, '+' || ? || ' day')",
+            media_profile.quality_check_delay_minutes,
             mi.media_downloaded_at,
-            media_profile.quality_check_delay_hours,
+            media_profile.quality_check_delay_minutes,
             mi.media_downloaded_at,
             mi.uploaded_at,
             ^@quality_check_freshness_days

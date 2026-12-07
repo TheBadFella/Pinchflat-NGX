@@ -337,29 +337,31 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
     test "edit page renders both help texts and search keywords", %{conn: conn, media_profile: media_profile} do
       html = conn |> get(~p"/media_profiles/#{media_profile}/edit") |> html_response(200)
 
-      assert html =~ "Check for a better version after (hours)"
-      assert html =~ ~s(name="media_profile[quality_check_delay_hours]")
+      assert html =~ "Check for a better version after (minutes)"
+      assert html =~ ~s(name="media_profile[quality_check_delay_minutes]")
+      assert html =~ ~s(max="2880")
       assert html =~ ~s(data-setting-keywords="quality upgrade better version 4k processing")
       assert html =~ "Use it to refresh SponsorBlock segments."
+      assert html =~ "Checks run every 10 minutes. 30 to 60 minutes covers most videos"
       assert html =~ "Only videos downloaded within two days of publication are checked"
     end
 
-    test "saves and clears quality_check_delay_hours", %{conn: conn, media_profile: media_profile} do
+    test "saves and clears quality_check_delay_minutes", %{conn: conn, media_profile: media_profile} do
       conn =
-        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: %{quality_check_delay_hours: "24"})
+        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: %{quality_check_delay_minutes: "40"})
 
       assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
-      assert Profiles.get_media_profile!(media_profile.id).quality_check_delay_hours == 24
+      assert Profiles.get_media_profile!(media_profile.id).quality_check_delay_minutes == 40
 
       conn =
         conn
         |> recycle()
         |> put(~p"/media_profiles/#{media_profile}",
-          media_profile: %{quality_check_delay_hours: ""}
+          media_profile: %{quality_check_delay_minutes: ""}
         )
 
       assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
-      assert is_nil(Profiles.get_media_profile!(media_profile.id).quality_check_delay_hours)
+      assert is_nil(Profiles.get_media_profile!(media_profile.id).quality_check_delay_minutes)
     end
   end
 

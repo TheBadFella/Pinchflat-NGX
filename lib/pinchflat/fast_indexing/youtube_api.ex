@@ -57,7 +57,7 @@ defmodule Pinchflat.FastIndexing.YoutubeApi do
       |> do_api_request()
 
     case api_response do
-      {:ok, parsed_json} -> get_media_ids_from_response(parsed_json)
+      {:ok, parsed_json} -> get_media_ids_from_response(parsed_json, source)
       {:error, reason} -> {:error, reason}
     end
   end
@@ -84,13 +84,17 @@ defmodule Pinchflat.FastIndexing.YoutubeApi do
     end
   end
 
-  defp get_media_ids_from_response(parsed_json) do
+  defp get_media_ids_from_response(parsed_json, source) do
     parsed_json
     |> Map.get("items", [])
+    |> Enum.reject(fn item ->
+      published_at = item |> Map.get("contentDetails") |> then(&(&1 && Map.get(&1, "videoPublishedAt")))
+      Source.before_index_cutoff?(source, published_at)
+    end)
     |> Enum.map(fn item ->
       item
-      |> Map.get("contentDetails", %{})
-      |> Map.get("videoId", nil)
+      |> Map.get("contentDetails")
+      |> then(&(&1 && Map.get(&1, "videoId")))
     end)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()

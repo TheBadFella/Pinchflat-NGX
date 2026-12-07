@@ -3005,6 +3005,69 @@ defmodule PinchflatWeb.SourceControllerTest do
     end
   end
 
+  describe "sources marked for deletion" do
+    test "HTML show, edit, update, delete, and member actions redirect with an info flash without re-queueing deletion",
+         %{conn: conn} do
+      source = source_fixture(%{marked_for_deletion_at: DateTime.utc_now()})
+      unmarked = source_fixture(%{custom_name: "Still Active"})
+
+      for response <- [
+            get(conn, ~p"/sources/#{source}"),
+            get(conn, ~p"/sources/#{source}/edit"),
+            put(conn, ~p"/sources/#{source}", %{source: %{custom_name: "Changed"}}),
+            delete(conn, ~p"/sources/#{source}"),
+            post(conn, ~p"/sources/#{source}/force_index"),
+            post(conn, ~p"/sources/#{source}/start_all"),
+            get(conn, ~p"/sources/#{source}/relink"),
+            post(conn, ~p"/sources/#{source}/check_removed"),
+            post(conn, ~p"/sources/#{source}/poster/remove")
+          ] do
+        assert redirected_to(response) == ~p"/sources"
+        assert Phoenix.Flash.get(response.assigns.flash, :info) == "This source is being deleted."
+      end
+
+      video_tab_delete = delete(conn, ~p"/sources/#{source}?return_to=/sources?type=videos")
+      assert redirected_to(video_tab_delete) == "/sources?type=videos"
+      assert Phoenix.Flash.get(video_tab_delete.assigns.flash, :info) == "This source is being deleted."
+
+      refute_enqueued(worker: SourceDeletionWorker)
+      assert Pinchflat.Sources.get_source!(source.id).custom_name != "Changed"
+
+      assert html_response(get(conn, ~p"/sources/#{unmarked}"), 200) =~ "Still Active"
+      assert html_response(get(conn, ~p"/sources/#{unmarked}/edit"), 200) =~ "Still Active"
+    end
+
+    test "clearing the deletion mark after final failure makes the source listed, openable, and deletable again", %{
+      conn: conn
+    } do
+      media_dir = Application.fetch_env!(:pinchflat, :media_directory)
+      blocking_dir = Path.join([media_dir, "blocking_dir_#{System.unique_integer([:positive])}"])
+      File.mkdir_p!(blocking_dir)
+      on_exit(fn -> File.rm_rf(blocking_dir) end)
+
+      source = source_fixture(%{custom_name: "Recoverable Channel"})
+      _item = media_item_fixture(%{source_id: source.id, media_filepath: blocking_dir})
+
+      delete_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(delete_conn) == ~p"/sources"
+      assert redirected_to(get(conn, ~p"/sources/#{source}")) == ~p"/sources"
+      refute html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+
+      assert {:error, {:file_delete_failed, ^blocking_dir, _reason}} =
+               perform_job(SourceDeletionWorker, %{"id" => source.id, "delete_files" => true},
+                 attempt: 3,
+                 max_attempts: 3
+               )
+
+      assert html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+      assert html_response(get(conn, ~p"/sources/#{source}"), 200) =~ "Recoverable Channel"
+
+      retry_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(retry_conn) == ~p"/sources"
+      assert Repo.reload!(source).marked_for_deletion_at != nil
+    end
+  end
+
   defp position(response, text) do
     {index, _length} = :binary.match(response, text)
     index

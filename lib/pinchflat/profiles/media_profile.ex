@@ -36,7 +36,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     video_codec_preference
     audio_codec_preference
     redownload_delay_days
-    quality_check_delay_hours
+    quality_check_delay_minutes
     retention_period_days
     watch_window_days
     marked_for_deletion_at
@@ -49,7 +49,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
   schema "media_profiles" do
     field :name, :string
     field :redownload_delay_days, :integer
-    field :quality_check_delay_hours, :integer
+    field :quality_check_delay_minutes, :integer
     field :retention_period_days, :integer
     field :watch_window_days, :integer, default: 0
 
@@ -108,7 +108,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     |> validate_output_path_template(:output_path_template)
     |> validate_output_path_template(:output_path_template_shorts)
     |> validate_number(:redownload_delay_days, greater_than_or_equal_to: 0)
-    |> validate_number(:quality_check_delay_hours, greater_than_or_equal_to: 0, less_than_or_equal_to: 720)
+    |> validate_number(:quality_check_delay_minutes, greater_than_or_equal_to: 0, less_than_or_equal_to: 2880)
     |> validate_number(:retention_period_days, greater_than: 0)
     |> validate_number(:watch_window_days, greater_than_or_equal_to: 0, less_than_or_equal_to: 365)
     |> check_constraint(:watch_window_days, name: :media_profiles_watch_window_days_check)
