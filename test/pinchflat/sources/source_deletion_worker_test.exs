@@ -133,8 +133,10 @@ defmodule Pinchflat.Sources.SourceDeletionWorkerTest do
       _new_item = media_item_fixture(%{source_id: source.id, media_filepath: new_file})
 
       :ok = Supervisor.terminate_child(Pinchflat.Supervisor, Oban)
+      await_oban_pg_scope_exit()
 
       on_exit(fn ->
+        await_oban_pg_scope_exit()
         {:ok, _} = Supervisor.restart_child(Pinchflat.Supervisor, Oban)
       end)
 

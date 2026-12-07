@@ -437,8 +437,10 @@ defmodule Pinchflat.Reconciliation.ReconcileWorkerTest do
   defp start_live_oban_queues do
     set_mox_global()
     :ok = Supervisor.terminate_child(Pinchflat.Supervisor, Oban)
+    await_oban_pg_scope_exit()
 
     on_exit(fn ->
+      await_oban_pg_scope_exit()
       {:ok, _} = Supervisor.restart_child(Pinchflat.Supervisor, Oban)
     end)
 
