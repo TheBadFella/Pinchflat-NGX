@@ -1,8 +1,8 @@
 <aside
   x-bind:class="sidebarVisible ? 'translate-x-0' : '-translate-x-full'"
   class={[
-    "-translate-x-full absolute left-0 top-0 z-9999 flex h-screen theme-sidebar flex-col transition-[width,transform]",
-    "border-r border-theme-outline/70 bg-theme-surface duration-300 ease-linear shadow-m3-2 sm:shadow-none lg:static lg:translate-x-0"
+    "-translate-x-full fixed inset-y-0 left-0 z-9999 flex theme-sidebar flex-col transition-[width,transform]",
+    "border-r border-theme-outline/70 bg-theme-surface duration-300 ease-linear shadow-m3-2 sm:shadow-none lg:static lg:h-dvh lg:translate-x-0"
   ]}
   @click.outside="sidebarVisible = false"
 >
