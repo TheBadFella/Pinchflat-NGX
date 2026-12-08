@@ -28,7 +28,7 @@ defmodule PinchflatWeb.ApiDocsController do
         ></script>
         <script
           src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.87.1/dist/browser/standalone.js"
-          integrity="sha384-v1p/+OBXCeOjkLrNN8uhg7ZOlv9i0cnHZzvLyo2n6tk/P+xsqdL3Lqj89PT3V1Ly"
+          integrity="sha384-YfnkC9iq1snsT68j3AW/rvMG5aX/CARjtg3Tou/l5rhf1PlV3S0vObPxeocU4ksK"
           crossorigin="anonymous"
         ></script>
       </body>
