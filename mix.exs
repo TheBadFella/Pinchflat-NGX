@@ -63,7 +63,7 @@ defmodule Pinchflat.MixProject do
       {:phoenix_ecto, "~> 4.4"},
       {:ecto, "~> 3.14"},
       {:ecto_sql, "~> 3.14"},
-      {:ecto_sqlite3, "~> 0.26.0"},
+      {:ecto_sqlite3, "~> 0.27.0"},
       {:ecto_sqlite3_extras, "~> 1.2.0"},
       {:postgrex, "~> 0.23"},
       {:phoenix_html, "~> 4.2"},

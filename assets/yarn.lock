@@ -3,20 +3,20 @@
 
 
 "@vue/reactivity@~3.5.40":
-  version "3.5.42"
-  resolved "https://registry.yarnpkg.com/@vue/reactivity/-/reactivity-3.5.42.tgz#800220f023d36fd04d94460c7c7ab5808f8ae75f"
-  integrity sha512-TzNNfKpb7hDxbQltwAut8VDQA5YP+BuRlxntHUuRjyKwlMvmAPbs3unhCvieijifY6vFfVBwsS7wG/C7uq+bEQ==
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/reactivity/-/reactivity-3.5.47.tgz#e076639548abcbefa6d81abef1c3d1a5b0080b4b"
+  integrity sha512-6iuspHOyn9yenqhwELQiOeBa+JX3bpLVadwg8cwNkslqcOJZHuSUsbF7EUw92nV4ifKjZzF78EQnLThHwOnfAA==
   dependencies:
-    "@vue/shared" "3.5.42"
+    "@vue/shared" "3.5.47"
 
-"@vue/shared@3.5.42":
-  version "3.5.42"
-  resolved "https://registry.yarnpkg.com/@vue/shared/-/shared-3.5.42.tgz#a413cf21262502662354cda3b65ab31bca979202"
-  integrity sha512-2rPxex1jQf4jvl9MOHl6YaXCPcrNqz/FstMOEh3QWY+/OME9nQTvl9WYeCwhW7AFjaR0SnngZGlp/wkR6rkI6g==
+"@vue/shared@3.5.47":
+  version "3.5.47"
+  resolved "https://registry.yarnpkg.com/@vue/shared/-/shared-3.5.47.tgz#880f4aa0890806f88775595236c01feea4f16884"
+  integrity sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q==
 
 alpinejs@^3.17.5:
-  version "3.17.5"
-  resolved "https://registry.yarnpkg.com/alpinejs/-/alpinejs-3.17.5.tgz#85027affeb3a9b8030e82cc1ca4c09ac9f5c1687"
-  integrity sha512-XewMqRC6zjy8iaUPn86dxjvooAsNai3hUtQbdn0A5H2w7Jt10xHGZ1SczN5+Dvp3UKkuSEt9moy/UaUWOwKdnQ==
+  version "3.17.6"
+  resolved "https://registry.yarnpkg.com/alpinejs/-/alpinejs-3.17.6.tgz#7a746f3df4944625cb61f5e28657178eeb17a23e"
+  integrity sha512-cUjW/G/rjIUy9o/XKnwHFOeQ3+k00p4gs+coaKMxA68Zhs3ZNpMsjTANA0ibsY3hP+9ZnvGVumQzsO1SUQeTRA==
   dependencies:
     "@vue/reactivity" "~3.5.40"
