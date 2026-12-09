@@ -7,6 +7,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
 
   alias Pinchflat.Tasks
   alias Pinchflat.Settings
+  alias Pinchflat.Media.MediaItem
   alias Pinchflat.Sources.Source
   alias Pinchflat.FastIndexing.FastIndexingWorker
   alias Pinchflat.Downloading.MediaDownloadWorker
@@ -141,6 +142,87 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
         |> Enum.sort()
 
       assert saved_media_ids == ["recent", "undated"]
+    end
+
+    test "finishes Watch Later indexing when an existing video becomes a dateless private placeholder" do
+      source =
+        source_fixture(
+          collection_type: :playlist,
+          collection_id: "WL",
+          original_url: "https://www.youtube.com/playlist?list=WL",
+          cookie_behaviour: :all_operations,
+          fast_index: false,
+          index_frequency_minutes: 0
+        )
+
+      existing = media_item_fixture(source_id: source.id, media_id: "18oBKaB5hgg", title: "Previously public video")
+
+      entries = [
+        %{
+          "id" => "public-before",
+          "title" => "Before the private video",
+          "upload_date" => "20261201",
+          "original_url" => "https://www.youtube.com/watch?v=public-before",
+          "filename" => "/tmp/test/media/before.mp4"
+        },
+        %{
+          "id" => existing.media_id,
+          "title" => "youtube video ##{existing.media_id}",
+          "original_url" => existing.original_url,
+          "playlist_index" => 2,
+          "filename" => "/tmp/test/media/private.mp4"
+        },
+        %{
+          "id" => "new-private",
+          "title" => "youtube video #new-private",
+          "original_url" => "https://www.youtube.com/watch?v=new-private",
+          "playlist_index" => 3,
+          "filename" => "/tmp/test/media/new-private.mp4"
+        },
+        %{
+          "id" => "public-after",
+          "title" => "After the private videos",
+          "upload_date" => "20261202",
+          "original_url" => "https://www.youtube.com/watch?v=public-after",
+          "filename" => "/tmp/test/media/after.mp4"
+        }
+      ]
+
+      expect(YtDlpRunnerMock, :run, fn url, :get_media_attributes_for_collection, _opts, _template, runner_opts ->
+        assert url == source.original_url
+        assert runner_opts[:use_cookies]
+        output = Enum.map_join(entries, "\n", &Jason.encode!/1) <> "\n"
+        File.write!(Keyword.fetch!(runner_opts, :output_filepath), output)
+
+        # Prove the file follower reaches the later entry before the final output is returned.
+        assert Enum.any?(1..100, fn _ ->
+                 if Repo.get_by(MediaItem, source_id: source.id, media_id: "public-after") do
+                   true
+                 else
+                   Process.sleep(10)
+                   false
+                 end
+               end)
+
+        {:ok, output}
+      end)
+
+      assert :ok = perform_job(MediaCollectionIndexingWorker, %{id: source.id, force: true})
+      assert %DateTime{} = Repo.reload!(source).last_indexed_at
+
+      preserved = Repo.reload!(existing)
+      assert preserved.title == existing.title
+      assert preserved.uploaded_at == existing.uploaded_at
+      assert preserved.media_filepath == existing.media_filepath
+      refute Repo.get_by(MediaItem, source_id: source.id, media_id: "new-private")
+
+      for {media_id, filename} <- [{"public-before", "before.mp4"}, {"public-after", "after.mp4"}] do
+        item = Repo.get_by!(MediaItem, source_id: source.id, media_id: media_id)
+        assert item.predicted_media_filepath == "/tmp/test/media/#{filename}"
+        assert_enqueued(worker: MediaDownloadWorker, args: %{id: item.id})
+      end
+
+      refute_enqueued(worker: MediaDownloadWorker, args: %{id: existing.id})
     end
 
     test "does not do any indexing if the source has been indexed and shouldn't be rescheduled" do
