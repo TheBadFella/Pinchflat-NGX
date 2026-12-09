@@ -1,11 +1,14 @@
 defmodule Pinchflat.Sources.PlaylistFiles do
   @moduledoc """
-  Writes one `.m3u` playlist file per YouTube playlist for a channel source
-  with `playlist_files` on, listing the playlist's downloaded videos in the
-  playlist's order. Media servers and players that read playlist files can then
-  show the channel's playlists, including videos in more than one playlist.
+  Writes `.m3u` playlist files for channel and playlist sources with
+  `playlist_files` on, listing downloaded videos in playlist order.
 
-  Files go in the channel's fixed output folder when it contains all the
+  Channel sources write one file per YouTube playlist on the channel, so media
+  servers and players can show playlists including videos in more than one
+  playlist. Playlist sources write one file named after the playlist's
+  `collection_name`.
+
+  Files go in the source's fixed output folder when it contains all the
   source's downloads, or the deepest common folder otherwise. Entries use
   relative paths. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
   only files with this source's line (or files whose source no longer exists
@@ -32,10 +35,12 @@ defmodule Pinchflat.Sources.PlaylistFiles do
 
   Returns {:ok, written_count} | {:error, reason}
   """
-  def sync(%Source{collection_type: :channel} = source) do
+  def sync(source, opts \\ [])
+
+  def sync(%Source{collection_type: type} = source, opts) when type in [:channel, :playlist] do
     downloaded = downloaded_paths(source)
 
-    case directory_for(source, downloaded) do
+    case directory_for(source, downloaded) || Keyword.get(opts, :previous_directory) do
       nil ->
         {:ok, 0}
 
@@ -55,7 +60,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
       {:error, :file_error}
   end
 
-  def sync(_source), do: {:ok, 0}
+  def sync(_source, _opts), do: {:ok, 0}
 
   @doc """
   Returns the directory where `source`'s playlist files belong, or `nil` when no
@@ -63,7 +68,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   """
   def directory_for(source, downloaded \\ nil)
 
-  def directory_for(%Source{collection_type: :channel} = source, downloaded) do
+  def directory_for(%Source{collection_type: type} = source, downloaded) when type in [:channel, :playlist] do
     paths = downloaded || downloaded_paths(source)
     candidate_paths = if paths == [], do: stored_media_paths(source), else: paths
     media_root = Application.fetch_env!(:pinchflat, :media_directory)
@@ -81,7 +86,8 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   Removes this source's marked `.m3u` files from `directory`, leaving
   hand-written files and other sources' files intact.
   """
-  def delete_marked_files(%Source{collection_type: :channel} = source, directory) when is_binary(directory) do
+  def delete_marked_files(%Source{collection_type: type} = source, directory)
+      when type in [:channel, :playlist] and is_binary(directory) do
     directory
     |> Path.join("*.m3u")
     |> Path.wildcard()
@@ -96,7 +102,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   """
   def marker(%Source{id: id}), do: "#PINCHFLAT-NGX-SOURCE:#{id}"
 
-  defp playlists(source, downloaded) do
+  defp playlists(%Source{collection_type: :channel} = source, downloaded) do
     selected = MapSet.new(source.excluded_playlist_ids || [])
     include_only? = source.playlist_filter_mode == :include
 
@@ -115,6 +121,32 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     |> uniquely_named()
   end
 
+  defp playlists(%Source{collection_type: :playlist} = source, downloaded) do
+    entries =
+      from(mi in MediaItem,
+        where: mi.source_id == ^source.id and not is_nil(mi.media_filepath),
+        order_by: [asc: mi.playlist_index, asc: mi.uploaded_at, asc: mi.id],
+        select: {mi.media_filepath, mi.title, mi.duration_seconds}
+      )
+      |> Repo.all()
+      |> Enum.filter(fn {path, _title, _duration} -> MapSet.member?(downloaded, path) end)
+
+    case entries do
+      [] ->
+        []
+
+      entries ->
+        title = playlist_title(source)
+        [%{title: title, filename: file_title(title) <> ".m3u", entries: entries}]
+    end
+  end
+
+  defp playlist_title(source) do
+    [source.collection_name, source.custom_name, source.collection_id]
+    |> Enum.find(&(is_binary(&1) and String.trim(&1) != ""))
+    |> Kernel.||("Playlist #{source.id}")
+  end
+
   # Two playlists with the same title get their IDs appended so neither file is overwritten.
   defp uniquely_named(playlists) do
     duplicate_titles =
@@ -126,7 +158,8 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     Enum.map(playlists, fn [{id, title, _, _, _} | _] = entries ->
       name = file_title(title)
       name = if MapSet.member?(duplicate_titles, name), do: "#{name} (#{file_title(id)})", else: name
-      %{title: title, filename: name <> ".m3u", entries: entries}
+      normalized = Enum.map(entries, fn {_id, _title, path, item_title, duration} -> {path, item_title, duration} end)
+      %{title: title, filename: name <> ".m3u", entries: normalized}
     end)
   end
 
@@ -150,7 +183,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
 
   defp render(source, directory, playlist) do
     lines =
-      Enum.flat_map(playlist.entries, fn {_id, _title, media_path, item_title, duration} ->
+      Enum.flat_map(playlist.entries, fn {media_path, item_title, duration} ->
         ["#EXTINF:#{duration || -1},#{one_line(item_title)}", Path.relative_to(media_path, directory)]
       end)
 
@@ -250,10 +283,21 @@ defmodule Pinchflat.Sources.PlaylistFiles do
       "media_playlist_index" => "%(media_playlist_index)S",
       "media_upload_date_index" => "%(media_upload_date_index)S"
     }
+    |> source_collection_options(source)
+  end
+
+  defp source_collection_options(options, %Source{collection_type: :channel} = source) do
+    options
     |> maybe_put_literal("channel", source.collection_name)
     |> maybe_put_literal("channel_id", source.collection_id)
     |> maybe_put_literal("playlist_channel", source.collection_name)
     |> maybe_put_literal("playlist_channel_id", source.collection_id)
+  end
+
+  defp source_collection_options(options, %Source{collection_type: :playlist} = source) do
+    options
+    |> maybe_put_literal("playlist_title", source.collection_name)
+    |> maybe_put_literal("playlist_id", source.collection_id)
   end
 
   defp maybe_put_literal(map, key, value) when is_binary(value) and value != "" do

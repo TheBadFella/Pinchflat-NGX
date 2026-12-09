@@ -230,7 +230,7 @@ defmodule Pinchflat.Sources.Source do
     # Channel sources only: file new downloads under a subfolder named after the
     # channel playlist they belong to. See Pinchflat.Sources.PlaylistMemberships.
     field :playlist_subfolders, :boolean, default: false
-    # Channel sources only: write an .m3u file per channel playlist. See Pinchflat.Sources.PlaylistFiles.
+    # Channel and playlist sources: write .m3u playlist file(s). See Pinchflat.Sources.PlaylistFiles.
     field :playlist_files, :boolean, default: false
     # Holds the selected playlist IDs; `playlist_filter_mode` decides whether
     # they are excluded or are the only playlists downloaded.

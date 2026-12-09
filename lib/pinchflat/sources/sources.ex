@@ -2313,8 +2313,9 @@ defmodule Pinchflat.Sources do
 
   defp maybe_sync_playlist_files(
          %{data: %{__meta__: %{state: :loaded}}, changes: changes},
-         %Source{collection_type: :channel} = source
-       ) do
+         %Source{collection_type: type} = source
+       )
+       when type in [:channel, :playlist] do
     if Enum.any?(@playlist_file_sync_fields, &Map.has_key?(changes, &1)) do
       _ = PlaylistFiles.sync(source)
     end

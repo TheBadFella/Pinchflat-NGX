@@ -366,6 +366,166 @@ defmodule Pinchflat.Sources.PlaylistFilesTest do
     assert File.read!(handmade_path) == "#EXTM3U\nhand-made.mp4\n"
   end
 
+  describe "playlist sources" do
+    test "writes one file named after collection_name in index, uploaded_at, id order", %{dir: dir} do
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "Watch: Later / 2026",
+          playlist_files: true
+        })
+
+      other_source = source_fixture(%{collection_type: :channel})
+      downloaded(other_source, dir, "other.mp4", %{media_id: "other", title: "Other", playlist_index: 0})
+
+      downloaded(playlist, dir, "sub/b.mp4", %{
+        media_id: "b",
+        title: "Second",
+        duration_seconds: 90,
+        playlist_index: 2,
+        uploaded_at: ~U[2026-01-02 00:00:00Z]
+      })
+
+      downloaded(playlist, dir, "a.mp4", %{
+        media_id: "a",
+        title: "First",
+        duration_seconds: 45,
+        playlist_index: 1,
+        uploaded_at: ~U[2026-01-03 00:00:00Z]
+      })
+
+      downloaded(playlist, dir, "c.mp4", %{
+        media_id: "c",
+        title: "Tie Earlier",
+        playlist_index: 2,
+        uploaded_at: ~U[2026-01-01 00:00:00Z]
+      })
+
+      media_item_fixture(%{source_id: playlist.id, media_id: "pending", media_filepath: nil, playlist_index: 0})
+
+      assert {:ok, 1} = PlaylistFiles.sync(playlist)
+
+      m3u_path = Path.join(dir, "Watch_ Later _ 2026.m3u")
+
+      assert File.read!(m3u_path) ==
+               Enum.join(
+                 [
+                   "#EXTM3U",
+                   "#PLAYLIST:Watch: Later / 2026",
+                   PlaylistFiles.marker(playlist),
+                   "#EXTINF:45,First",
+                   "a.mp4",
+                   "#EXTINF:-1,Tie Earlier",
+                   "c.mp4",
+                   "#EXTINF:90,Second",
+                   "sub/b.mp4"
+                 ],
+                 "\n"
+               ) <> "\n"
+    end
+
+    test "updates on item deletion and removes its file when turned off", %{dir: dir} do
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "My Mix",
+          playlist_files: true
+        })
+
+      first = downloaded(playlist, dir, "one.mp4", %{media_id: "one", title: "One", playlist_index: 1})
+      _second = downloaded(playlist, dir, "two.mp4", %{media_id: "two", title: "Two", playlist_index: 2})
+
+      assert {:ok, 1} = PlaylistFiles.sync(playlist)
+      m3u_path = Path.join(dir, "My Mix.m3u")
+      assert File.read!(m3u_path) =~ "one.mp4"
+      assert File.read!(m3u_path) =~ "two.mp4"
+
+      expect(UserScriptRunnerMock, :run, fn :media_deleted, _ -> {:ok, "", 0} end)
+      {:ok, _} = Media.delete_media_files(first)
+      refute File.read!(m3u_path) =~ "one.mp4"
+      assert File.read!(m3u_path) =~ "two.mp4"
+
+      {:ok, _playlist} = Sources.update_source(playlist, %{playlist_files: false})
+      refute File.exists?(m3u_path)
+    end
+
+    test "removes its file in a fixed folder when the last downloaded item is deleted" do
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "Fixed Mix",
+          playlist_files: true
+        })
+
+      dir = Path.join(Application.fetch_env!(:pinchflat, :media_directory), "Playlist-#{playlist.id}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      {:ok, playlist} =
+        Sources.update_source(playlist, %{
+          custom_name: Path.basename(dir),
+          output_path_template_override: "/{{ source_custom_name }}/{{ title }} [{{ id }}].{{ ext }}"
+        })
+
+      only = downloaded(playlist, dir, "only.mp4", %{media_id: "only", title: "Only", playlist_index: 1})
+      assert {:ok, 1} = PlaylistFiles.sync(playlist)
+      m3u_path = Path.join(dir, "Fixed Mix.m3u")
+      assert File.exists?(m3u_path)
+
+      expect(UserScriptRunnerMock, :run, fn :media_deleted, _ -> {:ok, "", 0} end)
+      {:ok, _} = Media.delete_media_item(only, delete_files: true)
+      refute File.exists?(m3u_path)
+    end
+
+    test "does not substitute the playlist title for a video's channel folder", %{dir: dir} do
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "Mix",
+          playlist_files: true,
+          output_path_template_override: "/{{ channel }}/Season {{ upload_year }}/{{ title }}.{{ ext }}"
+        })
+
+      only = downloaded(playlist, dir, "Uploader/Season 2026/one.mp4", %{media_id: "one", playlist_index: 1})
+      expected_directory = Path.join(dir, "Uploader/Season 2026")
+      assert PlaylistFiles.directory_for(playlist) == expected_directory
+      assert {:ok, 1} = PlaylistFiles.sync(playlist)
+      m3u = Path.join(expected_directory, "Mix.m3u")
+      assert File.read!(m3u) =~ "one.mp4"
+      expect(UserScriptRunnerMock, :run, fn :media_deleted, _ -> {:ok, "", 0} end)
+      assert {:ok, _} = Media.delete_media_item(only, delete_files: true)
+      refute File.exists?(m3u)
+    end
+
+    test "enabling the option writes existing downloads and deleting the source cleans up", %{dir: dir} do
+      playlist = source_fixture(%{collection_type: :playlist, collection_name: "Existing mix", playlist_files: false})
+      downloaded(playlist, dir, "existing.mp4", %{media_id: "existing", playlist_index: 1})
+      m3u = Path.join(dir, "Existing mix.m3u")
+      refute File.exists?(m3u)
+      assert {:ok, playlist} = Sources.update_source(playlist, %{playlist_files: true})
+      assert File.read!(m3u) =~ "existing.mp4"
+      stub(UserScriptRunnerMock, :run, fn :media_deleted, _ -> {:ok, "", 0} end)
+      assert {:ok, _} = Sources.delete_source(playlist, delete_files: true)
+      refute File.exists?(m3u)
+    end
+
+    test "never replaces or removes a user's own .m3u file", %{dir: dir} do
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "Mine",
+          playlist_files: true
+        })
+
+      downloaded(playlist, dir, "x.mp4", %{media_id: "x", playlist_index: 1})
+      File.write!(Path.join(dir, "Mine.m3u"), "#EXTM3U\nhand-made.mp4\n")
+      File.write!(Path.join(dir, "Other.m3u"), "#EXTM3U\nother.mp4\n")
+
+      assert {:ok, 0} = PlaylistFiles.sync(playlist)
+      assert File.read!(Path.join(dir, "Mine.m3u")) == "#EXTM3U\nhand-made.mp4\n"
+      assert File.exists?(Path.join(dir, "Other.m3u"))
+    end
+  end
+
   defp downloaded(source, dir, relative, attrs) do
     path = Path.join(dir, relative)
     File.mkdir_p!(Path.dirname(path))

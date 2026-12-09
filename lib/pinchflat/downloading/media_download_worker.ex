@@ -445,12 +445,15 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
-  # Adds the new download to its channel's playlist files. A failure is logged
+  # Adds the new download to its source's playlist files. A failure is logged
   # by PlaylistFiles and never fails the download.
   defp maybe_sync_playlist_files(media_item) do
     case Repo.preload(media_item, :source).source do
-      %Source{collection_type: :channel, playlist_files: true} = source -> PlaylistFiles.sync(source)
-      _source -> :ok
+      %Source{collection_type: type, playlist_files: true} = source when type in [:channel, :playlist] ->
+        PlaylistFiles.sync(source)
+
+      _source ->
+        :ok
     end
   end
 

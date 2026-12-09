@@ -352,7 +352,7 @@ defmodule PinchflatWeb.Schemas do
         playlist_files: %Schema{
           type: :boolean,
           description:
-            "Channel sources only: write an .m3u file for each channel playlist listing its downloaded videos"
+            "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
         },
         watch_window_days: %Schema{
           type: :integer,
@@ -746,7 +746,7 @@ defmodule PinchflatWeb.Schemas do
             playlist_files: %Schema{
               type: :boolean,
               description:
-                "Channel sources only: write an .m3u file for each channel playlist listing its downloaded videos"
+                "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
             },
             output_path_template_shorts_override: %Schema{
               type: :string,
@@ -928,7 +928,7 @@ defmodule PinchflatWeb.Schemas do
             playlist_files: %Schema{
               type: :boolean,
               description:
-                "Channel sources only: write an .m3u file for each channel playlist listing its downloaded videos"
+                "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
             },
             output_path_template_shorts_override: %Schema{
               type: :string,

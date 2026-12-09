@@ -11,8 +11,9 @@ defmodule Pinchflat.Media do
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
-  alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.AvailabilityPolicy
+  alias Pinchflat.Sources.PlaylistFiles
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Media.DownloadState
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
@@ -462,7 +463,11 @@ defmodule Pinchflat.Media do
         end
       end)
 
-    if match?({:ok, _}, result) and delete_files, do: run_user_script(:media_deleted, media_item)
+    if match?({:ok, _}, result) and delete_files do
+      run_user_script(:media_deleted, media_item)
+      maybe_sync_playlist_files(media_item)
+    end
+
     result
   end
 
@@ -496,6 +501,7 @@ defmodule Pinchflat.Media do
     if match?({:ok, _}, result) do
       DeletionHistory.record_media_files_deletion(media_item, Keyword.get(opts, :reason, :user))
       run_user_script(:media_deleted, media_item)
+      maybe_sync_playlist_files(media_item)
     end
 
     result
@@ -767,4 +773,18 @@ defmodule Pinchflat.Media do
   defp normalize_prevent_download(value) when value in ["true", "1"], do: true
   defp normalize_prevent_download(value) when value in ["false", "0"], do: false
   defp normalize_prevent_download(_value), do: false
+
+  defp maybe_sync_playlist_files(media_item) do
+    case Repo.preload(media_item, :source).source do
+      %Source{collection_type: type, playlist_files: true} = source when type in [:channel, :playlist] ->
+        previous_directory =
+          if is_binary(media_item.media_filepath),
+            do: PlaylistFiles.directory_for(source, [media_item.media_filepath])
+
+        PlaylistFiles.sync(source, previous_directory: previous_directory)
+
+      _source ->
+        :ok
+    end
+  end
 end
