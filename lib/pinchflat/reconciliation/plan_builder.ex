@@ -51,11 +51,11 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   end
 
   defp sources_in_scope(%ReconcilePlan{source_id: nil}) do
-    Repo.all(from(s in Source, where: is_nil(s.marked_for_deletion_at))) |> Repo.preload(:media_profile)
+    Repo.all(from(s in Source, where: is_nil(s.marked_for_deletion_at))) |> Repo.preload([:media_profile, :metadata])
   end
 
   defp sources_in_scope(%ReconcilePlan{source_id: source_id}) do
-    [Repo.preload(Sources.get_source!(source_id), :media_profile)]
+    [Repo.preload(Sources.get_source!(source_id), [:media_profile, :metadata])]
   end
 
   defp rows_for_source(plan, source) do

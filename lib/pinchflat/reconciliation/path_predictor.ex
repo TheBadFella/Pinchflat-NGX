@@ -3,13 +3,15 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
   Computes where a media item's files WOULD land under the current path-affecting
   settings, without any network calls: the item's stored (compressed) metadata is
   fed back to yt-dlp via `--load-info-json` and the filename is rendered against
-  the current effective output template. Because yt-dlp itself does the rendering,
+  the current effective output template. Channel sources use the last refreshed
+  channel name for their own videos when the stored channel IDs agree. Because yt-dlp itself does the rendering,
   sanitization (`--windows-filenames`, the `restrict_filenames` setting) matches a
   real download exactly.
 
   Media items must have `:metadata` and `source: :media_profile` preloaded.
   """
 
+  alias Pinchflat.Repo
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Metadata.MetadataFileHelpers
@@ -48,6 +50,7 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
 
   defp render_filepath(media_item, template_opts) do
     with {:ok, metadata_map} <- read_stored_metadata(media_item),
+         metadata_map = current_channel_metadata(media_item, metadata_map),
          {:ok, info_json_filepath} <- write_info_json_tmpfile(metadata_map) do
       output_path = DownloadOptionBuilder.build_output_path_for(media_item, template_opts)
 
@@ -62,6 +65,24 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
 
       File.rm(info_json_filepath)
       normalize_render_result(result)
+    end
+  end
+
+  # A source refresh can learn a rename after older downloads saved their metadata.
+  # Only a channel's own videos inherit that refreshed name; playlists can mix uploaders.
+  defp current_channel_metadata(media_item, metadata) do
+    with :channel <- media_item.source.collection_type,
+         source = Repo.preload(media_item.source, :metadata),
+         %{metadata_filepath: path} when is_binary(path) <- source.metadata,
+         {:ok, json} when is_binary(json) <- File.open(path, [:read, :compressed, :binary], &IO.binread(&1, :eof)),
+         {:ok, current} when is_map(current) <- Phoenix.json_library().decode(json),
+         channel when is_binary(channel) and channel != "" <- current["channel"],
+         current_id = current["channel_id"] || current["id"] || current["playlist_channel_id"],
+         item_id = metadata["channel_id"] || metadata["playlist_channel_id"],
+         true <- current_id == source.collection_id and item_id == source.collection_id do
+      Map.put(metadata, "channel", channel)
+    else
+      _ -> metadata
     end
   end
 
