@@ -343,6 +343,257 @@ defmodule Pinchflat.Reconciliation.PlanBuilderTest do
       assert find_item(plan, :move, "source_poster")
       assert find_item(plan, :skip, "source_fanart")
     end
+
+    @tag :tmp_dir
+    test "shares series NFO and artwork without collision when a channel and video source belong to the same channel",
+         %{tmp_dir: tmp_dir} do
+      profile = media_profile_fixture(%{download_nfo: true, download_source_images: true})
+
+      channel_source =
+        source_fixture(%{
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UCshared411",
+          owner_channel_id: "UCshared411"
+        })
+
+      video_source =
+        source_fixture(%{
+          media_profile_id: profile.id,
+          collection_type: :video,
+          source_type: :video,
+          collection_id: "vidshared411",
+          owner_channel_id: "UCshared411",
+          original_url: "https://www.youtube.com/watch?v=vidshared411"
+        })
+
+      ch_dir = Path.join(tmp_dir, "ch-old")
+      vid_dir = Path.join(tmp_dir, "vid-old")
+      ch_nfo = Path.join(ch_dir, "tvshow.nfo")
+      ch_poster = Path.join(ch_dir, "poster.jpg")
+      vid_nfo = Path.join(vid_dir, "tvshow.nfo")
+      vid_poster = Path.join(vid_dir, "poster.jpg")
+      Enum.each([ch_nfo, ch_poster, vid_nfo, vid_poster], &Pinchflat.Utils.FilesystemUtils.write_p!(&1, "x"))
+
+      {:ok, channel_source} =
+        Pinchflat.Sources.update_source(
+          channel_source,
+          %{series_directory: ch_dir, nfo_filepath: ch_nfo, poster_filepath: ch_poster},
+          run_post_commit_tasks: false
+        )
+
+      {:ok, video_source} =
+        Pinchflat.Sources.update_source(
+          video_source,
+          %{series_directory: vid_dir, nfo_filepath: vid_nfo, poster_filepath: vid_poster},
+          run_post_commit_tasks: false
+        )
+
+      ch_item = media_item_with_attachments(%{source_id: channel_source.id}) |> add_stored_metadata()
+      _vid_item = media_item_with_attachments(%{source_id: video_source.id}) |> add_stored_metadata()
+
+      shared_series_dir = Path.join(tmp_dir, "Channel Name [UCshared411]")
+
+      stub(YtDlpRunnerMock, :run, fn url, _action, _opts, _ot, _addl ->
+        target =
+          if String.contains?(url, ch_item.media_id) do
+            Path.join([shared_series_dir, "Season 2024", "video-ch.mp4"])
+          else
+            Path.join([shared_series_dir, "Season 2024", "video-vid.mp4"])
+          end
+
+        {:ok, ~s({"filename": "#{target}"})}
+      end)
+
+      {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :building})
+      assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+      assert plan.collision_count == 0
+
+      nfo_moves = list_items(plan, :move, "source_nfo")
+      assert length(nfo_moves) == 1
+      assert hd(nfo_moves).source_id == channel_source.id
+      assert hd(nfo_moves).to_path == Path.join(shared_series_dir, "tvshow.nfo")
+
+      nfo_skips = list_items(plan, :skip, "source_nfo")
+      assert length(nfo_skips) == 1
+      assert hd(nfo_skips).source_id == video_source.id
+      assert hd(nfo_skips).detail == "Shared with source ##{channel_source.id}"
+
+      poster_skips = list_items(plan, :skip, "source_poster")
+      assert length(poster_skips) == 1
+      assert hd(poster_skips).source_id == video_source.id
+      assert hd(poster_skips).detail == "Shared with source ##{channel_source.id}"
+    end
+
+    for scope <- [:global, :single_source], resolution <- [:"1080p", :audio] do
+      @tag :tmp_dir
+      test "preserves shared artifacts when one profile disables them in #{scope} #{resolution} reconciliation", %{
+        tmp_dir: dir
+      } do
+        on_profile = media_profile_fixture(%{download_nfo: true, download_source_images: true})
+
+        off_profile =
+          media_profile_fixture(%{
+            preferred_resolution: unquote(resolution),
+            download_nfo: false,
+            download_source_images: false
+          })
+
+        nfo = Path.join(dir, "tvshow.nfo")
+        poster = Path.join(dir, "poster.jpg")
+        File.write!(nfo, "shared NFO")
+        File.write!(poster, "shared poster")
+
+        source =
+          source_fixture(%{
+            media_profile_id: off_profile.id,
+            collection_type: :channel,
+            collection_id: "UCshared",
+            owner_channel_id: "UCshared",
+            series_directory: dir,
+            nfo_filepath: nfo,
+            poster_filepath: poster
+          })
+
+        other =
+          source_fixture(%{
+            media_profile_id: on_profile.id,
+            collection_type: :video,
+            collection_id: "video-shared",
+            owner_channel_id: "UCshared",
+            series_directory: dir,
+            nfo_filepath: nfo,
+            poster_filepath: poster
+          })
+
+        item = media_item_with_attachments(%{source_id: source.id}) |> add_stored_metadata()
+        media_item_with_attachments(%{source_id: other.id}) |> add_stored_metadata()
+
+        stub(YtDlpRunnerMock, :run, fn url, _, _, _, _ ->
+          name = if url == item.original_url, do: "one.mp4", else: "two.mp4"
+          {:ok, Jason.encode!(%{filename: Path.join([dir, "Season 1", name])})}
+        end)
+
+        source_id = if unquote(scope) == :global, do: nil, else: source.id
+        {:ok, plan} = Reconciliation.create_plan(%{source_id: source_id, mode: :local, status: :building})
+        assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+        refute Enum.any?(list_items(plan, :delete, "source_nfo"), &(&1.from_path == nfo))
+        refute Enum.any?(list_items(plan, :delete, "source_poster"), &(&1.from_path == poster))
+        assert {:ok, _} = Pinchflat.Reconciliation.PlanApplier.apply_plan(plan)
+        assert File.read!(nfo) == "shared NFO"
+        assert File.read!(poster) == "shared poster"
+      end
+    end
+
+    @tag :tmp_dir
+    test "still detects collisions when two different channels resolve to the same series directory",
+         %{tmp_dir: tmp_dir} do
+      profile = media_profile_fixture(%{download_nfo: true})
+
+      source_a =
+        source_fixture(%{
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UCchanA",
+          owner_channel_id: "UCchanA"
+        })
+
+      source_b =
+        source_fixture(%{
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UCchanB",
+          owner_channel_id: "UCchanB"
+        })
+
+      nfo_a = Path.join([tmp_dir, "a", "tvshow.nfo"])
+      nfo_b = Path.join([tmp_dir, "b", "tvshow.nfo"])
+      Enum.each([nfo_a, nfo_b], &Pinchflat.Utils.FilesystemUtils.write_p!(&1, "x"))
+
+      {:ok, _} =
+        Pinchflat.Sources.update_source(
+          source_a,
+          %{series_directory: Path.join(tmp_dir, "a"), nfo_filepath: nfo_a},
+          run_post_commit_tasks: false
+        )
+
+      {:ok, _} =
+        Pinchflat.Sources.update_source(
+          source_b,
+          %{series_directory: Path.join(tmp_dir, "b"), nfo_filepath: nfo_b},
+          run_post_commit_tasks: false
+        )
+
+      item_a = media_item_with_attachments(%{source_id: source_a.id}) |> add_stored_metadata()
+      _item_b = media_item_with_attachments(%{source_id: source_b.id}) |> add_stored_metadata()
+
+      stub(YtDlpRunnerMock, :run, fn url, _action, _opts, _ot, _addl ->
+        target =
+          if String.contains?(url, item_a.media_id) do
+            Path.join([tmp_dir, "SharedFolder", "Season 1", "video-a.mp4"])
+          else
+            Path.join([tmp_dir, "SharedFolder", "Season 1", "video-b.mp4"])
+          end
+
+        {:ok, ~s({"filename": "#{target}"})}
+      end)
+
+      {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :building})
+      assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+      assert plan.collision_count == 2
+      assert length(list_items(plan, :collision, "source_nfo")) == 2
+    end
+
+    @tag :tmp_dir
+    test "moves an existing [NA] series directory's artwork and NFO into the real channel ID folder on apply",
+         %{tmp_dir: tmp_dir} do
+      profile = media_profile_fixture(%{download_nfo: true, download_source_images: true})
+
+      source =
+        source_fixture(%{
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UCfixed411",
+          owner_channel_id: "UCfixed411"
+        })
+
+      na_dir = Path.join(tmp_dir, "Channel Name [NA]")
+      na_nfo = Path.join(na_dir, "tvshow.nfo")
+      na_poster = Path.join(na_dir, "poster.jpg")
+      Pinchflat.Utils.FilesystemUtils.write_p!(na_nfo, "<tvshow/>")
+      Pinchflat.Utils.FilesystemUtils.write_p!(na_poster, "poster-bytes")
+
+      {:ok, source} =
+        Pinchflat.Sources.update_source(
+          source,
+          %{series_directory: na_dir, nfo_filepath: na_nfo, poster_filepath: na_poster},
+          run_post_commit_tasks: false
+        )
+
+      _item = media_item_with_attachments(%{source_id: source.id}) |> add_stored_metadata()
+
+      real_dir = Path.join(tmp_dir, "Channel Name [UCfixed411]")
+      stub_prediction(Path.join([real_dir, "Season 2024", "video.mp4"]))
+
+      plan = create_plan(source.id, :local)
+      assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+      assert plan.collision_count == 0
+
+      assert fetch_item(plan, :move, "series_directory").to_path == real_dir
+      assert fetch_item(plan, :move, "source_nfo").to_path == Path.join(real_dir, "tvshow.nfo")
+      assert fetch_item(plan, :move, "source_poster").to_path == Path.join(real_dir, "poster.jpg")
+
+      assert {:ok, _applied} = Pinchflat.Reconciliation.PlanApplier.apply_plan(plan)
+
+      reloaded = Repo.reload!(source)
+      assert reloaded.series_directory == real_dir
+      assert reloaded.nfo_filepath == Path.join(real_dir, "tvshow.nfo")
+      assert reloaded.poster_filepath == Path.join(real_dir, "poster.jpg")
+      assert File.exists?(reloaded.nfo_filepath)
+      assert File.exists?(reloaded.poster_filepath)
+      refute File.exists?(na_nfo)
+      refute File.exists?(na_poster)
+    end
   end
 
   # A source with a present poster and a recorded-but-missing-on-disk fanart

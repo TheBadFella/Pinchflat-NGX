@@ -8,12 +8,17 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
 
   require Logger
 
+  import Ecto.Query, warn: false
+
   alias __MODULE__
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
   alias Pinchflat.Sources
   alias Pinchflat.Settings
+  alias Pinchflat.Media.MediaItem
+  alias Pinchflat.Media.MediaQuery
   alias Pinchflat.Utils.StringUtils
+  alias Pinchflat.Utils.FilesystemUtils
   alias Pinchflat.Metadata.NfoBuilder
   alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.YtDlp.ResponseDecoder
@@ -21,6 +26,8 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
   alias Pinchflat.Metadata.SourceImageParser
   alias Pinchflat.Metadata.MetadataFileHelpers
   alias Pinchflat.Downloading.DownloadOptionBuilder
+  alias Pinchflat.Downloading.OutputPathBuilder
+  alias Pinchflat.Reconciliation.PathPredictor
 
   @doc """
   Starts the source metadata storage worker and creates a task for the source.
@@ -300,8 +307,10 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
     # same path. If a config file changes path-affecting options, this series
     # directory can therefore differ from a later download until an item-level
     # prediction replaces it. Offline prediction is the parity boundary.
+    output_template = DownloadOptionBuilder.build_output_path_for(source)
+
     runner_opts =
-      [output: DownloadOptionBuilder.build_output_path_for(source)] ++
+      [output: output_template] ++
         DownloadOptionBuilder.build_youtube_options_for(source)
 
     details_result =
@@ -312,8 +321,11 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
     case maybe_ignore_unavailable_source_metadata(source, details_result) do
       {:ok, %{filepath: filepath}} when is_binary(filepath) ->
         case MetadataFileHelpers.series_directory_from_media_filepath(filepath) do
-          {:ok, series_directory} -> {:ok, series_directory}
-          {:error, _} -> {:ok, nil}
+          {:ok, series_directory} ->
+            resolve_na_series_directory(source, series_directory, output_template)
+
+          {:error, _} ->
+            {:ok, nil}
         end
 
       {:ok, _metadata, :unavailable_fallback} ->
@@ -326,6 +338,56 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
       err ->
         err
     end
+  end
+
+  defp resolve_na_series_directory(source, series_directory, output_template) do
+    if OutputPathBuilder.series_directory_has_na_field?(series_directory, output_template) do
+      Logger.info(
+        "Source ##{source.id} rendered series directory #{inspect(series_directory)} with NA field; " <>
+          "falling back to downloaded item prediction"
+      )
+
+      case predict_series_directory_from_downloaded_item(source, output_template) do
+        {:ok, predicted} ->
+          {:ok, predicted}
+
+        :error ->
+          {:ok, preserve_non_na_series_directory(source.series_directory, output_template)}
+      end
+    else
+      {:ok, series_directory}
+    end
+  end
+
+  defp predict_series_directory_from_downloaded_item(source, output_template) do
+    sample =
+      MediaQuery.new()
+      |> where(^MediaQuery.for_source(source))
+      |> where(^MediaQuery.downloaded())
+      |> order_by(asc: :id)
+      |> Repo.all()
+      |> Repo.preload(:metadata)
+      |> Enum.find(&stored_item_metadata?/1)
+
+    with %MediaItem{} = item <- sample,
+         {:ok, predicted} <- PathPredictor.predict_series_directory(%MediaItem{item | source: source}),
+         false <- OutputPathBuilder.series_directory_has_na_field?(predicted, output_template) do
+      {:ok, predicted}
+    else
+      _ -> :error
+    end
+  end
+
+  defp stored_item_metadata?(%MediaItem{metadata: %{metadata_filepath: filepath}}) when is_binary(filepath) do
+    FilesystemUtils.exists_and_nonempty?(filepath)
+  end
+
+  defp stored_item_metadata?(_item), do: false
+
+  defp preserve_non_na_series_directory(nil, _output_template), do: nil
+
+  defp preserve_non_na_series_directory(existing, output_template) do
+    if OutputPathBuilder.series_directory_has_na_field?(existing, output_template), do: nil, else: existing
   end
 
   defp store_source_nfo(source, series_directory, metadata, show_title) do
