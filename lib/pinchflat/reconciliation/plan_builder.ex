@@ -30,22 +30,32 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   Returns {:ok, %ReconcilePlan{}} | {:error, binary()}
   """
   def build_plan_items(%ReconcilePlan{} = plan) do
-    with {:ok, rows} <- build_rows_for_sources(plan, sources_in_scope(plan)) do
-      rows = detect_collisions(rows)
+    sources = sources_in_scope(plan)
+
+    with {:ok, prepared} <- prepare_sources(plan, sources) do
+      ownership_map = build_series_ownership_map(prepared, sources)
+
+      rows =
+        prepared
+        |> Enum.flat_map(fn {source, item_rows, series_dir_result} ->
+          item_rows ++ rows_for_source_artifacts(plan, source, series_dir_result, ownership_map)
+        end)
+        |> detect_collisions()
+
       Reconciliation.create_plan_items(rows)
       Reconciliation.refresh_plan_counts(plan)
     end
   end
 
-  defp build_rows_for_sources(plan, sources) do
+  defp prepare_sources(plan, sources) do
     Enum.reduce_while(sources, {:ok, []}, fn source, {:ok, acc} ->
-      case rows_for_source(plan, source) do
-        {:ok, rows} -> {:cont, {:ok, [rows | acc]}}
+      case prepare_source(plan, source) do
+        {:ok, prepared} -> {:cont, {:ok, [prepared | acc]}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
     |> case do
-      {:ok, reversed_chunks} -> {:ok, reversed_chunks |> Enum.reverse() |> List.flatten()}
+      {:ok, prepared} -> {:ok, Enum.reverse(prepared)}
       error -> error
     end
   end
@@ -58,7 +68,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     [Repo.preload(Sources.get_source!(source_id), :media_profile)]
   end
 
-  defp rows_for_source(plan, source) do
+  defp prepare_source(plan, source) do
     media_items =
       MediaQuery.new()
       |> where(^MediaQuery.for_source(source))
@@ -87,8 +97,21 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
 
     with {:ok, reversed_chunks} <- item_rows_result do
       item_rows = reversed_chunks |> Enum.reverse() |> List.flatten()
-      source_rows = rows_for_source_artifacts(plan, source, media_items)
-      {:ok, item_rows ++ source_rows}
+      profile = source.media_profile
+
+      series_dir_result =
+        cond do
+          MediaProfile.podcast?(profile) ->
+            :podcast
+
+          profile.download_nfo || profile.download_source_images || any_source_artifact?(source) ->
+            predict_series_directory(media_items)
+
+          true ->
+            :none
+        end
+
+      {:ok, {source, item_rows, series_dir_result}}
     end
   end
 
@@ -341,25 +364,90 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
 
   # ---- Source-level artifact rows ----
 
-  defp rows_for_source_artifacts(plan, source, media_items) do
-    profile = source.media_profile
+  defp rows_for_source_artifacts(plan, source, :podcast, ownership_map) do
+    ownership = Map.get(ownership_map, {source.series_directory, effective_channel_id(source)}, %{})
 
-    cond do
-      # Podcasts have no series directory — series-level artifacts left over from a
-      # previous media-center profile can't be placed anywhere, so they're removed
-      MediaProfile.podcast?(profile) ->
-        delete_all_source_artifacts(plan, source)
+    delete_all_source_artifacts(plan, source)
+    |> Enum.map(fn row ->
+      owner_id = if row.attribute == "source_nfo", do: ownership[:nfo_owner_id], else: ownership[:images_owner_id]
 
-      profile.download_nfo || profile.download_source_images || any_source_artifact?(source) ->
-        case predict_series_directory(media_items) do
-          {:ok, series_directory} -> source_artifact_rows(plan, source, series_directory)
-          {:error, _} -> source_artifact_error_rows(plan, source)
-        end
-
-      true ->
-        []
-    end
+      if owner_id && owner_id != source.id && Path.dirname(row.from_path) == source.series_directory do
+        %{row | action: :skip, detail: "Shared with source ##{owner_id}"}
+      else
+        row
+      end
+    end)
   end
+
+  defp rows_for_source_artifacts(_plan, _source, :none, _ownership_map), do: []
+
+  defp rows_for_source_artifacts(plan, source, {:ok, series_directory}, ownership_map) do
+    source_artifact_rows(plan, source, series_directory, ownership_map)
+  end
+
+  defp rows_for_source_artifacts(plan, source, {:error, _}, _ownership_map) do
+    source_artifact_error_rows(plan, source)
+  end
+
+  defp build_series_ownership_map(prepared, in_scope_sources) do
+    in_scope_ids = Enum.map(in_scope_sources, & &1.id)
+
+    in_scope_entries =
+      Enum.flat_map(prepared, fn
+        {source, _item_rows, {:ok, series_directory}} ->
+          [{source, series_directory}]
+
+        {%{series_directory: directory} = source, _item_rows, :podcast} when is_binary(directory) ->
+          [{source, directory}]
+
+        _ ->
+          []
+      end)
+
+    other_entries =
+      from(s in Source,
+        where: is_nil(s.marked_for_deletion_at) and s.id not in ^in_scope_ids and not is_nil(s.series_directory)
+      )
+      |> Repo.all()
+      |> Repo.preload(:media_profile)
+      |> Enum.map(fn source -> {source, source.series_directory} end)
+
+    (in_scope_entries ++ other_entries)
+    |> Enum.flat_map(fn {source, series_directory} ->
+      case effective_channel_id(source) do
+        nil -> []
+        channel_id -> [{{series_directory, channel_id}, source}]
+      end
+    end)
+    |> Enum.group_by(fn {key, _source} -> key end, fn {_key, source} -> source end)
+    |> Enum.reduce(%{}, fn
+      {_key, [_single]}, acc ->
+        acc
+
+      {key, group}, acc ->
+        sorted =
+          Enum.sort_by(group, fn source ->
+            {if(source.collection_type == :channel, do: 0, else: 1), source.inserted_at, source.id}
+          end)
+
+        nfo_owner = Enum.find(sorted, &(not MediaProfile.podcast?(&1.media_profile) and &1.media_profile.download_nfo))
+
+        images_owner =
+          Enum.find(sorted, &(not MediaProfile.podcast?(&1.media_profile) and &1.media_profile.download_source_images))
+
+        Map.put(acc, key, %{nfo_owner_id: nfo_owner && nfo_owner.id, images_owner_id: images_owner && images_owner.id})
+    end)
+  end
+
+  defp effective_channel_id(%Source{owner_channel_id: channel_id})
+       when is_binary(channel_id) and channel_id != "",
+       do: channel_id
+
+  defp effective_channel_id(%Source{collection_type: :channel, collection_id: collection_id})
+       when is_binary(collection_id) and collection_id != "",
+       do: collection_id
+
+  defp effective_channel_id(_source), do: nil
 
   defp delete_all_source_artifacts(plan, source) do
     delete_rows(plan, source, "source_nfo", source.nfo_filepath) ++ source_image_delete_rows(plan, source)
@@ -388,12 +476,15 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     end
   end
 
-  defp source_artifact_rows(plan, source, series_directory) do
+  defp source_artifact_rows(plan, source, series_directory, ownership_map) do
     profile = source.media_profile
+    ownership = Map.get(ownership_map, {series_directory, effective_channel_id(source)})
+    nfo_owner_id = ownership && ownership.nfo_owner_id
+    images_owner_id = ownership && ownership.images_owner_id
 
     series_directory_rows(plan, source, series_directory) ++
-      source_nfo_rows(plan, source, profile, series_directory) ++
-      source_image_rows(plan, source, profile, series_directory)
+      source_nfo_rows(plan, source, profile, series_directory, nfo_owner_id) ++
+      source_image_rows(plan, source, profile, series_directory, images_owner_id)
   end
 
   # A record-only "move": the applier updates source.series_directory, no file op
@@ -411,7 +502,18 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     end
   end
 
-  defp source_nfo_rows(plan, source, %{download_nfo: true}, series_directory) do
+  defp source_nfo_rows(plan, source, %{download_nfo: true}, series_directory, nfo_owner_id)
+       when is_integer(nfo_owner_id) and nfo_owner_id != source.id do
+    [
+      source_row(plan, source, :skip, "source_nfo",
+        from_path: source.nfo_filepath,
+        to_path: Path.join(series_directory, "tvshow.nfo"),
+        detail: "Shared with source ##{nfo_owner_id}"
+      )
+    ]
+  end
+
+  defp source_nfo_rows(plan, source, %{download_nfo: true}, series_directory, _nfo_owner_id) do
     current = source.nfo_filepath
     target = Path.join(series_directory, "tvshow.nfo")
 
@@ -427,11 +529,42 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     end
   end
 
-  defp source_nfo_rows(plan, source, _profile, _series_directory) do
-    delete_rows(plan, source, "source_nfo", source.nfo_filepath)
+  defp source_nfo_rows(plan, source, _profile, series_directory, nfo_owner_id) do
+    if nfo_owner_id && nfo_owner_id != source.id && source.nfo_filepath == Path.join(series_directory, "tvshow.nfo") do
+      [
+        source_row(plan, source, :skip, "source_nfo",
+          from_path: source.nfo_filepath,
+          detail: "Shared with source ##{nfo_owner_id}"
+        )
+      ]
+    else
+      delete_rows(plan, source, "source_nfo", source.nfo_filepath)
+    end
   end
 
-  defp source_image_rows(plan, source, %{download_source_images: true}, series_directory) do
+  defp source_image_rows(plan, source, %{download_source_images: true}, series_directory, images_owner_id)
+       when is_integer(images_owner_id) and images_owner_id != source.id do
+    recorded =
+      [:poster_filepath, :fanart_filepath, :banner_filepath]
+      |> Enum.map(fn attr -> {attr, Map.get(source, attr)} end)
+      |> Enum.filter(fn {_attr, path} -> path end)
+
+    if recorded == [] do
+      [source_row(plan, source, :skip, "source_images", detail: "Shared with source ##{images_owner_id}")]
+    else
+      Enum.map(recorded, fn {attr, path} ->
+        attribute = "source_#{attr |> to_string() |> String.replace("_filepath", "")}"
+
+        source_row(plan, source, :skip, attribute,
+          from_path: path,
+          to_path: Path.join(series_directory, Path.basename(path)),
+          detail: "Shared with source ##{images_owner_id}"
+        )
+      end)
+    end
+  end
+
+  defp source_image_rows(plan, source, %{download_source_images: true}, series_directory, _images_owner_id) do
     recorded =
       [:poster_filepath, :fanart_filepath, :banner_filepath]
       |> Enum.map(fn attr -> {attr, Map.get(source, attr)} end)
@@ -460,8 +593,15 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     end
   end
 
-  defp source_image_rows(plan, source, _profile, _series_directory) do
+  defp source_image_rows(plan, source, _profile, series_directory, images_owner_id) do
     source_image_delete_rows(plan, source)
+    |> Enum.map(fn row ->
+      if images_owner_id && images_owner_id != source.id && Path.dirname(row.from_path) == series_directory do
+        %{row | action: :skip, detail: "Shared with source ##{images_owner_id}"}
+      else
+        row
+      end
+    end)
   end
 
   defp source_image_delete_rows(plan, source) do
