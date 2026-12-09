@@ -1474,28 +1474,34 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       end
 
     channel_fields =
-      if source.collection_type == :channel do
+      if source.collection_type == :channel && source.playlist_subfolders do
         [
-          source.playlist_subfolders &&
-            field(
-              "Playlist subfolders",
-              yes_no(source.playlist_subfolders),
-              "Whether new downloads go into a subfolder named after the channel playlist they belong to"
-            ),
-          source.playlist_files &&
-            field(
-              "Playlist files",
-              yes_no(source.playlist_files),
-              "Whether an .m3u file is written for each channel playlist"
-            )
+          field(
+            "Playlist subfolders",
+            yes_no(source.playlist_subfolders),
+            "Whether new downloads go into a subfolder named after the channel playlist they belong to"
+          )
         ]
-        |> Enum.filter(& &1)
+      else
+        []
+      end
+
+    playlist_file_fields =
+      if source.collection_type in [:channel, :playlist] && source.playlist_files do
+        [
+          field(
+            "Playlist files",
+            yes_no(source.playlist_files),
+            "Channel sources: one .m3u file per playlist on the channel. Playlist sources: one .m3u file for this playlist"
+          )
+        ]
       else
         []
       end
 
     playlist_fields ++
       channel_fields ++
+      playlist_file_fields ++
       collection_filter_fields(source) ++
       [
         field(

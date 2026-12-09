@@ -2869,6 +2869,20 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html =~ "is not a valid regular expression"
       assert html =~ ~r/<details[^>]*open[^>]*>.*?Output path template overrides/s
     end
+
+    test "renders Write playlist files on new, edit, and show for playlist sources", %{conn: conn} do
+      new_html = conn |> get(~p"/sources/new") |> html_response(200)
+      assert new_html =~ "Write playlist files"
+      assert new_html =~ "Playlist sources: one file for this playlist."
+
+      playlist = source_fixture(%{collection_type: :playlist, playlist_files: true})
+      edit_html = conn |> get(~p"/sources/#{playlist}/edit") |> html_response(200)
+      assert edit_html =~ "Write playlist files"
+
+      show_html = conn |> get(~p"/sources/#{playlist}?tab=source") |> html_response(200)
+      assert show_html =~ "Playlist files"
+      assert show_html =~ "Playlist sources: one .m3u file for this playlist"
+    end
   end
 
   describe "channel playlist filter mode form" do

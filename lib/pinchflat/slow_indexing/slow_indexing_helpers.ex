@@ -194,7 +194,9 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   # Also removes playlist files left from when the option was on.
-  defp maybe_refresh_playlist_memberships(%Source{collection_type: :channel} = source), do: PlaylistFiles.sync(source)
+  defp maybe_refresh_playlist_memberships(%Source{collection_type: type} = source) when type in [:channel, :playlist],
+    do: PlaylistFiles.sync(source)
+
   defp maybe_refresh_playlist_memberships(_source), do: :ok
 
   defp persist_single_video_index(source, metadata, command_opts) do
