@@ -78,6 +78,10 @@ if System.get_env("PHX_SERVER") do
   config :pinchflat, PinchflatWeb.Endpoint, server: true
 end
 
+if System.get_env("WAYBACK_FALLBACK_ENABLED") == "true" do
+  config :pinchflat, wayback_fallback_enabled: true
+end
+
 pot_provider_url =
   case System.get_env("POT_PROVIDER_URL") do
     value when is_binary(value) ->
