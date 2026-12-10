@@ -8,9 +8,9 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   playlist. Playlist sources write one file named after the playlist's
   `collection_name`.
 
-  Files go in the source's fixed output folder when it contains all the
-  source's downloads, or the deepest common folder otherwise. Entries use
-  relative paths. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
+  Channel playlist files prefer the fixed output folder when it contains all
+  the downloads. Playlist sources use the deepest common download folder.
+  Entries use relative paths. Each file carries a `#PINCHFLAT-NGX-SOURCE:<id>` line;
   only files with this source's line (or files whose source no longer exists
   when writing a replacement) are replaced or removed, so playlist files
   written by people or other existing sources are left alone.
@@ -38,10 +38,15 @@ defmodule Pinchflat.Sources.PlaylistFiles do
   def sync(source, opts \\ [])
 
   def sync(%Source{collection_type: type} = source, opts) when type in [:channel, :playlist] do
-    downloaded = downloaded_paths(source)
+    stored = stored_media_paths(source)
+    downloaded = Enum.filter(stored, &File.regular?/1)
+    previous_directory = Keyword.get(opts, :previous_directory)
 
-    case directory_for(source, downloaded) || Keyword.get(opts, :previous_directory) do
+    directory = directory_for(source, downloaded) || if(downloaded == [], do: previous_directory)
+
+    case directory do
       nil ->
+        if type == :playlist, do: remove_previous_playlist_files(source, nil, previous_directory, stored)
         {:ok, 0}
 
       directory ->
@@ -52,6 +57,11 @@ defmodule Pinchflat.Sources.PlaylistFiles do
 
         written = Enum.flat_map(playlists, &write_playlist(source, directory, &1))
         remove_stale(source, directory, written)
+
+        if type == :playlist and (playlists == [] or written != []) do
+          remove_previous_playlist_files(source, directory, previous_directory, stored)
+        end
+
         {:ok, length(written)}
     end
   rescue
@@ -76,7 +86,8 @@ defmodule Pinchflat.Sources.PlaylistFiles do
 
     case common_directory(candidate_paths) do
       nil -> fallback_directory(source, template_dir, media_root)
-      common -> choose_directory(common, template_dir, media_root)
+      common when type == :playlist -> if common != media_root, do: common
+      common -> choose_channel_directory(common, template_dir, media_root)
     end
   end
 
@@ -201,6 +212,29 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     |> Enum.each(&File.rm/1)
   end
 
+  # The previous common folder can be any ancestor of a download. The fixed
+  # folder also covers files written by versions that preferred that folder.
+  defp remove_previous_playlist_files(source, directory, previous_directory, stored_paths) do
+    media_root = Application.fetch_env!(:pinchflat, :media_directory)
+
+    stored_paths
+    |> Enum.map(&Path.dirname/1)
+    |> Enum.uniq()
+    |> Enum.flat_map(&download_directories(&1, media_root))
+    |> Enum.concat([source_template_directory(source), previous_directory])
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 in [nil, directory, media_root]))
+    |> Enum.each(&remove_stale(source, &1, []))
+  end
+
+  defp download_directories(directory, media_root) do
+    if String.starts_with?(directory, media_root <> "/") do
+      [directory | download_directories(Path.dirname(directory), media_root)]
+    else
+      []
+    end
+  end
+
   defp replaceable?(%Source{id: source_id}, path) when is_integer(source_id) do
     case read_marker_source_id(path) do
       nil -> false
@@ -261,7 +295,7 @@ defmodule Pinchflat.Sources.PlaylistFiles do
     end
   end
 
-  defp choose_directory(common, template_dir, media_root) do
+  defp choose_channel_directory(common, template_dir, media_root) do
     cond do
       template_dir != media_root and (common == template_dir || String.starts_with?(common, template_dir <> "/")) ->
         template_dir
