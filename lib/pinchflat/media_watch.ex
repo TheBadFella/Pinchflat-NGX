@@ -12,6 +12,7 @@ defmodule Pinchflat.MediaWatch do
 
   alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.Downloading.FirstArtifact
+  alias Pinchflat.Downloading.FormatDetails
   alias Pinchflat.Media
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Metadata.MetadataFileHelpers
@@ -672,7 +673,7 @@ defmodule Pinchflat.MediaWatch do
          {:ok, watch} <- locked_watch(lease.watch_id),
          :ok <- verify_live_lease(watch, lease),
          true <- watch.observation_version == lease.observation_version,
-         true <- replacement_eligible?(watch),
+         true <- commit_allowed?(lease, watch),
          true <- watch.archive_state == "published" do
       {:ok, watch}
     else
@@ -702,7 +703,7 @@ defmodule Pinchflat.MediaWatch do
     with true <- destructive_enabled?(),
          true <- watch.lease_owner == lease.owner and watch.lease_generation == lease.generation,
          true <- watch.observation_version == lease.observation_version,
-         true <- replacement_eligible?(watch),
+         true <- commit_allowed?(lease, watch),
          true <- watch.archive_state == "published",
          {:ok, ^archive_digest} <- OriginalArchive.manifest_digest(watch) do
       :ok
@@ -752,7 +753,8 @@ defmodule Pinchflat.MediaWatch do
       "lease" => %{
         "owner" => lease.owner,
         "generation" => lease.generation,
-        "observation_version" => lease.observation_version
+        "observation_version" => lease.observation_version,
+        "operation_kind" => lease.operation_kind
       },
       "active" => active,
       "staged" => staged,
@@ -1404,6 +1406,144 @@ defmodule Pinchflat.MediaWatch do
       error -> error
     end
   end
+
+  @doc "Issues a short-lived confirmation for restoring the current saved original."
+  def original_restore_confirmation(%Watch{} = watch) do
+    with true <- original_restore_allowed?(watch),
+         {:ok, digest} <- OriginalArchive.manifest_digest(watch) do
+      data = {watch.id, watch.media_item_uuid, watch.lease_generation, digest}
+      {:ok, Phoenix.Token.sign(PinchflatWeb.Endpoint, "restore-media-watch-original", data)}
+    else
+      _ -> {:error, :original_restore_unavailable}
+    end
+  end
+
+  @doc """
+  Replaces the current files with the verified saved original using the watched replacement journal.
+
+  A matching artifact layout is required so the existing library paths and sidecar
+  associations can be restored together. Returns {:ok, %MediaItem{}} | {:error, term()}.
+  """
+  def restore_original(%MediaItem{} = item, token, opts \\ []) do
+    with {:ok, watch, digest} <- check_original_restore_confirmation(item, token),
+         :ok <- ensure_no_pending_intent(watch),
+         {:ok, lease} <- claim_lease(item.id, "restore_original") do
+      try do
+        with true <- lease.generation == watch.lease_generation + 1,
+             {:ok, ^digest} <- OriginalArchive.manifest_digest(watch),
+             item = Repo.preload(Repo.reload!(item), :metadata),
+             {:ok, manifest} <- verify_archive(watch),
+             {:ok, restore_files} <- original_restore_files(item, watch, manifest) do
+          restore_original_files(item, lease, restore_files, opts)
+        else
+          false -> {:error, :original_restore_unavailable}
+          {:ok, _other_digest} -> {:error, :original_restore_unavailable}
+          error -> error
+        end
+      after
+        release_lease(lease)
+      end
+    end
+  end
+
+  @doc "Checks whether a signed restore confirmation matches the current watch."
+  def check_original_restore_confirmation(%MediaItem{} = item, token) when is_binary(token) do
+    with {:ok, {id, uuid, generation, digest}} <-
+           Phoenix.Token.verify(PinchflatWeb.Endpoint, "restore-media-watch-original", token, max_age: 600),
+         %Watch{id: ^id, media_item_uuid: ^uuid, lease_generation: ^generation} = watch <-
+           get_watch_for_media_item(item.id),
+         true <- original_restore_allowed?(watch) do
+      {:ok, watch, digest}
+    else
+      _ -> {:error, :original_restore_unavailable}
+    end
+  end
+
+  def check_original_restore_confirmation(_item, _token), do: {:error, :original_restore_unavailable}
+
+  defp original_restore_allowed?(watch) do
+    is_nil(watch.released_at) and watch.archive_state == "published" and destructive_enabled?() and
+      not Pinchflat.LegacyMigration.legacy_migration_pending?()
+  end
+
+  defp commit_allowed?(%Lease{operation_kind: "restore_original"}, watch), do: original_restore_allowed?(watch)
+  defp commit_allowed?(_lease, watch), do: replacement_eligible?(watch)
+
+  defp original_restore_files(item, watch, manifest) do
+    with {:ok, %{entries: entries}} <- OriginalArchive.archive_entries(item),
+         indexed = Map.new(entries, &{&1.role, Path.expand(&1.source)}),
+         files = manifest["files"],
+         true <- length(entries) == length(files) and map_size(indexed) == length(entries) do
+      Enum.reduce_while(files, {:ok, []}, fn file, {:ok, acc} ->
+        with {:ok, target} <- Map.fetch(indexed, file["role"]),
+             :ok <- safe_restore_path(target),
+             {:ok, saved} <- archive_source(watch, file),
+             true <- Path.extname(saved) == Path.extname(target) do
+          {:cont, {:ok, [{saved, target, file} | acc]}}
+        else
+          _ -> {:halt, {:error, :original_restore_layout_changed}}
+        end
+      end)
+    else
+      _ -> {:error, :original_restore_layout_changed}
+    end
+  end
+
+  defp restore_original_files(item, lease, files, opts) do
+    source_map = Map.new(files, fn {source, target, _file} -> {source, target} end)
+    media_path = Path.expand(item.media_filepath)
+    attrs = original_restore_attributes(files)
+
+    commit_replacement(
+      lease,
+      item,
+      %{source_map: source_map},
+      fn pre_images -> stage_original_files(files, pre_images, media_path) end,
+      fn _prepared -> Media.update_media_item(item, attrs) end,
+      opts
+    )
+  end
+
+  defp stage_original_files(files, pre_images, media_path) do
+    Enum.reduce_while(files, {:ok, %{"filepath" => media_path}}, fn {source, target, file}, result ->
+      with {:ok, backup} <- Map.fetch(pre_images, target),
+           temporary = DownloadStaging.incoming_path(target, backup),
+           :ok <- copy_verified_temporary(source, Map.put(file, "temporary", temporary)) do
+        {:cont, result}
+      else
+        :error -> {:halt, {:error, :active_file_changed}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp original_restore_attributes(files) do
+    {_source, _target, media} = Enum.find(files, fn {_, _, file} -> file["role"] == "media" end)
+
+    attrs =
+      case Enum.find(files, fn {_, _, file} -> file["role"] == "internal-metadata" end) do
+        {source, _target, _file} ->
+          case MetadataFileHelpers.read_compressed_metadata(source) do
+            {:ok, info} ->
+              info
+              |> FormatDetails.from_info()
+              |> Map.take([:video_height, :video_codec, :audio_codec])
+              |> Map.put(:duration_seconds, restore_duration(info["duration"]))
+
+            _ ->
+              %{}
+          end
+
+        nil ->
+          %{}
+      end
+
+    Map.merge(%{video_height: nil, video_codec: nil, audio_codec: nil, duration_seconds: nil}, attrs)
+    |> Map.put(:media_size_bytes, media["size"])
+  end
+
+  defp restore_duration(seconds) when is_number(seconds) and seconds >= 0, do: round(seconds)
+  defp restore_duration(_seconds), do: nil
 
   @doc """
   Restores only the active files that are genuinely missing for a watched item,

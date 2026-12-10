@@ -254,6 +254,11 @@
                 variant="outline"
                 size="compact"
               >Compare versions</.button>
+              <.button
+                href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/restore"}
+                variant="outline"
+                size="compact"
+              >Restore original</.button>
             </div>
             <details :if={!@watch.released_at && Enum.any?(@archive_files, &(&1["role"] != "media"))} class="mt-2">
               <summary class="theme-touch-target cursor-pointer py-3 text-xs text-theme-primary underline">

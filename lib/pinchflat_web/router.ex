@@ -161,6 +161,8 @@ defmodule PinchflatWeb.Router do
         get "/original/files/:role", MediaItems.OriginalController, :file
         get "/original/release", MediaItems.OriginalController, :confirm
         post "/original/release", MediaItems.OriginalController, :release
+        get "/original/restore", MediaItems.OriginalController, :confirm_restore
+        post "/original/restore", MediaItems.OriginalController, :restore
       end
     end
   end

@@ -1,0 +1,20 @@
+<div class="theme-surface-raised mx-auto max-w-2xl space-y-6 p-6">
+  <h2 class="text-title-md2 font-bold text-theme-on-surface">Restore saved original?</h2>
+  <p class="break-words text-theme-on-surface">{@media_item.title}</p>
+  <div class="theme-status-card theme-status-card-warning space-y-3 text-sm">
+    <p>This replaces the current video and its associated files with the verified saved original.</p>
+    <p>
+      The current version is kept until the restore completes. The saved original stays available under Watch details.
+    </p>
+  </div>
+  <.form
+    for={%{}}
+    action={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/restore"}
+    method="post"
+    class="flex flex-wrap gap-3"
+  >
+    <input type="hidden" name="confirmation" value={@token} />
+    <.button type="submit" variant="danger">Restore original</.button>
+    <.button href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}"} variant="outline">Cancel</.button>
+  </.form>
+</div>
