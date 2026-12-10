@@ -120,7 +120,7 @@
           </p>
         </div>
       </div>
-      <details id="watch-details" class="mt-1 text-theme-on-surface">
+      <details id="watch-details" open={@version_comparison != nil} class="mt-1 text-theme-on-surface">
         <summary class="theme-touch-target min-h-11 cursor-pointer py-3 text-theme-primary underline">
           Watch details
         </summary>
@@ -248,6 +248,12 @@
                 variant="outline"
                 size="compact"
               >Download original</.button>
+              <.button
+                :if={@version_comparison == nil}
+                href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}?compare=1#watch-comparison"}
+                variant="outline"
+                size="compact"
+              >Compare versions</.button>
             </div>
             <details :if={!@watch.released_at && Enum.any?(@archive_files, &(&1["role"] != "media"))} class="mt-2">
               <summary class="theme-touch-target cursor-pointer py-3 text-xs text-theme-primary underline">
@@ -264,6 +270,50 @@
                 </li>
               </ul>
             </details>
+          </section>
+          <section
+            :if={@version_comparison}
+            id="watch-comparison"
+            tabindex="-1"
+            class="min-w-0 scroll-mt-16 sm:col-span-2"
+          >
+            <h4 class="mb-3 font-semibold">Compare versions</h4>
+            <%= case @version_comparison do %>
+              <% {:ok, rows} -> %>
+                <table class="block w-full table-fixed border-collapse text-left text-sm sm:table">
+                  <thead class="block border-b border-theme-outline/50 sm:table-header-group">
+                    <tr class="grid grid-cols-2 gap-x-2 sm:table-row">
+                      <th scope="col" class="hidden px-1 py-2 sm:table-cell">Property</th>
+                      <th scope="col" class="px-1 py-2">Current file</th>
+                      <th scope="col" class="px-1 py-2">Saved original</th>
+                    </tr>
+                  </thead>
+                  <tbody class="block sm:table-row-group">
+                    <tr
+                      :for={row <- rows}
+                      class="grid grid-cols-2 gap-x-2 border-b border-theme-outline/50 sm:table-row"
+                    >
+                      <th scope="row" class="col-span-2 px-1 pt-2 font-normal wrap-anywhere sm:py-2">{row.label}</th>
+                      <td class={["px-1 py-2 wrap-anywhere", row.changed? && "font-semibold"]}>{row.current}</td>
+                      <td class={["px-1 py-2 wrap-anywhere", row.changed? && "font-semibold"]}>{row.saved}</td>
+                    </tr>
+                    <tr class="grid grid-cols-2 gap-x-2 sm:table-row">
+                      <th scope="row" class="col-span-2 px-1 pt-2 font-normal sm:py-2">Downloaded</th>
+                      <td class="px-1 py-2">
+                        {format_watch_timestamp(
+                          @media_item.media_redownloaded_at || @media_item.media_downloaded_at,
+                          "%Y-%m-%d %H:%M"
+                        )}
+                      </td>
+                      <td class="px-1 py-2">{format_watch_timestamp(@watch.started_at, "%Y-%m-%d %H:%M")}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              <% {:error, _} -> %>
+                <p class="theme-status-card theme-status-card-warning">
+                  Could not read the current file or verify and read the saved original.
+                </p>
+            <% end %>
           </section>
           <section
             :if={@watch_events != []}
