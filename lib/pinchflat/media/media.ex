@@ -489,11 +489,13 @@ defmodule Pinchflat.Media do
   """
   def delete_media_files(%MediaItem{} = media_item, addl_attrs \\ %{}, opts \\ []) do
     filepath_attrs = MediaItem.filepath_attribute_defaults()
+    reason = Keyword.get(opts, :reason, :user)
     addl_attrs = maybe_add_manual_prevention_reason(media_item, addl_attrs)
 
     result =
       MediaWatch.with_deletion_fence(media_item, fn media_item ->
-        with :ok <- maybe_protect_watched_active_files(media_item, true),
+        with :ok <- allow_file_deletion(media_item, reason),
+             :ok <- maybe_protect_watched_active_files(media_item, true),
              {:ok, _} <- do_delete_media_files(media_item),
              {:ok, updated} <- update_media_item(media_item, Map.merge(filepath_attrs, addl_attrs)) do
           Tasks.delete_tasks_for(media_item)
@@ -502,7 +504,7 @@ defmodule Pinchflat.Media do
       end)
 
     if match?({:ok, _}, result) do
-      DeletionHistory.record_media_files_deletion(media_item, Keyword.get(opts, :reason, :user))
+      DeletionHistory.record_media_files_deletion(media_item, reason)
       run_user_script(:media_deleted, media_item)
       maybe_sync_playlist_files(media_item)
     end
@@ -648,6 +650,12 @@ defmodule Pinchflat.Media do
       end
     end
   end
+
+  defp allow_file_deletion(item, reason) when reason in [:retention, :download_cutoff, :keep_newest] do
+    if Source.archived?(Repo.get!(Source, item.source_id)), do: {:error, :archived_source}, else: :ok
+  end
+
+  defp allow_file_deletion(_item, _reason), do: :ok
 
   defp do_delete_media_files(media_item, opts \\ []) do
     mapped_struct = Map.from_struct(media_item)

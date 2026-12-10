@@ -1118,6 +1118,95 @@ defmodule Pinchflat.Sources do
     end
   end
 
+  @doc """
+  Creates an archived YouTube channel without remote lookup or indexing jobs.
+  """
+  def create_archived_channel(attrs) do
+    attrs |> Source.archived_channel_changeset() |> Repo.insert()
+  end
+
+  @doc """
+  Archives an existing channel while preserving its files and source settings.
+  Refuses the conversion while jobs that can change the channel are running.
+  """
+  def archive_channel(%Source{id: id}) do
+    :global.trans({__MODULE__.DirectoryMove, self()}, fn ->
+      with_move_queues_paused(fn ->
+        source = get_source!(id)
+
+        cond do
+          source.collection_type != :channel or Source.other_site?(source) ->
+            {:error, :not_youtube_channel}
+
+          not is_nil(source.marked_for_deletion_at) ->
+            {:error, :source_being_deleted}
+
+          Source.archived?(source) ->
+            {:ok, source}
+
+          archive_jobs_running?(source) ->
+            {:error, :source_jobs_running}
+
+          true ->
+            source
+            |> Ecto.Changeset.change(archived_at: DateTime.utc_now(:second), enabled: false, download_media: false)
+            |> commit_and_handle_tasks(run_post_commit_tasks: false)
+        end
+      end)
+    end)
+  end
+
+  @doc """
+  Activates an archive if YouTube resolves the same channel.
+  Automatic downloading stays off until explicitly enabled.
+  """
+  def activate_archived_channel(%Source{archived_at: archived_at} = source) when not is_nil(archived_at) do
+    opts =
+      DownloadOptionBuilder.player_client_options(source.player_client) ++ Pinchflat.YtDlp.PoTokenProvider.options()
+
+    lookup = [source_type: :channel, use_cookies: source.cookie_behaviour == :all_operations, skip_sleep_interval: true]
+    channel_id = source.collection_id
+
+    with {:ok, %{channel_id: ^channel_id} = details} <-
+           MediaCollection.get_source_details(source.original_url, opts, lookup),
+         :channel <- detected_source_type(details) do
+      :global.trans({__MODULE__.DirectoryMove, self()}, fn ->
+        current = get_source!(source.id)
+
+        if current.archived_at == archived_at and is_nil(current.marked_for_deletion_at) do
+          current
+          |> Ecto.Changeset.change(
+            archived_at: nil,
+            enabled: true,
+            download_media: false,
+            removed_at: nil,
+            removed_reason: nil
+          )
+          |> commit_and_handle_tasks([])
+        else
+          {:error, :source_changed}
+        end
+      end)
+    else
+      _ -> {:error, :archived_channel_unavailable}
+    end
+  end
+
+  def activate_archived_channel(%Source{}), do: {:error, :not_archived}
+
+  defp archive_jobs_running?(source) do
+    active_source_jobs?(source) or
+      Repo.exists?(
+        from job in Oban.Job,
+          where: job.state == "executing",
+          where:
+            job.worker in [
+              "Pinchflat.Downloading.MediaRetentionWorker",
+              "Pinchflat.MediaWatch.ObservationWorker"
+            ]
+      )
+  end
+
   defp put_default_cookie_behaviour(attrs) when is_map(attrs) do
     if Map.get(attrs, :cookie_behaviour) in [nil, ""] and
          Map.get(attrs, "cookie_behaviour") in [nil, ""] do
@@ -1889,9 +1978,9 @@ defmodule Pinchflat.Sources do
 
   defp schedule_after_commit(changeset, source, opts) do
     results = [
-      maybe_handle_media_tasks(changeset, source),
-      maybe_run_indexing_task(changeset, source),
-      maybe_run_metadata_storage_task(changeset, source),
+      unless(Source.archived?(source), do: maybe_handle_media_tasks(changeset, source)),
+      unless(Source.archived?(source), do: maybe_run_indexing_task(changeset, source)),
+      unless(Source.archived?(source), do: maybe_run_metadata_storage_task(changeset, source)),
       maybe_sync_playlist_files(changeset, source)
     ]
 

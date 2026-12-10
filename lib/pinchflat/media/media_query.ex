@@ -408,7 +408,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def cullable do
     dynamic(
       [mi, source],
-      ^downloaded() and
+      is_nil(source.archived_at) and
+        ^downloaded() and
         ^past_retention_period() and
         not (^culling_prevented()) and
         not (^watch_protected())
@@ -418,7 +419,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def deletable_based_on_source_cutoff(today \\ Date.utc_today()) do
     dynamic(
       [mi, source],
-      ^downloaded() and
+      is_nil(source.archived_at) and
+        ^downloaded() and
         not (^upload_date_after_source_cutoff(today)) and
         not (^culling_prevented()) and
         not (^watch_protected())
@@ -457,7 +459,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def deletable_beyond_keep_newest_count do
     dynamic(
       [mi, source],
-      not is_nil(source.keep_newest_count) and
+      is_nil(source.archived_at) and
+        not is_nil(source.keep_newest_count) and
         ^downloaded() and
         not (^culling_prevented()) and
         not (^watch_protected()) and

@@ -38,7 +38,9 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
       rows =
         prepared
         |> Enum.flat_map(fn {source, item_rows, series_dir_result} ->
-          item_rows ++ rows_for_source_artifacts(plan, source, series_dir_result, ownership_map)
+          source_plan = local_plan_for_archive(plan, source)
+          source_rows = rows_for_source_artifacts(source_plan, source, series_dir_result, ownership_map)
+          preserve_archived_files(item_rows ++ source_rows, source)
         end)
         |> detect_collisions()
 
@@ -69,6 +71,8 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   end
 
   defp prepare_source(plan, source) do
+    plan = local_plan_for_archive(plan, source)
+
     media_items =
       MediaQuery.new()
       |> where(^MediaQuery.for_source(source))
@@ -197,7 +201,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
           sidecar_rows(plan, media_item, Path.rootname(new_media_filepath))
 
       {:error, :no_metadata} ->
-        [item_row(plan, media_item, :skip, "media", detail: no_metadata_detail(plan))]
+        [item_row(plan, media_item, :skip, "media", detail: no_metadata_detail(plan, media_item.source))]
 
       {:error, message} ->
         [item_row(plan, media_item, :skip, "media", detail: "Path prediction failed: #{message}")]
@@ -247,11 +251,21 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
     end
   end
 
-  defp no_metadata_detail(%{mode: :local}) do
+  defp no_metadata_detail(_plan, %Source{archived_at: %DateTime{}}) do
+    "No matching stored metadata or local info.json for this archived video"
+  end
+
+  defp no_metadata_detail(%{mode: :local}, _source) do
     "No stored metadata to render the new path from — run in Online or Full sync mode to fetch it"
   end
 
-  defp no_metadata_detail(_plan), do: "No stored metadata and the network fetch failed"
+  defp no_metadata_detail(_plan, _source), do: "No stored metadata and the network fetch failed"
+
+  defp local_plan_for_archive(plan, %Source{archived_at: %DateTime{}}), do: %{plan | mode: :local}
+  defp local_plan_for_archive(plan, _source), do: plan
+
+  defp preserve_archived_files(rows, %Source{archived_at: %DateTime{}}), do: Enum.reject(rows, &(&1.action == :delete))
+  defp preserve_archived_files(rows, _source), do: rows
 
   defp media_move_rows(plan, media_item, new_media_filepath) do
     move_or_skip_rows(plan, media_item, "media", media_item.media_filepath, new_media_filepath)

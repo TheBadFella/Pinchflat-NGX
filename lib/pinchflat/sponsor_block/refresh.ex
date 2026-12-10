@@ -10,7 +10,8 @@ defmodule Pinchflat.SponsorBlock.Refresh do
 
   @doc "Reports whether the item has a local video configured to mark SponsorBlock chapters."
   def configured?(%MediaItem{media_filepath: path, source: %Source{} = source}) when is_binary(path) do
-    String.downcase(Path.extname(path)) in [".mp4", ".mkv"] and not Source.other_site?(source) and
+    String.downcase(Path.extname(path)) in [".mp4", ".mkv"] and
+      not Source.other_site?(source) and not Source.archived?(source) and
       Source.effective_sponsorblock_mark_categories(source) != [] and
       Source.effective_sponsorblock_remove_categories(source) == []
   end

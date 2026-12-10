@@ -1,0 +1,40 @@
+<div class="mb-6 flex items-center gap-3">
+  <.link
+    href={~p"/sources/new"}
+    aria-label="Back to New Source"
+    class="theme-icon-button theme-outline-button"
+  >
+    <.icon name="hero-arrow-left" class="h-5 w-5" />
+  </.link>
+  <h2 class="text-title-md2 font-bold text-theme-on-surface">Add Archived Channel</h2>
+</div>
+
+<div class="theme-surface-raised space-y-6 px-5 py-6 sm:px-7.5">
+  <p class="text-theme-on-surface-muted">
+    Create a local archive for a YouTube channel. Pinchflat will use its channel ID to match existing downloads.
+  </p>
+
+  <.form
+    :let={form}
+    for={@changeset}
+    as={:source}
+    action={~p"/sources/archived"}
+    method="post"
+    class="max-w-xl space-y-4"
+  >
+    <.input field={form[:custom_name]} label="Channel name" required />
+    <.input field={form[:collection_id]} label="YouTube channel ID" help="Starts with UC." required />
+    <.input field={form[:description]} type="textarea" label="Description" />
+    <.input
+      field={form[:media_profile_id]}
+      type="select"
+      label="Media profile"
+      options={Enum.map(@media_profiles, &{&1.name, &1.id})}
+      required
+    />
+    <p :for={error <- form[:original_url].errors} class="text-theme-error" role="alert">
+      {translate_error(error)}
+    </p>
+    <.button type="submit">Create Archived Channel</.button>
+  </.form>
+</div>

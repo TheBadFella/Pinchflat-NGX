@@ -14,6 +14,7 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
   alias Pinchflat.Sources
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Settings
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Media.MediaQuery
@@ -66,10 +67,20 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
   """
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"id" => source_id} = args}) do
+    source = Repo.preload(Sources.get_source!(source_id), [:metadata, :media_profile])
+    if Source.archived?(source), do: {:cancel, :archived_source}, else: refresh_source(source, args)
+  rescue
+    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
+    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+  end
+
+  def perform(%Oban.Job{args: %{id: source_id} = args} = job) do
+    perform(%{job | args: Map.put(args, "id", source_id)})
+  end
+
+  defp refresh_source(source, args) do
     mode = Map.get(args, "mode") || Map.get(args, :mode)
     artwork_repair? = mode in ["artwork_repair", :artwork_repair]
-
-    source = Repo.preload(Sources.get_source!(source_id), [:metadata, :media_profile])
 
     series_directory_result =
       if artwork_repair? do
@@ -112,19 +123,12 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
           end
 
         Logger.error(
-          "#{__MODULE__} could not fetch metadata for source ##{source_id} (#{source.original_url}): " <>
+          "#{__MODULE__} could not fetch metadata for source ##{source.id} (#{source.original_url}): " <>
             "#{inspect(error)}." <> decode_hint
         )
 
         {:error, :source_metadata_fetch_failed}
     end
-  rescue
-    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
-    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
-  end
-
-  def perform(%Oban.Job{args: %{id: source_id} = args} = job) do
-    perform(%{job | args: Map.put(args, "id", source_id)})
   end
 
   defp handle_unavailable_fallback(source) do

@@ -205,6 +205,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   Returns a map with `:label`, `:icon`, `:pill_class` (the bordered pill on a
   source's page) and `:switch_class` (the enable switch in the sources list).
   """
+  def source_status(%{archived_at: %DateTime{}}, _downloading?),
+    do: %{
+      label: "Archived",
+      icon: "hero-archive-box",
+      pill_class: "theme-pill-info",
+      switch_class: "theme-status-switch-neutral"
+    }
+
   def source_status(%{removed_at: %DateTime{}}, _downloading?),
     do: %{
       label: "Removed on YouTube",
@@ -293,6 +301,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         aria-label={"#{@status.label}. #{String.capitalize(@action)} #{@source.custom_name}"}
         data-source-status={@status.label}
         class={["theme-status-switch", @status.switch_class]}
+        disabled={not is_nil(Map.get(@source, :archived_at))}
         phx-click="toggle_source_enabled"
         phx-value-id={@source.id}
       >
@@ -415,6 +424,11 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
       <:option><.link href={~p"/sources/new?template_id=#{@source.id}"}>Use as Template</.link></:option>
       <:option><.link href={~p"/sources/#{@source.id}/relink"}>Relink Moved Files</.link></:option>
+      <:option :if={Map.get(@source, :collection_type) == :channel && !Map.get(@source, :archived_at)}>
+        <.action_form action={~p"/sources/#{@source.id}/archive"} return_to={@return_to}>
+          Archive Channel
+        </.action_form>
+      </:option>
       <:option>
         <div class="h-px w-full bg-theme-outline/70"></div>
       </:option>

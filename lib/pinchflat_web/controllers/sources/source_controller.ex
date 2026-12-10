@@ -51,6 +51,8 @@ defmodule PinchflatWeb.Sources.SourceController do
     :relink,
     :apply_relink,
     :check_removed,
+    :archive_channel,
+    :activate_archived_channel,
     :upload_poster,
     :set_poster_url,
     :remove_poster
@@ -211,6 +213,29 @@ defmodule PinchflatWeb.Sources.SourceController do
       )
     )
   end
+
+  def new_archived(conn, _params) do
+    profiles = media_profiles()
+    profile_id = Profiles.default_media_profile_id(profiles) || if(profile = List.first(profiles), do: profile.id)
+    changeset = Source.archived_channel_changeset(%{media_profile_id: profile_id})
+    render(conn, :new_archived, changeset: changeset, media_profiles: profiles)
+  end
+
+  def create_archived(conn, %{"source" => attrs}) when is_map(attrs) do
+    case Sources.create_archived_channel(attrs) do
+      {:ok, source} ->
+        conn
+        |> put_flash(:info, "Archived channel created. Choose a folder to import its downloads.")
+        |> redirect(to: ~p"/sources/#{source}/import_downloads")
+
+      {:error, changeset} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> render(:new_archived, changeset: changeset, media_profiles: media_profiles())
+    end
+  end
+
+  def create_archived(conn, _params), do: create_archived(conn, %{"source" => %{}})
 
   operation(:create,
     operation_id: "Sources.SourceController.create",
@@ -792,6 +817,43 @@ defmodule PinchflatWeb.Sources.SourceController do
       "Metadata refresh enqueued.",
       &SourceActions.kickoff(:refresh_metadata, &1)
     )
+  end
+
+  def archive_channel(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    case Sources.archive_channel(source) do
+      {:ok, archived} ->
+        conn
+        |> put_flash(:info, "Channel archived. Its downloads are available offline.")
+        |> redirect(to: ~p"/sources/#{archived}")
+
+      {:error, reason} when reason in [:queues_not_paused, :source_jobs_running] ->
+        conn
+        |> put_flash(:error, "Wait for background work to finish, then archive this channel again.")
+        |> redirect(to: ~p"/sources/#{source}")
+
+      _error ->
+        conn
+        |> put_flash(:error, "This channel could not be archived.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
+  end
+
+  def activate_archived_channel(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    case Sources.activate_archived_channel(source) do
+      {:ok, active} ->
+        conn
+        |> put_flash(:info, "Channel activated. Automatic downloads are off until you enable them.")
+        |> redirect(to: ~p"/sources/#{active}")
+
+      _error ->
+        conn
+        |> put_flash(:error, "Could not verify this channel on YouTube. It remains archived.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
   end
 
   def check_removed(conn, %{"source_id" => id}) do

@@ -63,6 +63,9 @@ defmodule Pinchflat.Sources.SourceActions do
 
   Returns what the underlying helper returns: {:ok, task}, {:error, reason} or a list of those.
   """
+  def kickoff(action, %Source{archived_at: archived_at}) when not is_nil(archived_at) and action != :sync_files,
+    do: {:error, :archived_source}
+
   def kickoff(:download_pending, source), do: DownloadingHelpers.retry_pending_download_tasks(source)
   def kickoff(:redownload_existing, source), do: DownloadingHelpers.kickoff_redownload_for_existing_media(source)
   def kickoff(:upgrade_resolution, source), do: ResolutionUpgradeWorker.kickoff_with_task(source)
@@ -109,6 +112,9 @@ defmodule Pinchflat.Sources.SourceActions do
     |> Repo.one()
     |> Kernel.>(0)
   end
+
+  defp bulk_kickoff(action, %Source{archived_at: archived_at}) when not is_nil(archived_at) and action != :sync_files,
+    do: :skipped
 
   defp bulk_kickoff(action, %Source{download_media: false})
        when action in [:download_pending, :redownload_existing, :upgrade_resolution],

@@ -239,6 +239,7 @@ defmodule Pinchflat.Sources.Source do
     field :playlist_exclusions_synced, :boolean, default: true
     # Set by Pinchflat.Sources.SourceRemoval when YouTube reports the content removed.
     field :removed_at, :utc_datetime
+    field :archived_at, :utc_datetime
     field :removed_reason, :string
     field :source_type, Ecto.Enum, values: [:automatic, :channel, :playlist, :video], virtual: true, default: :automatic
     field :index_frequency_minutes, :integer, default: 60 * 24
@@ -430,6 +431,49 @@ defmodule Pinchflat.Sources.Source do
   def other_site?(%__MODULE__{collection_id: "yt-dlp:" <> _}), do: true
   def other_site?(_), do: false
 
+  @doc """
+  Builds an offline YouTube channel from user-supplied metadata.
+  """
+  def archived_channel_changeset(attrs) do
+    input =
+      %__MODULE__{}
+      |> cast(attrs, [:custom_name, :collection_id, :description, :media_profile_id])
+      |> update_change(:collection_id, &String.trim/1)
+      |> validate_required([:custom_name, :collection_id, :media_profile_id])
+      |> validate_format(:collection_id, ~r/\AUC[A-Za-z0-9_-]{22}\z/,
+        message: "must be a YouTube channel ID starting with UC"
+      )
+
+    if input.valid? do
+      channel_id = get_field(input, :collection_id)
+
+      %__MODULE__{}
+      |> changeset(
+        %{
+          custom_name: get_field(input, :custom_name),
+          collection_name: get_field(input, :custom_name),
+          collection_id: channel_id,
+          owner_channel_id: channel_id,
+          collection_type: :channel,
+          description: get_field(input, :description),
+          media_profile_id: get_field(input, :media_profile_id),
+          original_url: "https://www.youtube.com/channel/" <> channel_id,
+          enabled: false,
+          fast_index: false,
+          download_media: false
+        },
+        :pre_insert
+      )
+      |> put_change(:archived_at, DateTime.utc_now(:second))
+      |> foreign_key_constraint(:media_profile_id)
+    else
+      input
+    end
+  end
+
+  @doc "Returns whether a source is an offline archive."
+  def archived?(%__MODULE__{archived_at: archived_at}), do: not is_nil(archived_at)
+
   @doc false
   def changeset(source, attrs, validation_stage \\ :initial) do
     # See above for rationale
@@ -442,6 +486,7 @@ defmodule Pinchflat.Sources.Source do
 
     source
     |> cast(attrs, @allowed_fields)
+    |> validate_archived_changes()
     |> clear_removed_when_enabled()
     |> clear_video_source_filters()
     |> normalize_playlist_exclusions()
@@ -490,6 +535,22 @@ defmodule Pinchflat.Sources.Source do
     |> cast_assoc(:metadata, with: &SourceMetadata.changeset/2, required: false)
     |> unique_constraint([:collection_id, :media_profile_id, :title_filter_regex], error_key: :original_url)
   end
+
+  defp validate_archived_changes(%{data: %__MODULE__{archived_at: archived_at}} = changeset)
+       when not is_nil(archived_at) do
+    changeset
+    |> validate_change(:enabled, fn :enabled, enabled ->
+      if enabled, do: [enabled: "activate this archived channel first"], else: []
+    end)
+    |> validate_change(:download_media, fn :download_media, enabled ->
+      if enabled, do: [download_media: "activate this archived channel first"], else: []
+    end)
+    |> validate_change(:original_url, fn :original_url, _url ->
+      [original_url: "the channel URL is fixed while archived"]
+    end)
+  end
+
+  defp validate_archived_changes(changeset), do: changeset
 
   @doc """
   Returns the finite list of supported YouTube player-client choices.

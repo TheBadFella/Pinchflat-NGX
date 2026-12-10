@@ -17,6 +17,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   alias Pinchflat.Repo
   alias Pinchflat.Media
   alias Pinchflat.Sources
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Reconciliation
@@ -221,6 +222,14 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
         {:error, changeset}
     end
   end
+
+  defp apply_media_item_row(%{source: %Source{archived_at: %DateTime{}}}, %{action: action})
+       when action in [:delete, :redownload],
+       do: {:skipped, "Archived channel files are kept"}
+
+  defp apply_media_item_row(%{source: %Source{archived_at: %DateTime{}}}, %{action: :backfill, attribute: attribute})
+       when attribute in ["thumbnail", "subtitles"],
+       do: {:skipped, "An archived channel does not fetch media sidecars from YouTube"}
 
   defp apply_media_item_row(media_item, %{action: :move} = row) do
     case check_interrupted_media_move(media_item, row) do
@@ -546,6 +555,12 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   end
 
   # Record-only row: the series directory itself moved, no file operation
+  defp apply_source_row(%Source{archived_at: %DateTime{}}, %{action: :delete}),
+    do: {:skipped, "Archived channel files are kept"}
+
+  defp apply_source_row(%Source{archived_at: %DateTime{}}, %{action: :backfill, attribute: "source_images"}),
+    do: {:skipped, "An archived channel does not fetch series artwork from YouTube"}
+
   defp apply_source_row(source, %{action: :move, attribute: "series_directory"} = row) do
     if source.series_directory == row.from_path do
       {:ok, %{series_directory: row.to_path}}
