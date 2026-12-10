@@ -4,6 +4,7 @@ defmodule PinchflatWeb.MediaItems.OriginalController do
   alias Pinchflat.Media
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
+  alias Pinchflat.MediaWatch.RestoreOriginalWorker
   alias PinchflatWeb.MediaItems.MediaItemController
 
   def file(conn, params) do
@@ -57,6 +58,39 @@ defmodule PinchflatWeb.MediaItems.OriginalController do
 
     {kind, text} = message
     conn |> put_flash(kind, text) |> redirect(to: ~p"/sources/#{item.source_id}/media/#{item}")
+  end
+
+  def confirm_restore(conn, params) do
+    {item, watch} = scoped_watch!(params)
+
+    case MediaWatch.original_restore_confirmation(watch) do
+      {:ok, token} ->
+        conn
+        |> put_resp_header("cache-control", "private, no-store")
+        |> render(:confirm_restore, media_item: item, token: token)
+
+      {:error, _reason} ->
+        restore_redirect(conn, item, :error, "The saved original is unavailable for restoration.")
+    end
+  end
+
+  def restore(conn, params) do
+    {item, _watch} = scoped_watch!(params)
+
+    case RestoreOriginalWorker.kickoff(item, params["confirmation"]) do
+      {:ok, _task} ->
+        restore_redirect(conn, item, :info, "Restore queued. Check Activity for the result.")
+
+      {:error, :duplicate_job} ->
+        restore_redirect(conn, item, :error, "A restore is already queued for this video.")
+
+      {:error, _reason} ->
+        restore_redirect(conn, item, :error, "Unable to queue the restore. Open Watch details and try again.")
+    end
+  end
+
+  defp restore_redirect(conn, item, kind, message) do
+    conn |> put_flash(kind, message) |> redirect(to: ~p"/sources/#{item.source_id}/media/#{item}")
   end
 
   defp scoped_watch!(%{"source_id" => source_id, "media_item_id" => id}) do

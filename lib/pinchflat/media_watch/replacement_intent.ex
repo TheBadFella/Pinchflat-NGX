@@ -195,12 +195,46 @@ defmodule Pinchflat.MediaWatch.ReplacementIntent do
   """
   def restore(%{"watch_id" => watch_id} = intent) do
     with {:ok, manifest} <- OriginalArchive.verify_relative(manifest_relative_path(watch_id), watch_id: watch_id),
-         :ok <- restore_entries(intent, manifest) do
-      quarantine_new_destinations(intent)
+         :ok <- restore_entries(intent, manifest),
+         :ok <- quarantine_new_destinations(intent) do
+      clear_original_restore_copies(intent)
     end
   end
 
   def restore(_intent), do: {:error, :invalid_intent}
+
+  defp clear_original_restore_copies(%{
+         "lease" => %{"operation_kind" => "restore_original"},
+         "active" => active,
+         "operation_id" => operation_id
+       }) do
+    case Ecto.UUID.cast(operation_id) do
+      {:ok, ^operation_id} ->
+        Enum.reduce_while(active, :ok, fn %{"path" => path}, :ok ->
+          temporary = path <> ".pinchflat-incoming-" <> operation_id
+
+          with :ok <- safe_active_path(path),
+               :ok <- remove_restore_copy(temporary) do
+            {:cont, :ok}
+          else
+            {:error, reason} -> {:halt, {:error, reason}}
+          end
+        end)
+
+      _ ->
+        {:error, :invalid_intent}
+    end
+  end
+
+  defp clear_original_restore_copies(_intent), do: :ok
+
+  defp remove_restore_copy(path) do
+    case File.lstat(path) do
+      {:error, :enoent} -> :ok
+      {:ok, %{type: :regular}} -> File.rm(path)
+      _ -> {:error, :unexpected_restore_temporary}
+    end
+  end
 
   @restore_file_name "restore_intent.json"
 
