@@ -367,6 +367,36 @@ defmodule Pinchflat.Sources.PlaylistFilesTest do
   end
 
   describe "playlist sources" do
+    test "enabling playlist files uses the content folder below the fixed output directory" do
+      media_root = Application.fetch_env!(:pinchflat, :media_directory)
+      dir = Path.join(media_root, "Playlist-#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf!(dir) end)
+
+      playlist =
+        source_fixture(%{
+          collection_type: :playlist,
+          collection_name: "Existing mix",
+          custom_name: Path.relative_to(dir, media_root),
+          output_path_template_override: "/{{ source_custom_name }}/Season {{ upload_year }}/{{ title }}.{{ ext }}",
+          playlist_files: false
+        })
+
+      downloaded(playlist, dir, "Season 2026/one.mp4", %{media_id: "one", playlist_index: 1})
+      downloaded(playlist, dir, "Season 2026/two.mp4", %{media_id: "two", playlist_index: 2})
+      old_path = Path.join(dir, "Existing mix.m3u")
+      File.write!(old_path, "#EXTM3U\n#{PlaylistFiles.marker(playlist)}\nSeason 2026/one.mp4\n")
+
+      assert {:ok, playlist} = Sources.update_source(playlist, %{playlist_files: true})
+      season_path = Path.join(dir, "Season 2026/Existing mix.m3u")
+      assert File.read!(season_path) =~ "\none.mp4\n"
+      refute File.exists?(old_path)
+
+      downloaded(playlist, dir, "Season 2025/three.mp4", %{media_id: "three", playlist_index: 3})
+      assert {:ok, 1} = PlaylistFiles.sync(playlist)
+      assert File.read!(old_path) =~ "\nSeason 2025/three.mp4\n"
+      refute File.exists?(season_path)
+    end
+
     test "writes one file named after collection_name in index, uploaded_at, id order", %{dir: dir} do
       playlist =
         source_fixture(%{
