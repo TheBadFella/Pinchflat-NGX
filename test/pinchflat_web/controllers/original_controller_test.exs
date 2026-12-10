@@ -5,6 +5,7 @@ defmodule PinchflatWeb.OriginalControllerTest do
   import Pinchflat.ProfilesFixtures
   import Pinchflat.SourcesFixtures
 
+  alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
   alias Pinchflat.MediaWatch.Observation
@@ -129,11 +130,24 @@ defmodule PinchflatWeb.OriginalControllerTest do
       assert first["destination"] == item.media_filepath
       assert second["destination"] == item.thumbnail_filepath
       File.mkdir!(second["backup"])
+
+      quarantine =
+        Path.join(DownloadStaging.replacement_directory(), "quarantine-#{watch.id}-#{intent["operation_id"]}")
+
+      on_exit(fn ->
+        File.rmdir(second["backup"])
+        File.rm_rf!(quarantine)
+      end)
+
+      send(self(), {:restore_quarantine, quarantine})
     end
 
     assert {:error, {:pre_image_backup_failed, _}} =
              MediaWatch.restore_original(item, token, before_swap: fail_on_thumbnail)
 
+    assert_received {:restore_quarantine, quarantine}
+    assert [candidate] = File.ls!(quarantine)
+    assert File.read!(Path.join(quarantine, candidate)) == "first artifact"
     assert File.read!(item.media_filepath) == "current video"
     assert File.read!(item.thumbnail_filepath) == "current thumbnail"
     assert {:ok, original} = OriginalArchive.file(Repo.reload!(watch), "media")
