@@ -16,6 +16,7 @@ defmodule Pinchflat.Media do
   alias Pinchflat.Sources.PlaylistFiles
   alias Pinchflat.Sources.Source
   alias Pinchflat.Media.DownloadState
+  alias Pinchflat.Database
   alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
@@ -455,11 +456,10 @@ defmodule Pinchflat.Media do
     delete_files = Keyword.get(opts, :delete_files, false)
 
     result =
-      MediaWatch.with_deletion_fence(media_item, fn media_item ->
+      with_file_deletion_fence(media_item, fn media_item ->
         with :ok <- maybe_protect_watched_record(media_item),
              :ok <- maybe_protect_watched_active_files(media_item, delete_files),
-             {:ok, _} <-
-               if(delete_files, do: do_delete_media_files(media_item, preserve_shared: true), else: {:ok, media_item}),
+             {:ok, _} <- if(delete_files, do: do_delete_media_files(media_item), else: {:ok, 0}),
              :ok <- delete_internal_metadata_files(media_item) do
           Tasks.delete_tasks_for(media_item)
           Repo.delete(media_item)
@@ -493,23 +493,26 @@ defmodule Pinchflat.Media do
     addl_attrs = maybe_add_manual_prevention_reason(media_item, addl_attrs)
 
     result =
-      MediaWatch.with_deletion_fence(media_item, fn media_item ->
+      with_file_deletion_fence(media_item, fn media_item ->
         with :ok <- allow_file_deletion(media_item, reason),
              :ok <- maybe_protect_watched_active_files(media_item, true),
-             {:ok, _} <- do_delete_media_files(media_item),
+             {:ok, removed} <- do_delete_media_files(media_item),
              {:ok, updated} <- update_media_item(media_item, Map.merge(filepath_attrs, addl_attrs)) do
           Tasks.delete_tasks_for(media_item)
-          {:ok, updated}
+          {:ok, {updated, removed}}
         end
       end)
 
-    if match?({:ok, _}, result) do
-      DeletionHistory.record_media_files_deletion(media_item, reason)
-      run_user_script(:media_deleted, media_item)
-      maybe_sync_playlist_files(media_item)
-    end
+    case result do
+      {:ok, {updated, removed}} ->
+        DeletionHistory.record_media_files_deletion(media_item, reason, removed)
+        run_user_script(:media_deleted, media_item)
+        maybe_sync_playlist_files(media_item)
+        {:ok, updated}
 
-    result
+      error ->
+        error
+    end
   end
 
   @doc """
@@ -657,46 +660,70 @@ defmodule Pinchflat.Media do
 
   defp allow_file_deletion(_item, _reason), do: :ok
 
-  defp do_delete_media_files(media_item, opts \\ []) do
+  defp with_file_deletion_fence(item, fun) do
+    MediaWatch.with_deletion_fence(item, fn fresh ->
+      if Repo.in_transaction?() do
+        lock_file_cleanup()
+        fun.(fresh)
+      else
+        opts = if Database.sqlite?(), do: [mode: :immediate], else: []
+
+        Repo.transact(
+          fn ->
+            lock_file_cleanup()
+            fun.(Repo.reload!(fresh))
+          end,
+          opts
+        )
+      end
+    end)
+  end
+
+  defp lock_file_cleanup do
+    # SQLite already has a write lock. On PostgreSQL, serialize the reference
+    # check and unlink across media rows so concurrent cleanup finds the last owner.
+    if Database.postgres?(), do: Repo.query!("SELECT pg_advisory_xact_lock(870072)")
+    :ok
+  end
+
+  defp do_delete_media_files(media_item) do
     mapped_struct = Map.from_struct(media_item)
 
-    result =
-      MediaItem.filepath_attributes()
-      |> Enum.map(fn
-        :subtitle_filepaths = field -> Enum.map(mapped_struct[field], fn [_, filepath] -> filepath end)
-        field -> List.wrap(mapped_struct[field])
-      end)
-      |> List.flatten()
-      |> Enum.filter(&is_binary/1)
-      |> Enum.uniq()
-      |> Enum.reject(fn path ->
-        opts[:preserve_shared] && FileReferences.shared?(path, media_item_id: media_item.id)
-      end)
-      |> delete_paths()
-
-    case result do
-      :ok -> {:ok, media_item}
-      error -> error
-    end
+    MediaItem.filepath_attributes()
+    |> Enum.map(fn
+      :subtitle_filepaths = field -> Enum.map(mapped_struct[field], fn [_, filepath] -> filepath end)
+      field -> List.wrap(mapped_struct[field])
+    end)
+    |> List.flatten()
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+    |> Enum.reject(&FileReferences.shared?(&1, media_item_id: media_item.id))
+    |> delete_paths()
   end
 
   defp delete_internal_metadata_files(media_item) do
     metadata = Repo.preload(media_item, :metadata).metadata || %MediaMetadata{}
     mapped_struct = Map.from_struct(metadata)
 
-    MediaMetadata.filepath_attributes()
-    |> Enum.map(fn field -> mapped_struct[field] end)
-    |> Enum.filter(&is_binary/1)
-    |> delete_paths()
+    result =
+      MediaMetadata.filepath_attributes()
+      |> Enum.map(fn field -> mapped_struct[field] end)
+      |> Enum.filter(&is_binary/1)
+      |> delete_paths()
+
+    case result do
+      {:ok, _count} -> :ok
+      error -> error
+    end
   end
 
   defp delete_paths(paths) do
     paths
     |> Enum.uniq()
-    |> Enum.reduce_while(:ok, fn path, :ok ->
+    |> Enum.reduce_while({:ok, 0}, fn path, {:ok, count} ->
       case FilesystemUtils.delete_file_and_remove_empty_directories(path) do
-        :ok -> {:cont, :ok}
-        {:error, :enoent} -> {:cont, :ok}
+        :ok -> {:cont, {:ok, count + 1}}
+        {:error, :enoent} -> {:cont, {:ok, count}}
         {:error, reason} -> {:halt, {:error, {:file_delete_failed, path, reason}}}
       end
     end)

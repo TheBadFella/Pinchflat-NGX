@@ -49,12 +49,12 @@ defmodule Pinchflat.DeletionHistory do
 
   Returns {:ok, %DeletionEvent{}} | {:error, term()}
   """
-  def record_media_files_deletion(%MediaItem{} = media_item, reason \\ :user) do
+  def record_media_files_deletion(%MediaItem{} = media_item, reason, removed) do
     source = media_item |> Repo.preload(:source) |> Map.get(:source)
 
     Logger.info(
-      "Deleted files for media item ##{media_item.id} #{inspect(media_item.title)} (#{media_item.media_id}) " <>
-        "from source ##{media_item.source_id} reason=#{reason}"
+      "Cleared file references for media item ##{media_item.id} #{inspect(media_item.title)} (#{media_item.media_id}) " <>
+        "from source ##{media_item.source_id} reason=#{reason} paths_removed=#{removed}"
     )
 
     insert(%{
@@ -68,7 +68,7 @@ defmodule Pinchflat.DeletionHistory do
       media_id: media_item.media_id,
       media_title: media_item.title,
       item_count: 1,
-      files_deleted: true
+      files_deleted: removed > 0
     })
   end
 
