@@ -73,13 +73,14 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
   Returns :ok | {:ok, %Task{}} | {:error, reason}
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"id" => source_id} = args}) do
+  def perform(%Oban.Job{args: %{"id" => source_id} = args, id: job_id}) do
     source = Sources.get_source!(source_id)
+    indexing_opts = [was_forced: args["force"], progress: fn status -> update_progress(job_id, status) end]
 
     case {source.index_frequency_minutes, source.last_indexed_at} do
       {index_freq, _} when index_freq > 0 ->
         # If the indexing is on a schedule simply run indexing and reschedule
-        with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: args["force"]) do
+        with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
           maybe_enqueue_fast_indexing_task(source)
           reschedule_indexing(source)
         end
@@ -87,7 +88,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
       {_, nil} ->
         # If the source has never been indexed, index it once
         # even if it's not meant to reschedule
-        with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: args["force"]) do
+        with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
           :ok
         end
 
@@ -95,7 +96,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
         # If the source HAS been indexed and is not meant to reschedule,
         # perform a no-op (unless forced)
         if args["force"] do
-          with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: true) do
+          with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
             :ok
           end
         else
@@ -105,6 +106,16 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
   rescue
     Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
     Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+  end
+
+  defp update_progress(nil, _status), do: :ok
+
+  defp update_progress(job_id, status) do
+    if task = Tasks.get_task_by_job_id(job_id) do
+      Tasks.update_task_progress(task, %{progress_status: status})
+    end
+  rescue
+    Ecto.StaleEntryError -> :ok
   end
 
   defp perform_indexing_and_notification(source, indexing_opts) do
