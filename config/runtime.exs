@@ -271,6 +271,14 @@ config :pinchflat, reconcile_backfill_concurrency: max(yt_dlp_worker_count, 1)
 # breaks something
 %{hour: current_hour, minute: current_minute} = DateTime.utc_now()
 
+sponsorblock_refresh_interval_days =
+  case Integer.parse(System.get_env("SPONSORBLOCK_REFRESH_INTERVAL_DAYS", "0")) do
+    {days, ""} when days in 0..365 -> days
+    _ -> raise ArgumentError, "SPONSORBLOCK_REFRESH_INTERVAL_DAYS must be an integer from 0 to 365"
+  end
+
+config :pinchflat, :sponsorblock_refresh_interval_days, sponsorblock_refresh_interval_days
+
 cron_jobs = [
   {"#{current_minute} #{current_hour} * * *", Pinchflat.YtDlp.UpdateWorker},
   {System.get_env("RETENTION_CRON", "0 1 * * *"), Pinchflat.Downloading.MediaRetentionWorker,
@@ -284,6 +292,13 @@ cron_jobs = [
   # Due-watch dispatch is cheap when disabled; the query filters inactive rows.
   {"*/15 * * * *", Pinchflat.MediaWatch.DispatcherWorker}
 ]
+
+cron_jobs =
+  if sponsorblock_refresh_interval_days > 0 do
+    cron_jobs ++ [{"*/15 * * * *", Pinchflat.SponsorBlock.RefreshDispatcherWorker}]
+  else
+    cron_jobs
+  end
 
 cron_jobs =
   if database_adapter == :sqlite do

@@ -15,9 +15,14 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
   alias Pinchflat.SponsorBlock.Refresh
   alias Pinchflat.Tasks
 
-  def kickoff(item) do
+  def kickoff(item, scheduled? \\ false) do
+    job =
+      if scheduled?,
+        do: new(%{id: item.id, scheduled: true}, priority: 9),
+        else: new(%{id: item.id})
+
     Repo.transaction(fn ->
-      case Tasks.create_job_with_task(new(%{id: item.id}), item) do
+      case Tasks.create_job_with_task(job, item) do
         {:ok, task} -> task
         {:error, reason} -> Repo.rollback(reason)
       end
@@ -25,25 +30,44 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
   end
 
   @impl Oban.Worker
-  def perform(%Oban.Job{id: job_id, args: %{"id" => id}}) do
+  def perform(%Oban.Job{id: job_id, args: %{"id" => id} = args}) do
     item = id |> Media.get_media_item!() |> Repo.preload(source: :media_profile)
+    scheduled? = args["scheduled"] == true
     report(job_id, "Checking SponsorBlock chapters")
 
-    item
-    |> refresh()
-    |> report_result(job_id)
+    with :ok <- scheduled_available(item, scheduled?),
+         :ok <- available_for_edit(item),
+         {:ok, item} <- record_attempt(item) do
+      item
+      |> refresh(scheduled?)
+      |> report_result(job_id)
+    end
   rescue
     Ecto.NoResultsError -> {:cancel, :media_item_missing}
   end
 
-  defp refresh(item) do
+  defp record_attempt(item) do
+    Media.update_media_item(item, %{sponsorblock_checked_at: DateTime.utc_now(:second)})
+  end
+
+  defp scheduled_available(_item, false), do: :ok
+
+  defp scheduled_available(item, true) do
+    if Application.get_env(:pinchflat, :sponsorblock_refresh_interval_days, 0) > 0 and
+         item.source.enabled and is_nil(item.source.removed_at) and Refresh.configured?(item) do
+      :ok
+    else
+      {:cancel, :scheduled_refresh_disabled}
+    end
+  end
+
+  defp refresh(item, scheduled?) do
     path = item.media_filepath
 
-    with :ok <- available_for_edit(item),
-         :ok <- ReplacementIntent.safe_active_path(path),
+    with :ok <- ReplacementIntent.safe_active_path(path),
          {:ok, stamp} <- ReplacementIntent.file_stamp(path),
          {:ok, output} <- Refresh.stage(item) do
-      publish(item, stamp, output)
+      publish(item, stamp, output, scheduled?)
     end
   end
 
@@ -78,12 +102,13 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
     end
   end
 
-  defp publish(item, stamp, output) do
+  defp publish(item, stamp, output, scheduled?) do
     try do
       MediaWatch.with_deletion_fence(item, fn fresh ->
         fresh = Repo.preload(fresh, source: :media_profile)
 
-        with :ok <- available_for_edit(fresh),
+        with :ok <- scheduled_available(fresh, scheduled?),
+             :ok <- available_for_edit(fresh),
              true <- fresh.media_filepath == item.media_filepath and mark_config(fresh) == mark_config(item),
              :ok <- ReplacementIntent.safe_active_path(fresh.media_filepath),
              {:ok, ^stamp} <- ReplacementIntent.file_stamp(fresh.media_filepath),
