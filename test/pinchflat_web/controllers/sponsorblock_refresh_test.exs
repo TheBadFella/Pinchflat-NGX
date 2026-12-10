@@ -6,6 +6,7 @@ defmodule PinchflatWeb.SponsorBlockRefreshTest do
   import Pinchflat.SourcesFixtures
 
   alias Pinchflat.Repo
+  alias Pinchflat.SponsorBlock.RefreshDispatcherWorker
   alias Pinchflat.SponsorBlock.RefreshWorker
   alias Pinchflat.SponsorBlock.Remux
 
@@ -76,6 +77,44 @@ defmodule PinchflatWeb.SponsorBlockRefreshTest do
     post(conn, ~p"/sources/#{source.id}/media/#{item}/refresh_sponsorblock")
     assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :media_fetching)
     assert {:ok, %{native_chapters: ^native, chapters: ^native}} = Remux.inspect_media(item.media_filepath)
+  end
+
+  test "dispatches a refresh on existing media and waits until the next interval" do
+    key = :sponsorblock_refresh_interval_days
+    previous = Application.fetch_env!(:pinchflat, key)
+    Application.put_env(:pinchflat, key, 7)
+    on_exit(fn -> Application.put_env(:pinchflat, key, previous) end)
+
+    profile = media_profile_fixture(%{sponsorblock_mark_categories: ["sponsor"]})
+    source = source_fixture(%{media_profile_id: profile.id})
+
+    item =
+      media_item_with_attachments(%{
+        source_id: source.id,
+        media_id: @id,
+        media_downloaded_at: DateTime.add(DateTime.utc_now(:second), -30, :day),
+        duration_seconds: 3
+      })
+
+    write_video(item.media_filepath)
+
+    expect(HTTPClientMock, :get_with_response, fn _, [], _ ->
+      body =
+        Jason.encode!([%{"segment" => [1, 2], "category" => "sponsor", "actionType" => "skip", "videoDuration" => 3}])
+
+      {:ok, %{status: 200, body: body}}
+    end)
+
+    assert is_nil(item.sponsorblock_checked_at)
+    assert :ok = RefreshDispatcherWorker.perform(%Oban.Job{})
+    assert_enqueued(worker: RefreshWorker, args: %{id: item.id, scheduled: true})
+    assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :media_fetching)
+    assert {:ok, %{chapters: chapters}} = Remux.inspect_media(item.media_filepath)
+    assert {1000, 2000, "[SponsorBlock]: Sponsor"} in chapters
+    assert %DateTime{} = Repo.reload!(item).sponsorblock_checked_at
+
+    assert :ok = RefreshDispatcherWorker.perform(%Oban.Job{})
+    refute_enqueued(worker: RefreshWorker, args: %{id: item.id})
   end
 
   defp write_video(path) do
