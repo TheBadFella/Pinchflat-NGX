@@ -99,12 +99,14 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
   Available options:
     - `was_forced`: Whether the indexing was forced by the user
+    - `progress`: Optional callback that receives status messages during indexing
 
   Returns [%MediaItem{} | %Ecto.Changeset{}] | {:error, reason}
   """
   def index_and_enqueue_download_for_media_items(source, opts \\ [])
 
   def index_and_enqueue_download_for_media_items(%Source{collection_type: :video} = source, opts) do
+    report_progress(opts, "Reading video details")
     source = Repo.preload(source, :media_profile)
     was_forced = Keyword.get(opts, :was_forced, false)
 
@@ -124,11 +126,13 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
     with {:ok, metadata} <-
            handle_removed_source(source, check_video_placeholder(source, result, command_opts)) do
+      report_progress(opts, "Saving indexed media")
       persist_single_video_index(source, metadata, command_opts)
     end
   end
 
   def index_and_enqueue_download_for_media_items(%Source{} = source, opts) do
+    report_progress(opts, "Preparing to index")
     source = Repo.preload(source, :media_profile)
     urls = Enum.map(indexing_urls_for(source), fn {url, _content_type} -> url end)
     translated_titles = MediaCollection.get_source_translated_titles(source, urls)
@@ -137,6 +141,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     result = setup_file_watcher_and_kickoff_indexing(source, opts, translated_titles)
 
     with {:ok, media_attributes} <- handle_removed_source(source, result) do
+      report_progress(opts, "Saving #{length(media_attributes)} indexed entries")
       persist_indexed_media(Repo.reload!(source), media_attributes, translated_titles)
     end
   end
@@ -318,7 +323,21 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
             build_download_archive_options(source, was_forced, content_type) ++
             build_index_cutoff_options(source, content_type)
 
-        run_indexing_command(source, url, content_type, command_opts, translated_titles)
+        stage = indexing_stage(content_type)
+        report_progress(opts, stage)
+        entries = :counters.new(1, [])
+
+        on_entry = fn ->
+          :counters.add(entries, 1, 1)
+          count = :counters.get(entries, 1)
+
+          if count == 1 or rem(count, 25) == 0 do
+            unit = if count == 1, do: "entry", else: "entries"
+            report_progress(opts, "#{stage} (#{count} #{unit} read)")
+          end
+        end
+
+        run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry)
       end)
 
     {successes, errors} = Enum.split_with(results, &match?({:ok, _}, &1))
@@ -349,11 +368,20 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       build_dateafter_options(source)
   end
 
-  defp run_indexing_command(source, url, content_type, command_opts, translated_titles) do
+  defp indexing_stage(:videos), do: "Reading videos"
+  defp indexing_stage(:shorts), do: "Reading Shorts"
+  defp indexing_stage(:streams), do: "Reading streams"
+  defp indexing_stage(_), do: "Reading collection"
+
+  defp report_progress(opts, status) do
+    if progress = opts[:progress], do: progress.(status)
+  end
+
+  defp run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry) do
     {:ok, pid} = FileFollowerServer.start_link()
 
     handler = fn filepath ->
-      setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles)
+      setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles, on_entry)
     end
 
     # Exit code 1 is declared as expected so the runner logs it at debug instead
@@ -486,7 +514,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     end
   end
 
-  defp setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles) do
+  defp setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles, on_entry) do
     FileFollowerServer.watch_file(pid, filepath, fn line ->
       case Phoenix.json_library().decode(line) do
         {:ok, media_attrs} ->
@@ -497,6 +525,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
           translated_title = MediaCollection.translated_title_for(media_struct, translated_titles)
           create_media_item_and_enqueue_download(source, media_struct, translated_title)
+          on_entry.()
 
         err ->
           Logger.debug("FileFollowerServer Handler: Error decoding JSON: #{inspect(err)}")

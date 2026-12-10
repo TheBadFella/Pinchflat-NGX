@@ -1271,7 +1271,11 @@ defmodule PinchflatWeb.Schemas do
           nullable: true,
           description: "Download progress percent"
         },
-        progress_status: %Schema{type: :string, nullable: true, description: "Download progress status"},
+        progress_status: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Download or full indexing progress status"
+        },
         progress_downloaded_bytes: %Schema{
           type: :integer,
           nullable: true,

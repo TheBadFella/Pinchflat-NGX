@@ -156,6 +156,8 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
         )
 
       existing = media_item_fixture(source_id: source.id, media_id: "18oBKaB5hgg", title: "Previously public video")
+      assert {:ok, task} = MediaCollectionIndexingWorker.kickoff_with_task(source, %{"force" => true})
+      job = Repo.get!(Oban.Job, task.job_id)
 
       entries = [
         %{
@@ -191,6 +193,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       expect(YtDlpRunnerMock, :run, fn url, :get_media_attributes_for_collection, _opts, _template, runner_opts ->
         assert url == source.original_url
         assert runner_opts[:use_cookies]
+        assert Repo.reload!(task).progress_status == "Reading collection"
         output = Enum.map_join(entries, "\n", &Jason.encode!/1) <> "\n"
         File.write!(Keyword.fetch!(runner_opts, :output_filepath), output)
 
@@ -204,10 +207,13 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
                  end
                end)
 
+        assert Repo.reload!(task).progress_status == "Reading collection (1 entry read)"
+
         {:ok, output}
       end)
 
-      assert :ok = perform_job(MediaCollectionIndexingWorker, %{id: source.id, force: true})
+      assert :ok = MediaCollectionIndexingWorker.perform(job)
+      assert Repo.reload!(task).progress_status =~ "Saving"
       assert %DateTime{} = Repo.reload!(source).last_indexed_at
 
       preserved = Repo.reload!(existing)

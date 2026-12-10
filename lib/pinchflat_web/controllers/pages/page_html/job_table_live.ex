@@ -20,7 +20,7 @@ defmodule Pinchflat.Pages.JobTableLive do
   def render(assigns) do
     ~H"""
     <div>
-      <div class="space-y-4 md:hidden">
+      <div class="space-y-4 xl:hidden">
         <article :for={task <- @tasks} class="theme-surface-accent space-y-4 rounded-m3-lg p-4">
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -68,22 +68,22 @@ defmodule Pinchflat.Pages.JobTableLive do
         </article>
       </div>
 
-      <div class="hidden md:block max-w-full overflow-visible">
+      <div class="hidden max-w-full overflow-visible xl:block">
         <div class="overflow-x-auto overflow-y-hidden">
-          <.table rows={@tasks}>
+          <.table rows={@tasks} compact={true}>
             <:col :let={task} label="Task">{worker_to_task_name(task.job.worker)}</:col>
 
-            <:col :let={task} label="Subject" class="max-w-sm">
+            <:col :let={task} label="Subject" class="max-w-44">
               <.subtle_link href={task_to_link(task)}>
-                <div class="whitespace-normal break-words">
+                <div class="whitespace-normal wrap-anywhere">
                   <div class="font-medium">{task_to_record_label(task)}</div>
                   <div class="text-xs text-theme-on-surface-muted">{task_to_record_name(task)}</div>
                 </div>
               </.subtle_link>
             </:col>
-            <:col :let={task} label="Source" class="max-w-sm">
+            <:col :let={task} label="Source" class="max-w-44">
               <.subtle_link :if={task_source_link(task)} href={task_source_link(task)}>
-                <div class="whitespace-normal break-words">
+                <div class="whitespace-normal wrap-anywhere">
                   <div class="font-medium">{task_source_label(task)}</div>
                   <div class="text-xs text-theme-on-surface-muted">{task_source_name(task)}</div>
                 </div>
@@ -366,11 +366,19 @@ defmodule Pinchflat.Pages.JobTableLive do
       </div>
       """
     else
+      assigns = assign(assigns, :indexing_status, indexing_status(assigns.task))
+
       ~H"""
-      <span class="text-theme-on-surface-muted">-</span>
+      <span class="whitespace-normal text-theme-on-surface-muted">{@indexing_status || "-"}</span>
       """
     end
   end
+
+  defp indexing_status(%{job: %{state: "executing", worker: worker}, progress_status: status}) do
+    if String.ends_with?(worker, "MediaCollectionIndexingWorker"), do: status || "Preparing to index"
+  end
+
+  defp indexing_status(_task), do: nil
 
   defp task_action_label(task) do
     if String.ends_with?(task.job.worker, "MediaDownloadWorker"), do: "Stop", else: "Cancel"
