@@ -7,6 +7,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   alias Pinchflat.Downloading.OutputPathBuilder
   alias Pinchflat.Downloading.QualityOptionBuilder
   alias Pinchflat.Downloading.TitleEpisode
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Settings
   alias Pinchflat.Sources
@@ -331,7 +332,12 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   end
 
   defp build_relative_output_path(string, media_item_with_preloads, template_options) do
-    additional_options_map = Map.merge(output_options_map(media_item_with_preloads), template_options)
+    additional_options_map =
+      media_item_with_preloads
+      |> output_options_map()
+      |> put_stored_uploader(string, media_item_with_preloads)
+      |> Map.merge(template_options)
+
     {:ok, output_path} = OutputPathBuilder.build(string, additional_options_map)
 
     relative_output_path =
@@ -346,6 +352,15 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
     [source_subdirectory, relative_output_path]
     |> Enum.reject(&is_nil/1)
     |> Path.join()
+  end
+
+  defp put_stored_uploader(options, template, item) do
+    with true <- Regex.match?(~r/\{\{\s*channel_id\s*\}\}/, template),
+         id when is_binary(id) <- Youtube.uploader_id(item) do
+      Map.put(options, "channel_id", {:literal, id})
+    else
+      _ -> options
+    end
   end
 
   # Puts the file in a subfolder named after its channel playlist, directly above

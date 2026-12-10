@@ -2,6 +2,7 @@ defmodule Pinchflat.Reconciliation.PathPredictorTest do
   use Pinchflat.DataCase
 
   import Pinchflat.MediaFixtures
+  import Pinchflat.SourcesFixtures
 
   alias Pinchflat.Repo
   alias Pinchflat.Media
@@ -56,6 +57,41 @@ defmodule Pinchflat.Reconciliation.PathPredictorTest do
 
       assert {:error, "big bad"} = PathPredictor.predict_media_filepath(media_item)
     end
+  end
+
+  test "download and reconciliation paths use the stored uploader for a legacy playlist item" do
+    video_id = "BLASTvideo1"
+    uploader = "UC" <> String.duplicate("a", 22)
+    playlist_owner = "UC" <> String.duplicate("b", 22)
+
+    playlist =
+      source_fixture(%{
+        collection_type: :playlist,
+        collection_id: "PLwithDifferentOwner",
+        owner_channel_id: playlist_owner,
+        output_path_template_override: "{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/%(id)S.%(ext)s"
+      })
+
+    single = source_fixture(%{collection_type: :video, collection_id: video_id, owner_channel_id: uploader})
+    downloaded = media_item_with_attachments(%{source_id: single.id, media_id: video_id, channel_id: uploader})
+
+    legacy_item = downloaded_media_item_with_stored_metadata(%{source_id: playlist.id, media_id: video_id})
+
+    assert {:ok, options} = DownloadOptionBuilder.build(legacy_item, staging_directory: "/tmp/441-download")
+    assert Keyword.fetch!(options, :output) =~ "/tmp/441-download/%(channel,playlist_channel)S [#{uploader}]/"
+
+    expect(YtDlpRunnerMock, :run, fn _, :predict_filepath_from_metadata, opts, _, _ ->
+      template = Keyword.fetch!(opts, :output)
+      assert template =~ "[#{uploader}]/Season %(upload_date>%Y)S/"
+      refute template =~ playlist_owner
+      {:ok, Jason.encode!(%{filename: "/downloads/BLAST [#{uploader}]/Season 2026/#{video_id}.mp4"})}
+    end)
+
+    assert {:ok, "/downloads/BLAST [#{uploader}]/Season 2026/#{video_id}.mp4"} ==
+             PathPredictor.predict_media_filepath(legacy_item)
+
+    assert File.regular?(downloaded.media_filepath)
+    assert Repo.reload!(legacy_item).media_filepath == legacy_item.media_filepath
   end
 
   describe "predict_media_filepath/1 with scoped yt-dlp config files" do
@@ -203,8 +239,8 @@ defmodule Pinchflat.Reconciliation.PathPredictorTest do
              PathPredictor.predict_media_filepath(item)
   end
 
-  defp downloaded_media_item_with_stored_metadata do
-    media_item = Repo.preload(media_item_with_attachments(), :metadata)
+  defp downloaded_media_item_with_stored_metadata(attrs \\ %{}) do
+    media_item = Repo.preload(media_item_with_attachments(attrs), :metadata)
 
     metadata_filepath =
       MetadataFileHelpers.compress_and_store_metadata_for(media_item, %{

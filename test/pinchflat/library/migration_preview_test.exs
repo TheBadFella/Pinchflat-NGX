@@ -8,10 +8,12 @@ defmodule Pinchflat.Library.MigrationPreviewTest do
 
   alias Pinchflat.DeletionHistory.DeletionEvent
   alias Pinchflat.Library.MigrationPreview
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.Reconciliation
+  alias Pinchflat.Sources
   alias Pinchflat.Sources.PlaylistMembership
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
 
@@ -54,6 +56,9 @@ defmodule Pinchflat.Library.MigrationPreviewTest do
        })}
     end)
 
+    assert %{id: library_id, acquisition_ids: [first_id]} = Youtube.video(@video_id)
+    assert first_id == downloaded.id
+
     perform_job(MediaCollectionIndexingWorker, %{id: channel.id, force: true})
     duplicate = Repo.get_by!(MediaItem, source_id: channel.id, media_id: @video_id)
 
@@ -69,6 +74,17 @@ defmodule Pinchflat.Library.MigrationPreviewTest do
     assert group.channel_ids == [@channel_id]
     assert Enum.map(group.records, & &1.id) == [downloaded.id, duplicate.id]
     assert group.recorded_media_paths == [downloaded.media_filepath]
+
+    assert %{id: ^library_id, acquisition_ids: [^first_id, second_id]} = Youtube.video(@video_id)
+    assert second_id == duplicate.id
+
+    assert {:ok, _} = Sources.delete_source(channel)
+    assert %{id: ^library_id, acquisition_ids: [^first_id]} = Youtube.video(@video_id)
+    assert File.regular?(downloaded.media_filepath)
+
+    assert {:ok, _} = Sources.delete_source(single)
+    assert %{id: ^library_id, acquisition_ids: []} = Youtube.video(@video_id)
+    assert File.regular?(downloaded.media_filepath)
   end
 
   test "reports separate file ownership, profiles, watch and references without changing them" do
@@ -156,6 +172,10 @@ defmodule Pinchflat.Library.MigrationPreviewTest do
     media_item_fixture(%{source_id: another.id, media_id: second_id})
     media_item_fixture(%{source_id: youtube.id, media_id: mixed_id})
     media_item_fixture(%{source_id: other_site.id, media_id: mixed_id})
+
+    assert Youtube.uploader_id(%MediaItem{media_id: first_id, source: youtube}) == nil
+    assert Youtube.uploader_id(%MediaItem{media_id: second_id, source: youtube}) == nil
+    assert %{acquisition_ids: [_]} = Youtube.video(mixed_id)
 
     assert %{groups: [%{video_id: ^first_id, identity: :conflicting_channels}], next_after_video_id: ^first_id} =
              MigrationPreview.report("", 1)

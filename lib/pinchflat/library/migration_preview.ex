@@ -6,6 +6,7 @@ defmodule Pinchflat.Library.MigrationPreview do
   import Ecto.Query
 
   alias Pinchflat.DeletionHistory.DeletionEvent
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch.MediaWatch, as: Watch
   alias Pinchflat.Reconciliation.ReconcilePlanItem
@@ -13,9 +14,6 @@ defmodule Pinchflat.Library.MigrationPreview do
   alias Pinchflat.Sources.PlaylistMembership
   alias Pinchflat.Sources.Source
   alias Pinchflat.Tasks.Task
-
-  @youtube_id ~r/\A[A-Za-z0-9_-]{11}\z/
-  @channel_id ~r/\AUC[A-Za-z0-9_-]{22}\z/
 
   @doc """
   Returns one read-only page of migration candidates after a YouTube video ID.
@@ -25,7 +23,7 @@ defmodule Pinchflat.Library.MigrationPreview do
   """
   def report(after_video_id \\ "", limit \\ 100) when is_binary(after_video_id) and limit in 1..250 do
     ids =
-      youtube_items()
+      Youtube.media_query()
       |> where([item], item.media_id > ^after_video_id)
       |> group_by([item], item.media_id)
       |> having([item], count(item.id) > 1)
@@ -42,17 +40,9 @@ defmodule Pinchflat.Library.MigrationPreview do
     }
   end
 
-  defp youtube_items do
-    from item in MediaItem,
-      join: source in assoc(item, :source),
-      where: source.collection_type in [:channel, :playlist, :video],
-      where: not like(source.collection_id, "yt-dlp:%"),
-      where: fragment("length(?)", item.media_id) == 11
-  end
-
   defp describe_groups(video_ids) do
     items =
-      youtube_items()
+      Youtube.media_query()
       |> where([item], item.media_id in ^video_ids)
       |> order_by([item], asc: item.media_id, asc: item.id)
       |> Repo.all()
@@ -108,7 +98,7 @@ defmodule Pinchflat.Library.MigrationPreview do
     %{
       id: item.id,
       uuid: item.uuid,
-      channel_id: channel_id(item),
+      channel_id: Youtube.observed_uploader_id(item),
       source:
         Map.take(source, [
           :id,
@@ -151,19 +141,6 @@ defmodule Pinchflat.Library.MigrationPreview do
     }
   end
 
-  defp channel_id(item) do
-    source = item.source
-
-    fallback =
-      case source.collection_type do
-        :channel -> source.collection_id
-        :video -> source.owner_channel_id
-        :playlist -> nil
-      end
-
-    Enum.find([item.channel_id, fallback], fn id -> is_binary(id) and Regex.match?(@channel_id, id) end)
-  end
-
   defp describe_group(video_id, records) do
     channel_ids = records |> Enum.map(& &1.channel_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()
 
@@ -185,7 +162,7 @@ defmodule Pinchflat.Library.MigrationPreview do
 
   defp identity_status(video_id, channel_ids) do
     cond do
-      not Regex.match?(@youtube_id, video_id) -> :invalid_video_id
+      not Youtube.video_id?(video_id) -> :invalid_video_id
       channel_ids == [] -> :channel_unverified
       length(channel_ids) > 1 -> :conflicting_channels
       true -> :candidate
