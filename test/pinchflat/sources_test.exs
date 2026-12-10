@@ -1559,6 +1559,31 @@ defmodule Pinchflat.SourcesTest do
       refute File.exists?(media_item.media_filepath)
     end
 
+    test "preserves media and channel artwork referenced by another acquisition" do
+      video_id = "QDaiASMR001"
+      nfo_path = FilesystemUtils.generate_metadata_tmpfile(:nfo)
+      File.write!(nfo_path, "shared channel metadata")
+
+      single = source_fixture(%{collection_type: :video, collection_id: video_id, nfo_filepath: nfo_path})
+      channel = source_fixture(%{nfo_filepath: nfo_path})
+
+      original = media_item_with_attachments(%{source_id: single.id, media_id: video_id})
+
+      subscribed =
+        media_item_fixture(%{source_id: channel.id, media_id: video_id, media_filepath: original.media_filepath})
+
+      bytes = File.read!(original.media_filepath)
+
+      assert {:ok, _} = Sources.delete_source(single, delete_files: true)
+      assert Repo.reload!(subscribed).media_filepath == original.media_filepath
+      assert File.read!(subscribed.media_filepath) == bytes
+      assert File.read!(nfo_path) == "shared channel metadata"
+
+      assert {:ok, _} = Sources.delete_source(channel, delete_files: true)
+      refute File.exists?(subscribed.media_filepath)
+      refute File.exists?(nfo_path)
+    end
+
     test "deletes the source's non-metadata files" do
       filepath = FilesystemUtils.generate_metadata_tmpfile(:nfo)
       source = source_fixture(%{nfo_filepath: filepath})

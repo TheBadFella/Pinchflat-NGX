@@ -17,7 +17,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   alias Pinchflat.Repo
   alias Pinchflat.Media
   alias Pinchflat.Sources
-  alias Pinchflat.Sources.Source
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Reconciliation
   alias Pinchflat.Metadata.NfoBuilder
@@ -232,7 +232,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
              :ok <- verify_destination_free(row) do
           # If from_path is shared by another entity, copy instead of moving to prevent stranding
           move_or_copy =
-            if path_shared?(row.from_path, media_item_id: media_item.id) do
+            if FileReferences.shared?(row.from_path, media_item_id: media_item.id, active_sources_only: true) do
               FSUtils.cp_p(row.from_path, row.to_path)
             else
               FSUtils.move_p(row.from_path, row.to_path)
@@ -248,7 +248,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
   defp apply_media_item_row(media_item, %{action: :delete} = row) do
     with :ok <- verify_current_path_for_delete(media_item, row) do
-      if path_shared?(row.from_path, media_item_id: media_item.id) do
+      if FileReferences.shared?(row.from_path, media_item_id: media_item.id, active_sources_only: true) do
         {:ok, change_for_attribute(row.attribute, nil)}
       else
         case FSUtils.delete_file_and_remove_empty_directories(row.from_path) do
@@ -564,7 +564,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
              :ok <- verify_destination_free(row) do
           # If from_path is shared by another entity, copy instead of moving to prevent stranding
           move_or_copy =
-            if path_shared?(row.from_path, source_id: source.id) do
+            if FileReferences.shared?(row.from_path, source_id: source.id, active_sources_only: true) do
               FSUtils.cp_p(row.from_path, row.to_path)
             else
               FSUtils.move_p(row.from_path, row.to_path)
@@ -580,7 +580,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
   defp apply_source_row(source, %{action: :delete} = row) do
     with :ok <- verify_current_source_path_for_delete(source, row) do
-      if path_shared?(row.from_path, source_id: source.id) do
+      if FileReferences.shared?(row.from_path, source_id: source.id, active_sources_only: true) do
         {:ok, source_change_for_attribute(row.attribute, nil)}
       else
         case FSUtils.delete_file_and_remove_empty_directories(row.from_path) do
@@ -679,79 +679,6 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
         end
       end
     end)
-  end
-
-  defp path_shared?(nil, _opts), do: false
-
-  defp path_shared?(from_path, opts) do
-    media_item_id = Keyword.get(opts, :media_item_id)
-    source_id = Keyword.get(opts, :source_id)
-
-    path_shared_by_other_media_item?(from_path, media_item_id) or
-      path_shared_by_other_source?(from_path, source_id)
-  end
-
-  defp path_shared_by_other_media_item?(from_path, media_item_id) do
-    scalar_query =
-      from(m in MediaItem,
-        where:
-          m.media_filepath == ^from_path or
-            m.thumbnail_filepath == ^from_path or
-            m.metadata_filepath == ^from_path or
-            m.nfo_filepath == ^from_path
-      )
-
-    scalar_query =
-      if media_item_id do
-        where(scalar_query, [m], m.id != ^media_item_id)
-      else
-        scalar_query
-      end
-
-    if Repo.exists?(scalar_query) do
-      true
-    else
-      subtitles_query =
-        if Pinchflat.Database.sqlite?() do
-          from(m in MediaItem,
-            where: fragment("instr(?, ?) > 0", m.subtitle_filepaths, ^from_path)
-          )
-        else
-          from(m in MediaItem,
-            where: fragment("?::text LIKE ?", m.subtitle_filepaths, ^("%" <> from_path <> "%"))
-          )
-        end
-
-      subtitles_query =
-        if media_item_id do
-          where(subtitles_query, [m], m.id != ^media_item_id)
-        else
-          subtitles_query
-        end
-
-      Repo.exists?(subtitles_query)
-    end
-  end
-
-  defp path_shared_by_other_source?(from_path, source_id) do
-    query =
-      from(s in Source,
-        where: is_nil(s.marked_for_deletion_at),
-        where:
-          s.poster_filepath == ^from_path or
-            s.fanart_filepath == ^from_path or
-            s.banner_filepath == ^from_path or
-            s.nfo_filepath == ^from_path
-      )
-
-    query =
-      if source_id do
-        where(query, [s], s.id != ^source_id)
-      else
-        query
-      end
-
-    Repo.exists?(query)
   end
 
   # ---- Wrap-up ----

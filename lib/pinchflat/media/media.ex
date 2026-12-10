@@ -9,12 +9,14 @@ defmodule Pinchflat.Media do
 
   alias Pinchflat.DeletionHistory
   alias Pinchflat.Downloading.FirstArtifact
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
   alias Pinchflat.Sources.AvailabilityPolicy
   alias Pinchflat.Sources.PlaylistFiles
   alias Pinchflat.Sources.Source
   alias Pinchflat.Media.DownloadState
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.Utils.FilesystemUtils
@@ -302,7 +304,7 @@ defmodule Pinchflat.Media do
   def create_media_item(attrs) do
     %MediaItem{}
     |> MediaItem.changeset(attrs)
-    |> Repo.insert()
+    |> Youtube.persist_acquisition()
   end
 
   @doc """
@@ -388,7 +390,7 @@ defmodule Pinchflat.Media do
 
     media_item
     |> MediaItem.changeset(update_attrs)
-    |> Repo.update()
+    |> Youtube.persist_acquisition()
   end
 
   @doc """
@@ -456,7 +458,8 @@ defmodule Pinchflat.Media do
       MediaWatch.with_deletion_fence(media_item, fn media_item ->
         with :ok <- maybe_protect_watched_record(media_item),
              :ok <- maybe_protect_watched_active_files(media_item, delete_files),
-             {:ok, _} <- if(delete_files, do: do_delete_media_files(media_item), else: {:ok, media_item}),
+             {:ok, _} <-
+               if(delete_files, do: do_delete_media_files(media_item, preserve_shared: true), else: {:ok, media_item}),
              :ok <- delete_internal_metadata_files(media_item) do
           Tasks.delete_tasks_for(media_item)
           Repo.delete(media_item)
@@ -646,7 +649,7 @@ defmodule Pinchflat.Media do
     end
   end
 
-  defp do_delete_media_files(media_item) do
+  defp do_delete_media_files(media_item, opts \\ []) do
     mapped_struct = Map.from_struct(media_item)
 
     result =
@@ -657,6 +660,10 @@ defmodule Pinchflat.Media do
       end)
       |> List.flatten()
       |> Enum.filter(&is_binary/1)
+      |> Enum.uniq()
+      |> Enum.reject(fn path ->
+        opts[:preserve_shared] && FileReferences.shared?(path, media_item_id: media_item.id)
+      end)
       |> delete_paths()
 
     case result do
@@ -698,7 +705,7 @@ defmodule Pinchflat.Media do
 
     %MediaItem{source: source}
     |> MediaItem.changeset(insert_attrs)
-    |> Repo.insert()
+    |> Youtube.persist_acquisition()
     |> case do
       {:ok, %MediaItem{} = media_item} ->
         {:ok, media_item}
@@ -726,7 +733,7 @@ defmodule Pinchflat.Media do
 
     media_item
     |> MediaItem.changeset(attrs)
-    |> Repo.update()
+    |> Youtube.persist_acquisition()
   end
 
   defp maybe_put_translated_title(attrs, nil), do: attrs

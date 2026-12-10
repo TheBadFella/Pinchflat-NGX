@@ -4,6 +4,7 @@ defmodule Pinchflat.Media.LocalImportTest do
   import Pinchflat.SourcesFixtures
   import Pinchflat.MediaFixtures
 
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media.LocalImport
   alias Pinchflat.Media.MediaItem
 
@@ -21,7 +22,14 @@ defmodule Pinchflat.Media.LocalImportTest do
     source = source_fixture(%{enabled: false})
     info = Path.join(root, "Episode.info.json")
     file = Path.join(root, "Episode.mkv")
-    metadata = %{id: "episode123", title: "Existing Episode", upload_date: "20260102", channel_id: source.collection_id}
+
+    metadata = %{
+      id: "episode1234",
+      title: "Existing Episode",
+      upload_date: "20260102",
+      channel_id: source.collection_id
+    }
+
     File.write!(info, Jason.encode!(metadata))
     File.write!(file, "EXISTING_MEDIA_BYTES")
     %{root: root, source: source, info: info, media_file: file, metadata: metadata}
@@ -33,7 +41,9 @@ defmodule Pinchflat.Media.LocalImportTest do
     jobs_before = Repo.aggregate(Oban.Job, :count)
 
     assert {:ok, %{imported: 1}} = LocalImport.apply_preview(ctx.source.id, "", preview.fingerprint)
-    item = Repo.get_by!(MediaItem, media_id: "episode123", source_id: ctx.source.id)
+    item = Repo.get_by!(MediaItem, media_id: "episode1234", source_id: ctx.source.id)
+    assert %{acquisition_ids: [acquisition_id]} = Youtube.video(item.media_id)
+    assert acquisition_id == item.id
     assert item.media_filepath == ctx.media_file
     assert item.metadata_filepath == ctx.info
     assert item.predicted_media_filepath == ctx.media_file
@@ -84,7 +94,7 @@ defmodule Pinchflat.Media.LocalImportTest do
     item =
       media_item_fixture(%{
         source_id: ctx.source.id,
-        media_id: "episode123",
+        media_id: "episode1234",
         title: "Existing title",
         media_filepath: "/already/recorded.mkv"
       })

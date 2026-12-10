@@ -19,6 +19,7 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.Sources.SavedTitleFilter
   alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.SourceDeletionWorker
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.YtDlp.MediaCollection
@@ -1431,6 +1432,7 @@ defmodule Pinchflat.Sources do
     Source.filepath_attributes()
     |> Enum.map(fn field -> mapped_struct[field] end)
     |> Enum.filter(&is_binary/1)
+    |> Enum.reject(&FileReferences.shared?(&1, source_id: source.id))
     |> Enum.each(&FilesystemUtils.delete_file_and_remove_empty_directories/1)
 
     PlaylistFiles.delete_marked_files(source, playlist_directory)
