@@ -11,6 +11,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.DownloadStaging
+  alias Pinchflat.Downloading.WaybackRecovery
   alias Pinchflat.Media
   alias Pinchflat.Media.DownloadState
   alias Pinchflat.Media.MediaItem
@@ -112,13 +113,21 @@ defmodule Pinchflat.Downloading.MediaDownloader do
           try do
             download_override_opts = maybe_add_staging_directory(override_opts, staging_directory)
 
-            case download_with_client_fallback_chain(
-                   media_item.original_url,
-                   media_with_preloads,
-                   output_filepath,
-                   download_override_opts
-                 ) do
+            result =
+              download_with_client_fallback_chain(
+                media_item.original_url,
+                media_with_preloads,
+                output_filepath,
+                download_override_opts
+              )
+
+            case maybe_recover_from_wayback(result, media_with_preloads, download_override_opts) do
               {:ok, parsed_json} ->
+                staging_opts =
+                  if Map.has_key?(parsed_json, "pinchflat_wayback_url"),
+                    do: Keyword.put(staging_opts, :require_new_destination, true),
+                    else: staging_opts
+
                 case MediaWatch.prepare_replacement(media_with_preloads) do
                   {:ok, replacement_lease} ->
                     result =
@@ -204,12 +213,43 @@ defmodule Pinchflat.Downloading.MediaDownloader do
       not is_nil(media_item.watch_download_started_at) and is_nil(media_item.media_downloaded_at) and
         MediaWatch.effective_watch_window_days(media_item.source) > 0
 
-    if watched? or overwriting? or first_watched_artifact? do
+    if watched? or overwriting? or first_watched_artifact? or WaybackRecovery.eligible?(media_item) do
       # A watched original must never be replaced from an in-place download.
       [root: DownloadStaging.configured_directory() || DownloadStaging.replacement_directory()]
     else
       []
     end
+  end
+
+  defp maybe_recover_from_wayback({:error, message, _} = failure, item, opts) do
+    if WaybackRecovery.eligible?(item) and WaybackRecovery.removed?(message) and
+         item.source.media_profile.preferred_resolution != :audio and
+         MediaWatch.effective_watch_window_days(item.source) == 0 do
+      with :ok <- check_fallback_guards(item, opts) do
+        maybe_report_progress(opts, %{progress_status: "Looking for a saved copy in the Internet Archive"})
+
+        item |> WaybackRecovery.download(opts) |> wayback_result(failure, item.id)
+      end
+    else
+      failure
+    end
+  end
+
+  defp maybe_recover_from_wayback(result, _item, _opts), do: result
+
+  defp wayback_result({:ok, _} = result, _original_failure, _item_id), do: result
+
+  defp wayback_result({:error, message, code} = error, original_failure, item_id) do
+    Logger.info("Internet Archive did not supply a usable copy of item ##{item_id}: #{inspect(error)}")
+
+    if WaybackRecovery.temporarily_unavailable?(message),
+      do: {:error, "Internet Archive: #{message}", code},
+      else: original_failure
+  end
+
+  defp wayback_result(error, original_failure, item_id) do
+    Logger.info("Internet Archive did not supply a usable copy of item ##{item_id}: #{inspect(error)}")
+    original_failure
   end
 
   defp transfer_and_update(parsed_json, staging_directory, staging_opts, media_with_preloads, :unwatched, _opts) do
@@ -347,7 +387,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
           # could fail and I want to handle that in isolation
           metadata_filepath:
             MetadataFileHelpers.compress_and_store_metadata_for(media_with_preloads, parsed_json, opts),
-          thumbnail_filepath: MetadataFileHelpers.download_and_store_thumbnail_for(media_with_preloads, opts)
+          thumbnail_filepath:
+            parsed_json["pinchflat_wayback_thumbnail"] ||
+              MetadataFileHelpers.download_and_store_thumbnail_for(media_with_preloads, opts)
         }
       })
 
@@ -396,7 +438,11 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     if media_item.source.media_profile.download_nfo do
       filepath = Path.rootname(parsed_json["filepath"]) <> ".nfo"
 
-      NfoBuilder.build_and_store_for_media_item(filepath, parsed_json, opts)
+      if Map.has_key?(parsed_json, "pinchflat_wayback_url") and File.exists?(filepath) do
+        nil
+      else
+        NfoBuilder.build_and_store_for_media_item(filepath, parsed_json, opts)
+      end
     else
       nil
     end

@@ -283,13 +283,19 @@ defmodule Pinchflat.YtDlp.CommandRunner do
   defp global_options(addl_opts) do
     quiet_opt = if Keyword.has_key?(addl_opts, :progress_handler), do: [], else: [:quiet]
 
+    plugin_opts =
+      if Keyword.get(addl_opts, :isolated_config, false) do
+        [:no_plugin_dirs]
+      else
+        PoTokenProvider.plugin_options() ++ PluginDirectory.options() ++ PluginDirectory.config_locations()
+      end
+
     [
       :windows_filenames,
       cache_dir: Path.join(Application.get_env(:pinchflat, :tmpfile_directory), "yt-dlp-cache")
     ] ++
       quiet_opt ++
-      PoTokenProvider.plugin_options() ++
-      PluginDirectory.options() ++ PluginDirectory.config_locations() ++ js_runtime_options()
+      plugin_opts ++ js_runtime_options()
   end
 
   defp cookie_file_options(addl_opts) do

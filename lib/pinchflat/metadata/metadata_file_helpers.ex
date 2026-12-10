@@ -127,6 +127,44 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
     end
   end
 
+  @doc "Creates internal artwork from a staged local video without contacting its provider."
+  def store_local_thumbnail_for(media_item, media_path) do
+    target = generate_filepath_for(media_item, "thumbnail.jpg")
+    temporary = target <> ".wayback-" <> Ecto.UUID.generate() <> ".jpg"
+    File.mkdir_p!(Path.dirname(target))
+
+    try do
+      with timeout when is_binary(timeout) <- System.find_executable("timeout"),
+           {_, 0} <-
+             System.cmd(
+               timeout,
+               [
+                 "10s",
+                 "ffmpeg",
+                 "-v",
+                 "error",
+                 "-protocol_whitelist",
+                 "file,pipe",
+                 "-i",
+                 media_path,
+                 "-frames:v",
+                 "1",
+                 "-vf",
+                 "scale=640:-2",
+                 temporary
+               ],
+               stderr_to_stdout: true
+             ),
+           :ok <- File.rename(temporary, target) do
+        {:ok, target}
+      else
+        _ -> {:error, :archive_thumbnail_unavailable}
+      end
+    after
+      File.rm(temporary)
+    end
+  end
+
   @doc """
   Parses an upload date from the YYYYMMDD string returned in yt-dlp metadata
   and returns a DateTime struct, appending a time of 00:00:00Z.
