@@ -718,7 +718,8 @@ defmodule Pinchflat.MediaWatch.ReplacementIntent do
     end
   end
 
-  defp safe_active_path(path) when is_binary(path) do
+  @doc "Validates an absolute path under managed roots without following symlinks."
+  def safe_active_path(path) when is_binary(path) do
     expanded = Path.expand(path)
 
     with true <- Path.type(path) == :absolute,
@@ -731,7 +732,7 @@ defmodule Pinchflat.MediaWatch.ReplacementIntent do
     end
   end
 
-  defp safe_active_path(_path), do: {:error, :invalid_active_path}
+  def safe_active_path(_path), do: {:error, :invalid_active_path}
 
   defp allowed_path?(expanded) do
     allowed_roots()

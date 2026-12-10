@@ -392,7 +392,9 @@
     </section>
 
     <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href}>
-      <:tab_append><.actions_dropdown media_item={@media_item} /></:tab_append>
+      <:tab_append>
+        <.actions_dropdown media_item={@media_item} sponsorblock_refresh_enabled={@sponsorblock_refresh_enabled} />
+      </:tab_append>
 
       <:tab title="Media" id="media">
         <div class="flex flex-col gap-10 text-theme-on-surface">
