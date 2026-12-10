@@ -65,6 +65,53 @@ defmodule PinchflatWeb.OriginalControllerTest do
     end
   end
 
+  test "compares actual playback files without changing either version", %{conn: conn, source: source} do
+    item = media_item_with_attachments(%{source_id: source.id, prevent_download: true, prevent_culling: true})
+    create_test_video(item.media_filepath, "160x90")
+    original_bytes = File.read!(item.media_filepath)
+    {:ok, watch} = Pinchflat.MediaWatchFixtures.enroll_approved_watch(item, Repo.preload(source, :media_profile))
+    {:ok, watch} = MediaWatch.archive_original(watch, Repo.preload(item, :metadata))
+    create_test_video(item.media_filepath, "320x180")
+    current_bytes = File.read!(item.media_filepath)
+
+    page = "/sources/#{item.source_id}/media/#{item.id}"
+    assert conn |> get(page) |> html_response(200) =~ "Compare versions"
+    html = conn |> get(page <> "?compare=1") |> html_response(200)
+    assert html =~ ~s(id="watch-comparison")
+    assert html =~ "320 × 180"
+    assert html =~ "160 × 90"
+    assert html =~ "10.0 fps"
+
+    assert File.read!(item.media_filepath) == current_bytes
+    assert {:ok, saved} = OriginalArchive.file(watch, "media")
+    assert File.read!(saved) == original_bytes
+
+    File.write!(saved, current_bytes)
+    html = conn |> get(page <> "?compare=1") |> html_response(200)
+    assert html =~ "Could not read the current file or verify and read the saved original"
+    refute html =~ "160 × 90"
+  end
+
+  defp create_test_video(path, dimensions) do
+    assert {_, 0} =
+             System.cmd("ffmpeg", [
+               "-v",
+               "error",
+               "-y",
+               "-f",
+               "lavfi",
+               "-i",
+               "testsrc2=size=#{dimensions}:rate=10",
+               "-t",
+               "0.2",
+               "-c:v",
+               "libx264",
+               "-f",
+               "mp4",
+               path
+             ])
+  end
+
   test "coordinated archive and manifest edits cannot be listed, displayed or served", %{
     conn: conn,
     item: item,

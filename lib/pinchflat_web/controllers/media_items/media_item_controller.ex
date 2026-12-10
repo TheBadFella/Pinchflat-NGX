@@ -10,6 +10,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
+  alias Pinchflat.MediaWatch.VersionComparison
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.Settings.YtDlpConfigFile
   alias PinchflatWeb.Schemas
@@ -34,6 +35,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
       watch_events: watch_events,
       archive_summary: archive_summary,
       archive_files: archive_files(watch, archive_summary),
+      version_comparison: version_comparison(conn.params, media_item, watch),
       watch_policy_enabled: MediaWatch.effective_watch_window_days(Repo.preload(media_item.source, :media_profile)) > 0,
       active_tab: active_tab,
       tab_href: fn tab -> ~p"/sources/#{media_item.source_id}/media/#{media_item}?#{[tab: tab]}" end
@@ -42,6 +44,12 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
 
   defp archive_files(%{archive_state: "published"}, {:ok, %{entries: entries}}), do: entries
   defp archive_files(_watch, _summary), do: []
+
+  defp version_comparison(%{"compare" => "1"}, item, %{archive_state: "published", released_at: nil} = watch) do
+    VersionComparison.compare(item, watch)
+  end
+
+  defp version_comparison(_params, _item, _watch), do: nil
 
   def edit(conn, %{"id" => id}) do
     media_item = Media.get_media_item!(id)
