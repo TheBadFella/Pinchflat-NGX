@@ -2812,7 +2812,7 @@ defmodule Pinchflat.MediaWatch do
         on: profile.id == source.media_profile_id,
         where:
           not is_nil(watch.next_check_at) and watch.next_check_at <= ^now and
-            watch.ends_at > ^now and is_nil(watch.released_at) and
+            watch.ends_at > ^now and is_nil(watch.released_at) and is_nil(source.archived_at) and
             fragment("COALESCE(?, ?)", source.watch_window_days, profile.watch_window_days) > 0,
         order_by: [asc: watch.next_check_at, asc: watch.id],
         limit: ^limit,
@@ -2849,7 +2849,7 @@ defmodule Pinchflat.MediaWatch do
           is_nil(item) or is_nil(item.media_filepath) ->
             {:skip, :media_item_missing}
 
-          effective_watch_window_days_for_source(Repo.preload(item, source: :media_profile).source) <= 0 ->
+          not active_observation_source?(Repo.preload(item, source: :media_profile).source) ->
             {:skip, :disabled}
 
           true ->
@@ -2857,6 +2857,12 @@ defmodule Pinchflat.MediaWatch do
         end
     end
   end
+
+  defp active_observation_source?(%Source{} = source) do
+    not Source.archived?(source) and effective_watch_window_days_for_source(source) > 0
+  end
+
+  defp active_observation_source?(nil), do: false
 
   @doc """
   Applies a normalized observation to a watch.

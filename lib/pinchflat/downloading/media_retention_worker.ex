@@ -106,6 +106,9 @@ defmodule Pinchflat.Downloading.MediaRetentionWorker do
       {:ok, _} ->
         false
 
+      {:error, :archived_source} ->
+        false
+
       {:error, reason} ->
         Logger.warning("Retention did not delete item ##{media_item.id}: #{inspect(reason)}")
         true

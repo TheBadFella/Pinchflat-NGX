@@ -46,7 +46,17 @@
       downloading={@downloading}
       pending_tasks={@pending_tasks}
     />
-    <.removed_source_notice :if={@source.removed_at} source={@source} />
+    <.removed_source_notice :if={@source.removed_at && !@source.archived_at} source={@source} />
+    <section :if={@source.archived_at} class="theme-surface-accent mb-6 rounded-m3-lg px-6 py-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-theme-on-surface">
+          This channel is archived. You can import local files, and automatic cleanup skips its downloads.
+        </p>
+        <.button method="post" href={~p"/sources/#{@source}/activate_archived"} variant="outline">
+          Activate on YouTube
+        </.button>
+      </div>
+    </section>
     <section
       :if={@source.collection_type == :playlist && @source.selection_mode == :manual}
       class="theme-surface-accent mb-6 rounded-m3-lg px-6 py-5 text-theme-on-surface"

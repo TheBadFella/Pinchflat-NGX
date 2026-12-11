@@ -5,14 +5,16 @@ defmodule Pinchflat.MediaWatch.OriginalArchiveTest do
   alias Pinchflat.MediaWatch.MediaWatch, as: Watch
   alias Pinchflat.MediaWatch.OriginalArchive
 
-  setup do
-    watch_id = System.unique_integer([:positive])
-    directory = Path.join(Application.fetch_env!(:pinchflat, :media_directory), "archive-#{watch_id}")
+  @moduletag :tmp_dir
+
+  setup %{tmp_dir: media_root} do
+    previous_root = Application.fetch_env!(:pinchflat, :media_directory)
+    Application.put_env(:pinchflat, :media_directory, media_root)
+    on_exit(fn -> Application.put_env(:pinchflat, :media_directory, previous_root) end)
+
+    directory = Path.join(media_root, "archive")
     File.mkdir_p!(directory)
-
-    on_exit(fn -> File.rm_rf(OriginalArchive.root()) end)
-
-    %{watch: %Watch{id: watch_id}, directory: directory}
+    %{watch: %Watch{id: System.unique_integer([:positive])}, directory: directory}
   end
 
   test "publishes the main file and present sidecars with a verifiable manifest", %{watch: watch, directory: directory} do

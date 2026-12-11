@@ -84,9 +84,12 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         is_quality_upgrade = Map.get(args, "quality_upgrade?", false)
         should_reset_last_error = Map.get(args, "reset_last_error", false)
 
-        current = Media.get_media_item!(media_item_id)
+        current = media_item_id |> Media.get_media_item!() |> Repo.preload(:source)
 
         cond do
+          Source.archived?(current.source) ->
+            {:cancel, :archived_source}
+
           missing_watched_active_file?(current) ->
             restore_missing_active_file(current, job_id)
 

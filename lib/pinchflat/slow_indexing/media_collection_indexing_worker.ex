@@ -75,6 +75,13 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"id" => source_id} = args, id: job_id}) do
     source = Sources.get_source!(source_id)
+    if Source.archived?(source), do: {:cancel, :archived_source}, else: index_source(source, args, job_id)
+  rescue
+    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
+    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+  end
+
+  defp index_source(source, args, job_id) do
     indexing_opts = [was_forced: args["force"], progress: fn status -> update_progress(job_id, status) end]
 
     case {source.index_frequency_minutes, source.last_indexed_at} do
@@ -103,9 +110,6 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
           :ok
         end
     end
-  rescue
-    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
-    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
   end
 
   defp update_progress(nil, _status), do: :ok

@@ -89,6 +89,8 @@ defmodule PinchflatWeb.Router do
     delete "/sources/title_filters/:id", Sources.SourceController, :delete_title_filter
     get "/sources/import", Sources.SourceController, :import_new
     post "/sources/import", Sources.SourceController, :import_create
+    get "/sources/archived/new", Sources.SourceController, :new_archived
+    post "/sources/archived", Sources.SourceController, :create_archived
     get "/sources/:id/import_downloads", Sources.LocalImportController, :new
     post "/sources/:id/import_downloads/preview", Sources.LocalImportController, :preview
     post "/sources/:id/import_downloads/apply", Sources.LocalImportController, :apply
@@ -137,6 +139,8 @@ defmodule PinchflatWeb.Router do
     post "/sources/cutoff/apply_now", Sources.BulkCutoffController, :apply_now
 
     resources "/sources", Sources.SourceController do
+      post "/archive", Sources.SourceController, :archive_channel
+      post "/activate_archived", Sources.SourceController, :activate_archived_channel
       post "/restore_automatic_downloads", Sources.SourceController, :restore_automatic_downloads
       post "/automatic_downloads", Sources.SourceController, :set_automatic_downloads
       post "/start_all", Sources.SourceController, :start_all

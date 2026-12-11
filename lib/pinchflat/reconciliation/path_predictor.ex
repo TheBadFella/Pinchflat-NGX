@@ -14,6 +14,7 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
   alias Pinchflat.Repo
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Downloading.DownloadOptionBuilder
+  alias Pinchflat.MediaWatch.ReplacementIntent
   alias Pinchflat.Metadata.MetadataFileHelpers
   alias Pinchflat.YtDlp.Media, as: YtDlpMedia
   alias Pinchflat.Utils.FilesystemUtils, as: FSUtils
@@ -91,6 +92,23 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
       MetadataFileHelpers.read_compressed_metadata(filepath)
     else
       {:error, :no_metadata}
+    end
+  end
+
+  defp read_stored_metadata(%MediaItem{
+         metadata_filepath: filepath,
+         media_id: video_id,
+         source: %{archived_at: %DateTime{}, collection_id: channel_id}
+       })
+       when is_binary(filepath) do
+    with true <- String.ends_with?(filepath, ".info.json"),
+         :ok <- ReplacementIntent.safe_active_path(filepath),
+         {:ok, %{type: :regular, size: size}} when size <= 5_000_000 <- File.lstat(filepath),
+         {:ok, body} <- File.read(filepath),
+         {:ok, %{"id" => ^video_id, "channel_id" => ^channel_id} = metadata} <- Jason.decode(body) do
+      {:ok, metadata}
+    else
+      _ -> {:error, :no_metadata}
     end
   end
 

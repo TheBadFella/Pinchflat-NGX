@@ -113,8 +113,18 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
   end
 
   def force_download(conn, %{"media_item_id" => id}) do
-    media_item = Media.get_media_item!(id)
+    media_item = id |> Media.get_media_item!() |> Repo.preload(:source)
 
+    if Pinchflat.Sources.Source.archived?(media_item.source) do
+      conn
+      |> put_flash(:error, "Activate this archived channel before downloading from YouTube.")
+      |> redirect(to: ~p"/sources/#{media_item.source_id}/media/#{media_item}")
+    else
+      enqueue_forced_download(conn, media_item)
+    end
+  end
+
+  defp enqueue_forced_download(conn, media_item) do
     :ok =
       case MediaDownloadWorker.kickoff_with_task(media_item, %{force: true, reset_last_error: true}) do
         {:ok, _} -> :ok
