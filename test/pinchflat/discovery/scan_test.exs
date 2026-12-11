@@ -190,6 +190,43 @@ defmodule Pinchflat.Discovery.ScanTest do
     assert Repo.get!(Suggestion, seed.id).state == :validated
   end
 
+  test "Load more explores the next batch before revisiting the ten highest-scored seeds" do
+    channel_ids = for n <- 1..11, do: "UC" <> String.pad_leading(Integer.to_string(n), 22, "0")
+    new_id = "UC" <> String.duplicate("e", 22)
+    next_id = "UC" <> String.duplicate("f", 22)
+
+    for {id, score} <- Enum.with_index(channel_ids, 1) do
+      assert {:ok, %Suggestion{featured_explored_at: nil}} =
+               Discovery.upsert_suggestion(Map.merge(suggestion_attrs(id), %{generators: ["featured"], score: score}))
+    end
+
+    [last_seed | first_batch] = channel_ids
+    parent = self()
+
+    opts = [
+      manual: true,
+      load_more: true,
+      featured_enabled: true,
+      generator_opts: [
+        fetch_fun: fn source ->
+          send(parent, {:visited, source.collection_id})
+          [candidate(if(source.collection_id == last_seed, do: next_id, else: new_id), :featured)]
+        end
+      ],
+      validation_opts: [
+        validate_fun: fn found -> {:ok, %{channel_id: found.external_channel_id, channel_name: found.channel_name}} end
+      ]
+    ]
+
+    assert {:ok, %{suggestions: [%Suggestion{external_channel_id: ^new_id}]}} = Discovery.scan(opts)
+    for id <- first_batch, do: assert_received({:visited, ^id})
+    refute_received {:visited, _}
+
+    assert {:ok, %{suggestions: [%Suggestion{external_channel_id: ^next_id}]}} = Discovery.scan(opts)
+    assert_received {:visited, ^last_seed}
+    refute_received {:visited, _}
+  end
+
   defp candidate(channel_id, generator) do
     reference = Normalizer.normalize_reference(channel_id)
     Candidate.from_reference(reference, generator, %{channel_name: "Channel #{channel_id}"})
