@@ -395,7 +395,7 @@ defmodule PinchflatWeb.DiscoveryLive do
   defp queue_scan(%{assigns: %{scan_busy: true}} = socket, _origin), do: {:noreply, socket}
 
   defp queue_scan(socket, origin) do
-    case Worker.kickoff() do
+    case Worker.kickoff(load_more: origin == :load_more) do
       {:ok, _job} ->
         {:noreply,
          assign(socket,
