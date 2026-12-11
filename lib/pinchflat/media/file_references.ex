@@ -24,6 +24,15 @@ defmodule Pinchflat.Media.FileReferences do
       path_shared_by_other_source?(from_path, source_id, Keyword.get(opts, :active_sources_only, false))
   end
 
+  @doc """
+  Refuses a write when another record still references any destination.
+  """
+  def ensure_unshared_paths(paths, media_item_id) do
+    if Enum.any?(paths, &shared?(&1, media_item_id: media_item_id)),
+      do: {:error, :shared_download_path},
+      else: :ok
+  end
+
   defp path_shared_by_other_media_item?(from_path, media_item_id) do
     scalar_query =
       from(m in MediaItem,

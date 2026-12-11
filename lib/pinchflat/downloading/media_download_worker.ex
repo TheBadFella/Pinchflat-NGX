@@ -283,6 +283,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         maybe_update_progress(job_id, %{progress_status: message})
         {:cancel, message}
 
+      {:error, :shared_download_path, message} ->
+        maybe_update_progress(job_id, %{progress_status: message})
+        {:cancel, :shared_download_path}
+
       {:error, :migration_hold, _message} ->
         maybe_update_progress(job_id, %{progress_status: "Database migration in progress, retrying later"})
         {:snooze, 30}

@@ -14,6 +14,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Downloading.WaybackRecovery
   alias Pinchflat.Media
   alias Pinchflat.Media.DownloadState
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.Metadata.MetadataFileHelpers
@@ -258,7 +259,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
         is_nil(media_with_preloads.media_downloaded_at) and
         MediaWatch.effective_watch_window_days(media_with_preloads.source) > 0
 
-    with :ok <- prepare_first_artifact(first?, media_with_preloads, parsed_json, staging_directory),
+    with :ok <- check_staged_destinations(parsed_json, staging_directory, staging_opts, media_with_preloads.id),
+         :ok <- prepare_first_artifact(first?, media_with_preloads, parsed_json, staging_directory),
          {:ok, transferred_json} <-
            DownloadStaging.transfer(
              parsed_json,
@@ -268,6 +270,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
          :ok <- complete_first_transfer(first?, media_with_preloads, transferred_json) do
       update_media_item_from_parsed_json(media_with_preloads, transferred_json, first_artifact: true)
     else
+      {:error, :shared_download_path} ->
+        shared_download_path_error()
+
       {:error, reason} ->
         if first? do
           Logger.error("first artifact staging/transfer failed for item ##{media_with_preloads.id}: #{inspect(reason)}")
@@ -312,10 +317,26 @@ defmodule Pinchflat.Downloading.MediaDownloader do
            ) do
       {:ok, updated}
     else
+      {:error, :shared_download_path} ->
+        shared_download_path_error()
+
       {:error, reason} ->
         Logger.error("watched replacement refused for item ##{media_with_preloads.id}: #{inspect(reason)}")
         {:error, :watch_hold, watch_replacement_message(reason)}
     end
+  end
+
+  defp check_staged_destinations(_parsed_json, nil, _opts, _item_id), do: :ok
+
+  defp check_staged_destinations(parsed_json, staging_directory, opts, item_id) do
+    with {:ok, %{source_map: paths}} <- DownloadStaging.transfer_plan(parsed_json, staging_directory, opts) do
+      FileReferences.ensure_unshared_paths(Map.values(paths), item_id)
+    end
+  end
+
+  defp shared_download_path_error do
+    {:error, :shared_download_path,
+     "Another library record uses a destination for this download. Set a different output path before retrying."}
   end
 
   defp prepare_first_artifact(false, _item, _parsed_json, _stage), do: :ok
@@ -438,7 +459,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     if media_item.source.media_profile.download_nfo do
       filepath = Path.rootname(parsed_json["filepath"]) <> ".nfo"
 
-      if Map.has_key?(parsed_json, "pinchflat_wayback_url") and File.exists?(filepath) do
+      if FileReferences.shared?(filepath, media_item_id: media_item.id) or
+           (Map.has_key?(parsed_json, "pinchflat_wayback_url") and File.exists?(filepath)) do
         nil
       else
         NfoBuilder.build_and_store_for_media_item(filepath, parsed_json, opts)

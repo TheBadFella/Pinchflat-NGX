@@ -8,6 +8,7 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
     tags: ["media_item", "show_in_dashboard"]
 
   alias Pinchflat.Media
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.ReplacementIntent
   alias Pinchflat.Repo
@@ -64,7 +65,8 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
   defp refresh(item, scheduled?) do
     path = item.media_filepath
 
-    with :ok <- ReplacementIntent.safe_active_path(path),
+    with :ok <- FileReferences.ensure_unshared_paths([path], item.id),
+         :ok <- ReplacementIntent.safe_active_path(path),
          {:ok, stamp} <- ReplacementIntent.file_stamp(path),
          {:ok, output} <- Refresh.stage(item) do
       publish(item, stamp, output, scheduled?)
@@ -84,6 +86,11 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
   defp report_result({:error, :native_chapters_unavailable}, job_id) do
     report(job_id, "Native chapters could not be verified for this file")
     {:cancel, :native_chapters_unavailable}
+  end
+
+  defp report_result({:error, :shared_download_path}, job_id) do
+    report(job_id, "Another library record uses this file")
+    {:cancel, :shared_download_path}
   end
 
   defp report_result(other, _job_id), do: other
@@ -110,6 +117,7 @@ defmodule Pinchflat.SponsorBlock.RefreshWorker do
         with :ok <- scheduled_available(fresh, scheduled?),
              :ok <- available_for_edit(fresh),
              true <- fresh.media_filepath == item.media_filepath and mark_config(fresh) == mark_config(item),
+             :ok <- FileReferences.ensure_unshared_paths([fresh.media_filepath], fresh.id),
              :ok <- ReplacementIntent.safe_active_path(fresh.media_filepath),
              {:ok, ^stamp} <- ReplacementIntent.file_stamp(fresh.media_filepath),
              {:ok, size} <- output_size(output, stamp),

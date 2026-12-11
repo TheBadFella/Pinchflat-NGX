@@ -198,6 +198,53 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert File.read!(old_filepath) == "original video bytes"
     end
 
+    @tag :tmp_dir
+    test "blocks a forced download from overwriting another acquisition", %{
+      media_item: item,
+      tmp_dir: staging
+    } do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.put_env(:pinchflat, :download_staging_directory, staging)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      media_root = Application.fetch_env!(:pinchflat, :media_directory)
+      relative_folder = "shared-replacement-#{Ecto.UUID.generate()}"
+      old_filepath = Path.join([media_root, relative_folder, "original.mp4"])
+      replacement_relative_path = Path.join(relative_folder, "original.mp4")
+      File.mkdir_p!(Path.dirname(old_filepath))
+      File.write!(old_filepath, "original video bytes")
+      on_exit(fn -> File.rm_rf(Path.dirname(old_filepath)) end)
+
+      {:ok, item} = Media.update_media_item(item, %{media_filepath: old_filepath, media_downloaded_at: now()})
+      other = media_item_fixture(%{media_id: item.media_id, media_filepath: old_filepath, media_downloaded_at: now()})
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :download, _opts, _template, _addl ->
+          [stage] = File.ls!(staging)
+          staged_file = Path.join([staging, stage, replacement_relative_path])
+          File.mkdir_p!(Path.dirname(staged_file))
+          File.write!(staged_file, "replacement video bytes")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{"id" => item.media_id, "original_url" => item.original_url, "filepath" => staged_file})
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      result = perform_job(MediaDownloadWorker, %{id: item.id, force: true})
+      assert Repo.reload!(item).media_filepath == old_filepath
+      assert Repo.reload!(other).media_filepath == old_filepath
+      assert File.read!(old_filepath) == "original video bytes"
+      assert result == {:cancel, :shared_download_path}
+      assert Repo.reload!(item).last_error =~ "Another library record"
+    end
+
     test "finalized downloads enqueue a library refresh", %{media_item: media_item} do
       {:ok, _} =
         Settings.update_setting(Settings.record(), %{

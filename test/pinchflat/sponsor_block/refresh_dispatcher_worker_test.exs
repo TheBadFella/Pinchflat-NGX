@@ -95,6 +95,22 @@ defmodule Pinchflat.SponsorBlock.RefreshDispatcherWorkerTest do
     assert_enqueued(worker: RefreshWorker, args: %{id: item.id})
   end
 
+  test "a queued refresh leaves the file and its size alone when another acquisition shares it", %{source: source} do
+    path = Path.join(Application.fetch_env!(:pinchflat, :media_directory), "shared-#{Ecto.UUID.generate()}.mp4")
+    File.write!(path, "shared video bytes")
+    on_exit(fn -> File.rm(path) end)
+    item = downloaded_item(source, %{media_filepath: path})
+    other = media_item_fixture(%{media_filepath: path})
+
+    assert {:ok, _task} = RefreshWorker.kickoff(item)
+    assert %{cancelled: 1} = Oban.drain_queue(queue: :media_fetching)
+
+    assert %DateTime{} = Repo.reload!(item).sponsorblock_checked_at
+    assert Repo.reload!(other).media_filepath == path
+    assert Repo.reload!(item).media_size_bytes == item.media_size_bytes
+    assert File.read!(path) == "shared video bytes"
+  end
+
   defp disabled_source_item(profile, attrs) do
     %{media_profile_id: profile.id} |> Map.merge(attrs) |> source_fixture() |> downloaded_item()
   end

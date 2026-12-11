@@ -14,6 +14,7 @@ defmodule Pinchflat.MediaWatch do
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.FormatDetails
   alias Pinchflat.Media
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Metadata.MetadataFileHelpers
   alias Pinchflat.MediaWatch.Lease
@@ -2466,7 +2467,9 @@ defmodule Pinchflat.MediaWatch do
       )
       when is_map(source_map) and is_function(transfer_fun, 1) and is_function(update_fun, 1) do
     if destructive_enabled?() do
-      do_commit_replacement(lease, media_item, source_map, transfer_fun, update_fun, opts)
+      with :ok <- FileReferences.ensure_unshared_paths(Map.values(source_map), media_item.id) do
+        do_commit_replacement(lease, media_item, source_map, transfer_fun, update_fun, opts)
+      end
     else
       {:error, :watch_guard_unapproved}
     end
