@@ -107,6 +107,28 @@ defmodule PinchflatWeb.OriginalControllerTest do
     refute_enqueued(worker: RestoreOriginalWorker)
   end
 
+  test "restore preserves the current version when a second acquisition uses one of its sidecars", %{
+    conn: conn,
+    item: item,
+    watch: watch
+  } do
+    approve_replaced_files(item, watch)
+    other = media_item_fixture(%{thumbnail_filepath: item.thumbnail_filepath})
+    {:ok, token} = MediaWatch.original_restore_confirmation(watch)
+
+    assert conn
+           |> post(~p"/sources/#{item.source_id}/media/#{item}/original/restore", %{"confirmation" => token})
+           |> redirected_to() == ~p"/sources/#{item.source_id}/media/#{item}"
+
+    assert_enqueued(worker: RestoreOriginalWorker, args: %{id: item.id})
+    assert %{cancelled: 1} = Oban.drain_queue(queue: :media_fetching)
+    assert File.read!(item.media_filepath) == "current video"
+    assert File.read!(Repo.reload!(other).thumbnail_filepath) == "current thumbnail"
+    assert {:ok, saved} = OriginalArchive.file(Repo.reload!(watch), "media")
+    assert File.read!(saved) == "first artifact"
+    refute ReplacementIntent.pending?(watch.id)
+  end
+
   test "a restore interrupted before publication leaves the current version intact", %{item: item, watch: watch} do
     _before = approve_replaced_files(item, watch)
     {:ok, token} = MediaWatch.original_restore_confirmation(Repo.reload!(watch))

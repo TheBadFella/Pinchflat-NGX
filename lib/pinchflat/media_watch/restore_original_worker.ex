@@ -40,6 +40,10 @@ defmodule Pinchflat.MediaWatch.RestoreOriginalWorker do
         report.(%{progress_status: "The current file format or associated files differ from the saved original"})
         {:error, :original_restore_layout_changed}
 
+      {:error, :shared_download_path} ->
+        report.(%{progress_status: "Another library record uses a file this restore would replace"})
+        {:cancel, :shared_download_path}
+
       {:error, reason} ->
         {:error, reason}
     end
