@@ -57,6 +57,21 @@ defmodule Pinchflat.Library.Youtube do
     end
   end
 
+  @doc """
+  Returns whether another acquisition of this YouTube video has a recorded download.
+  """
+  def downloaded_by_another_acquisition?(%MediaItem{id: media_item_id}) do
+    Repo.exists?(
+      from current in "library_video_acquisitions",
+        join: other in "library_video_acquisitions",
+        on: other.library_video_id == current.library_video_id,
+        join: item in MediaItem,
+        on: item.id == other.media_item_id,
+        where: current.media_item_id == type(^media_item_id, :integer),
+        where: item.id != ^media_item_id and not is_nil(item.media_filepath)
+    )
+  end
+
   @doc false
   def media_query do
     from item in MediaItem,

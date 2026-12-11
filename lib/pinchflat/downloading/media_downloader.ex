@@ -12,6 +12,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.Downloading.WaybackRecovery
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media
   alias Pinchflat.Media.DownloadState
   alias Pinchflat.Media.FileReferences
@@ -214,8 +215,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
       not is_nil(media_item.watch_download_started_at) and is_nil(media_item.media_downloaded_at) and
         MediaWatch.effective_watch_window_days(media_item.source) > 0
 
-    if watched? or overwriting? or first_watched_artifact? or WaybackRecovery.eligible?(media_item) do
-      # A watched original must never be replaced from an in-place download.
+    if watched? or overwriting? or first_watched_artifact? or WaybackRecovery.eligible?(media_item) or
+         Youtube.downloaded_by_another_acquisition?(media_item) do
+      # yt-dlp can write sidecars directly even when it preserves an existing video.
       [root: DownloadStaging.configured_directory() || DownloadStaging.replacement_directory()]
     else
       []
