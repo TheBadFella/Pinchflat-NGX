@@ -355,6 +355,7 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
 
   test "Load more finds a new collaborator when the featured shelf contains only the seed", %{conn: conn} do
     Settings.set(channel_discovery_featured_enabled: true)
+    Pinchflat.SourcesFixtures.source_fixture(%{collection_name: "Woodturning Basics"})
     seed = suggestion_fixture(%{channel_name: "Woodturning Workshop", generators: "featured"})
     unrelated_id = "UC" <> String.duplicate("e", 22)
 
@@ -381,14 +382,17 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
        [
          %{channel_id: @channel_id, title: "Sharpening tools with Woodturning Workshop"},
          %{channel_id: unrelated_id, title: "A collaboration with Woodturning Workshop Supplies"},
+         %{channel_id: unrelated_id, title: "Cooking with friends at Woodturning Workshop"},
+         %{channel_id: "UC" <> String.duplicate("f", 22), title: "News with Woodturning Workshop"},
          %{channel_id: unrelated_id, title: "I bought a Woodturning Workshop"},
          %{channel_id: @second_channel_id, title: "Making a Bowl with Woodturning Workshop"}
        ]}
     end)
 
-    expect(YtDlpRunnerMock, :run, fn url, :channel_discovery_validate, _opts, _template, _extra ->
-      assert url == "https://www.youtube.com/channel/#{@second_channel_id}"
-      {:ok, Jason.encode!(%{_type: "playlist", id: @second_channel_id, title: "Woodturning Tool School"})}
+    expect(YtDlpRunnerMock, :run, 2, fn url, :channel_discovery_validate, _opts, _template, _extra ->
+      id = List.last(String.split(url, "/"))
+      name = if id == @second_channel_id, do: "Woodturning Tool School", else: "Daily Football News"
+      {:ok, Jason.encode!(%{_type: "playlist", id: id, title: name})}
     end)
 
     {:ok, view, _html} = live_isolated(conn, DiscoveryLive, session: %{})
@@ -397,7 +401,8 @@ defmodule PinchflatWeb.DiscoveryLiveTest do
     assert :ok = Discovery.subscribe()
     assert :ok = perform_job(Worker, args)
 
-    assert_receive %Phoenix.Socket.Broadcast{event: "scan_completed", payload: %{checked_count: 2, inserted_count: 1}}
+    assert_receive %Phoenix.Socket.Broadcast{event: "scan_completed", payload: %{checked_count: 3, inserted_count: 1}}
+    assert is_nil(Discovery.get_suggestion_by_external_channel_id("UC" <> String.duplicate("f", 22)))
 
     assert %Suggestion{generators: "collaboration"} =
              Discovery.get_suggestion_by_external_channel_id(@second_channel_id)

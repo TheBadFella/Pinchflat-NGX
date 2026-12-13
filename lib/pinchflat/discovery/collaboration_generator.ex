@@ -7,7 +7,7 @@ defmodule Pinchflat.Discovery.CollaborationGenerator do
 
   @result_limit 15
   @timeout 10_000
-  @collaboration ~r/\b(?:with|ft|feat|featuring|collab(?:oration)?)\b/iu
+  @credit ~S"\b(?:with|ft|feat|featuring|collab(?:oration)?(?:\s+with)?)\.?\s+@?"
 
   def generate(seeds) do
     provider = YoutubeBrowser.provider()
@@ -29,8 +29,7 @@ defmodule Pinchflat.Discovery.CollaborationGenerator do
     if name == seed.external_channel_id or String.length(name) < 4 do
       {:ok, []}
     else
-      exact_name =
-        Regex.compile!("(?<![\\p{L}\\p{N}_])#{Regex.escape(name)}(?=\\s*(?:$|[\\p{P}+&]|\\band\\b))", "iu")
+      credit = Regex.compile!("#{@credit}#{Regex.escape(name)}(?=\\s*(?:$|[\\p{P}+&]|\\band\\b))", "iu")
 
       with {:ok, videos} <- provider.search_videos(~s("#{name}" collaboration), limit: @result_limit, timeout: @timeout) do
         candidates =
@@ -38,7 +37,7 @@ defmodule Pinchflat.Discovery.CollaborationGenerator do
           |> Enum.take(@result_limit)
           |> Enum.flat_map(fn video ->
             if video.channel_id != seed.external_channel_id and Normalizer.valid_channel_id?(video.channel_id) and
-                 Regex.match?(@collaboration, video.title) and Regex.match?(exact_name, video.title) do
+                 Regex.match?(credit, video.title) do
               [Candidate.from_reference(Normalizer.normalize_reference(video.channel_id), :collaboration)]
             else
               []

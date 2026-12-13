@@ -14,6 +14,7 @@ defmodule Pinchflat.Discovery do
   alias Pinchflat.Discovery.FeaturedGenerator
   alias Pinchflat.Discovery.MentionGenerator
   alias Pinchflat.Discovery.Normalizer
+  alias Pinchflat.Discovery.Relevance
   alias Pinchflat.Discovery.Sample
   alias Pinchflat.Discovery.Scoring
   alias Pinchflat.Discovery.Suggestion
@@ -377,7 +378,7 @@ defmodule Pinchflat.Discovery do
 
         {candidates, errors} =
           case safe_call(fn -> FeaturedGenerator.generate(generator_opts) end) do
-            {:ok, candidates} -> {Enum.map(candidates, &%{&1 | generators: ["expanded"]}), []}
+            {:ok, candidates} -> {Enum.map(candidates, &%{&1 | generators: ["expanded"], source_ids: []}), []}
             {:error, reason} -> {[], [%{generator: :expanded, reason: reason}]}
           end
 
@@ -457,7 +458,7 @@ defmodule Pinchflat.Discovery do
       |> Candidate.deduplicate()
       |> exclude_candidates(opts)
       |> exclude_already_suggested(exploration)
-      |> Enum.map(fn candidate -> Candidate.with_score(candidate, Scoring.score(candidate)) end)
+      |> Relevance.filter_and_score()
 
     {validated_candidates,
      %{
@@ -531,7 +532,7 @@ defmodule Pinchflat.Discovery do
 
       seeds ->
         with {:ok, candidates} <- FeaturedGenerator.generate(Keyword.put(generator_opts, :sources, seeds)) do
-          {:ok, Enum.map(candidates, &%{&1 | generators: ["related"]})}
+          {:ok, Enum.map(candidates, &%{&1 | generators: ["related"], source_ids: []})}
         end
     end
   end
