@@ -186,4 +186,42 @@ defmodule Pinchflat.MediaWatch.OriginalArchiveTest do
   defp checksum(path) do
     :sha256 |> :crypto.hash(File.read!(path)) |> Base.encode16(case: :lower)
   end
+
+  test "summary and unhashed file lookup skip full-file hashing while verify_archive still catches corruption", %{
+    watch: watch,
+    directory: directory
+  } do
+    main = write!(Path.join(directory, "talk.mkv"), "original media bytes")
+    item = media_item(%{media_filepath: main})
+    watch = %{watch | media_item_uuid: item.uuid}
+
+    assert {:ok, %{manifest_path: manifest_path, manifest: manifest}} = OriginalArchive.publish(watch, item)
+    media_entry = Enum.find(manifest["files"], &(&1["role"] == "media"))
+
+    published = %{
+      watch
+      | original_manifest_path: manifest_path,
+        archive_state: "published",
+        approved_active_files: %{
+          "first" => %{
+            "0" => %{"role" => "media", "sha256" => media_entry["sha256"], "size" => media_entry["size"]}
+          }
+        }
+    }
+
+    {:ok, absolute_manifest} = OriginalArchive.resolve_manifest_path(manifest_path)
+    archived_media = Path.join(Path.dirname(absolute_manifest), media_entry["path"])
+
+    # Corrupt a byte while keeping the exact byte length.
+    corrupted = String.duplicate("x", byte_size("original media bytes"))
+    File.write!(archived_media, corrupted)
+
+    assert {:ok, summary} = OriginalArchive.summary(published)
+    assert summary.files == 1
+    assert {:ok, ^archived_media} = OriginalArchive.file(published, "media", verify_hash: false)
+
+    # Full verification still catches same-size byte corruption.
+    assert {:error, :manifest_verification_failed} = Pinchflat.MediaWatch.verify_archive(published)
+    assert {:error, :archive_file_unavailable} = OriginalArchive.file(published, "media")
+  end
 end

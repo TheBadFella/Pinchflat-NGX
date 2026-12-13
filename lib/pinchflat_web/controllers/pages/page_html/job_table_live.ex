@@ -265,6 +265,7 @@ defmodule Pinchflat.Pages.JobTableLive do
   defp map_worker_to_task_name("MediaQualityUpgradeWorker"), do: "Upgrading Media Quality"
   defp map_worker_to_task_name("SourceMetadataStorageWorker"), do: "Fetching Source Metadata"
   defp map_worker_to_task_name("ReconcileWorker"), do: "File Reconciliation"
+  defp map_worker_to_task_name("RestoreOriginalWorker"), do: "Restore original"
   defp map_worker_to_task_name(other), do: other <> " (Report to Devs)"
 
   defp task_to_record_name(%Task{} = task) do
@@ -325,7 +326,9 @@ defmodule Pinchflat.Pages.JobTableLive do
   attr :task, :map, required: true
 
   defp task_progress(assigns) do
-    if String.ends_with?(assigns.task.job.worker, "MediaDownloadWorker") do
+    if String.ends_with?(assigns.task.job.worker, "MediaDownloadWorker") or
+         (String.ends_with?(assigns.task.job.worker, "RestoreOriginalWorker") and
+            not is_nil(assigns.task.progress_percent)) do
       percent = assigns.task.progress_percent || 0.0
       downloaded_bytes = assigns.task.progress_downloaded_bytes
       total_bytes = assigns.task.progress_total_bytes
@@ -375,7 +378,11 @@ defmodule Pinchflat.Pages.JobTableLive do
   end
 
   defp indexing_status(%{job: %{state: "executing", worker: worker}, progress_status: status}) do
-    if String.ends_with?(worker, "MediaCollectionIndexingWorker"), do: status || "Preparing to index"
+    cond do
+      String.ends_with?(worker, "MediaCollectionIndexingWorker") -> status || "Preparing to index"
+      String.ends_with?(worker, "RestoreOriginalWorker") -> status || "Verifying saved original"
+      true -> nil
+    end
   end
 
   defp indexing_status(_task), do: nil

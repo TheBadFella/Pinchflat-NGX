@@ -1548,4 +1548,54 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert String.ends_with?(reloaded_unmatched.media_filepath, "Season 2021/S2021E0309 - Promo - Coming soon.mp4")
     end
   end
+
+  describe "manual force redownload timestamps" do
+    test "updates media_redownloaded_at while preserving media_downloaded_at" do
+      source = source_fixture()
+      original_downloaded_at = ~U[2026-12-01 10:00:00Z]
+
+      item =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_id: "manual_force_ts",
+          media_filepath: "/tmp/test/media/manual_force_ts.mp4",
+          media_downloaded_at: original_downloaded_at,
+          media_redownloaded_at: nil
+        })
+
+      File.mkdir_p!(Path.dirname(item.media_filepath))
+      File.write!(item.media_filepath, "old bytes")
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :download, opts, _template, _addl ->
+          output = opts[:output] |> String.replace("%(title)S.%(ext)s", "video.mp4")
+          File.mkdir_p!(Path.dirname(output))
+          File.write!(output, "new bytes")
+
+          info =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{
+              "id" => item.media_id,
+              "title" => item.title,
+              "original_url" => item.original_url,
+              "duration" => 120,
+              "filepath" => output
+            })
+
+          {:ok, Jason.encode!(info)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 10_000_000_000} end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id, force: true})
+      reloaded = Repo.reload!(item)
+      assert reloaded.media_downloaded_at == original_downloaded_at
+      assert %DateTime{} = reloaded.media_redownloaded_at
+      assert DateTime.compare(reloaded.media_redownloaded_at, original_downloaded_at) == :gt
+    end
+  end
 end

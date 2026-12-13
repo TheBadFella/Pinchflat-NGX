@@ -268,4 +268,27 @@ defmodule Pinchflat.Metadata.MetadataFileHelpersTest do
       assert {:error, :indeterminable} = Helpers.season_and_episode_from_media_filepath("/foo/s1etest.mp4")
     end
   end
+
+  describe "download_and_store_thumbnail_for/2 incoming suffix" do
+    test "returns the canonical thumbnail path even when writing with an incoming suffix" do
+      source = source_fixture()
+
+      item =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_id: "thumb_incoming_test",
+          media_filepath: "/tmp/test/media/thumb_incoming_test.mp4"
+        })
+        |> Pinchflat.Repo.preload([:metadata, source: :media_profile])
+
+      expect(YtDlpRunnerMock, :run, fn _url, :download_thumbnail, command_opts, _template, _addl ->
+        assert String.ends_with?(command_opts[:output], ".pinchflat-incoming-123")
+        {:ok, ""}
+      end)
+
+      path = Helpers.download_and_store_thumbnail_for(item, suffix: ".pinchflat-incoming-123")
+      assert String.ends_with?(path, "thumbnail.jpg")
+      refute String.contains?(path, ".pinchflat-incoming-")
+    end
+  end
 end
