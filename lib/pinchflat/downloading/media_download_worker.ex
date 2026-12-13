@@ -250,7 +250,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:ok, downloaded_media_item} ->
         maybe_update_progress(job_id, %{progress_percent: 100.0, progress_status: "Finishing"})
 
-        finish_first_download_postprocessing(media_item, downloaded_media_item, is_quality_upgrade)
+        finish_first_download_postprocessing(media_item, downloaded_media_item, is_quality_upgrade, should_force)
 
       {:recovered, recovered_media_item, _message} ->
         persist_download_failure(recovered_media_item, :transient, should_force)
@@ -383,9 +383,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:error, :first_artifact_needs_recovery}
   end
 
-  defp finish_first_download_postprocessing(old_item, downloaded_item, is_quality_upgrade) do
+  defp finish_first_download_postprocessing(old_item, downloaded_item, is_quality_upgrade, should_force \\ false) do
     # Only a successful application postprocessing run completes the artifact.
     first? = is_nil(old_item.media_downloaded_at) and downloaded_item.watch_postprocessing_pending
+    redownload? = is_quality_upgrade or (should_force and not is_nil(old_item.media_downloaded_at))
     :ok = FileSyncing.delete_outdated_files(old_item, downloaded_item)
 
     script_result =
@@ -400,7 +401,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     if first? and not script_succeeded?(script_result) do
       {:error, :postprocessing_failed}
     else
-      complete_download_postprocessing(downloaded_item, is_quality_upgrade, first?)
+      complete_download_postprocessing(downloaded_item, redownload?, first?)
     end
   rescue
     error in [Exqlite.Error, Postgrex.Error, DBConnection.ConnectionError] ->
@@ -413,10 +414,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   defp script_succeeded?({:ok, _, 0}), do: true
   defp script_succeeded?(_), do: false
 
-  defp complete_download_postprocessing(downloaded_item, is_quality_upgrade, first?) do
+  defp complete_download_postprocessing(downloaded_item, redownload?, first?) do
     attrs = %{
       media_size_bytes: compute_media_filesize(downloaded_item),
-      media_redownloaded_at: get_redownloaded_at(is_quality_upgrade)
+      media_redownloaded_at: get_redownloaded_at(redownload?, downloaded_item.media_redownloaded_at)
     }
 
     attrs =
@@ -709,8 +710,8 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
-  defp get_redownloaded_at(true), do: DateTime.utc_now()
-  defp get_redownloaded_at(_), do: nil
+  defp get_redownloaded_at(true, _existing), do: DateTime.utc_now() |> DateTime.truncate(:second)
+  defp get_redownloaded_at(_, existing), do: existing
 
   defp action_on_error(media_item, job_id, message, should_force) do
     case DownloadError.classify(message) do

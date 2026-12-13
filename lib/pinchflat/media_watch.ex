@@ -912,6 +912,9 @@ defmodule Pinchflat.MediaWatch do
     end
   end
 
+  @doc false
+  def archive_matches_approved?(watch, manifest), do: first_archive_matches_approved?(watch, manifest)
+
   defp first_archive_matches_approved?(%{approved_active_files: %{"first" => approved}}, manifest)
        when is_map(approved) and map_size(approved) > 0 do
     files = manifest["files"] || []
@@ -1426,11 +1429,14 @@ defmodule Pinchflat.MediaWatch do
   associations can be restored together. Returns {:ok, %MediaItem{}} | {:error, term()}.
   """
   def restore_original(%MediaItem{} = item, token, opts \\ []) do
+    report = Keyword.get(opts, :progress, fn _attrs -> :ok end)
+
     with {:ok, watch, digest} <- check_original_restore_confirmation(item, token),
          :ok <- ensure_no_pending_intent(watch),
          {:ok, lease} <- claim_lease(item.id, "restore_original") do
       try do
-        with true <- lease.generation == watch.lease_generation + 1,
+        with :ok <- report.(%{progress_status: "Verifying saved original"}),
+             true <- lease.generation == watch.lease_generation + 1,
              {:ok, ^digest} <- OriginalArchive.manifest_digest(watch),
              item = Repo.preload(Repo.reload!(item), :metadata),
              {:ok, manifest} <- verify_archive(watch),
@@ -1494,28 +1500,60 @@ defmodule Pinchflat.MediaWatch do
     source_map = Map.new(files, fn {source, target, _file} -> {source, target} end)
     media_path = Path.expand(item.media_filepath)
     attrs = original_restore_attributes(files)
+    report = Keyword.get(opts, :progress, fn _attrs -> :ok end)
+
+    commit_opts =
+      Keyword.put(opts, :phases, %{
+        verifying: "Verifying saved original",
+        transferring: "Restoring files",
+        finalizing: "Finalizing restoration"
+      })
 
     commit_replacement(
       lease,
       item,
       %{source_map: source_map},
-      fn pre_images -> stage_original_files(files, pre_images, media_path) end,
+      fn pre_images -> stage_original_files(files, pre_images, media_path, report) end,
       fn _prepared -> Media.update_media_item(item, attrs) end,
-      opts
+      commit_opts
     )
   end
 
-  defp stage_original_files(files, pre_images, media_path) do
-    Enum.reduce_while(files, {:ok, %{"filepath" => media_path}}, fn {source, target, file}, result ->
+  defp stage_original_files(files, pre_images, media_path, report) do
+    total_bytes = Enum.reduce(files, 0, fn {_source, _target, file}, acc -> acc + (file["size"] || 0) end)
+
+    report.(%{
+      progress_status: "Restoring files",
+      progress_downloaded_bytes: 0,
+      progress_total_bytes: total_bytes,
+      progress_percent: 0.0
+    })
+
+    files
+    |> Enum.reduce_while({:ok, 0}, fn {source, target, file}, {:ok, copied_bytes} ->
       with {:ok, backup} <- Map.fetch(pre_images, target),
            temporary = DownloadStaging.incoming_path(target, backup),
            :ok <- copy_verified_temporary(source, Map.put(file, "temporary", temporary)) do
-        {:cont, result}
+        next_bytes = copied_bytes + (file["size"] || 0)
+        percent = if total_bytes > 0, do: Float.round(next_bytes * 100.0 / total_bytes, 1), else: 100.0
+
+        report.(%{
+          progress_status: "Restoring files",
+          progress_downloaded_bytes: next_bytes,
+          progress_total_bytes: total_bytes,
+          progress_percent: percent
+        })
+
+        {:cont, {:ok, next_bytes}}
       else
         :error -> {:halt, {:error, :active_file_changed}}
         error -> {:halt, error}
       end
     end)
+    |> case do
+      {:ok, _copied_bytes} -> {:ok, %{"filepath" => media_path}}
+      error -> error
+    end
   end
 
   defp original_restore_attributes(files) do
@@ -2480,6 +2518,10 @@ defmodule Pinchflat.MediaWatch do
     operation_id = Ecto.UUID.generate()
     report = Keyword.get(opts, :progress, fn _attrs -> :ok end)
     prepare = Keyword.get(opts, :prepare, fn json -> {:ok, json} end)
+    phases = Keyword.get(opts, :phases, %{})
+    verifying_status = Map.get(phases, :verifying, "Verifying")
+    transferring_status = Map.get(phases, :transferring, "Transferring")
+    finalizing_status = Map.get(phases, :finalizing, "Finalizing")
 
     # A replacement legitimately runs longer than one lease window, so ownership
     # is renewed in the background for as long as this call is working.
@@ -2487,13 +2529,13 @@ defmodule Pinchflat.MediaWatch do
 
     result =
       try do
-        with :ok <- report.(%{progress_status: "Verifying"}),
+        with :ok <- report.(%{progress_status: verifying_status}),
              {:ok, intent} <- prepare_commit_state(lease, media_item, source_map, operation_id),
-             :ok <- report.(%{progress_status: "Transferring"}),
+             :ok <- report.(%{progress_status: transferring_status}),
              {:ok, transferred_json} <- invoke_transfer(transfer_fun, pre_images(intent)),
              :ok <- verify_transferred(intent, transferred_json),
              :ok <- heartbeat_or_fail(lease),
-             :ok <- report.(%{progress_status: "Finalizing"}),
+             :ok <- report.(%{progress_status: finalizing_status}),
              {:ok, prepared} <- invoke_prepare(prepare, prepared_input(transferred_json, intent)),
              :ok <- heartbeat_or_fail(lease),
              {:ok, approved} <- prepare_approved_files(media_item, intent, transferred_json, opts),

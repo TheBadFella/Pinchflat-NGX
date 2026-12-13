@@ -11,7 +11,7 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
   """
   def compare(item, watch) do
     with {:ok, active} <- probe(item.media_filepath),
-         {:ok, original_path} <- OriginalArchive.file(watch, "media"),
+         {:ok, original_path} <- OriginalArchive.file(watch, "media", verify_hash: false),
          {:ok, original} <- probe(original_path) do
       {:ok, rows(active, original)}
     else

@@ -91,10 +91,7 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
       |> generate_filepath_for("thumbnail.%(ext)s")
       |> incoming_path(opts)
 
-    real_filepath =
-      media_item_with_preloads
-      |> generate_filepath_for("thumbnail.jpg")
-      |> incoming_path(opts)
+    filepath = generate_filepath_for(media_item_with_preloads, "thumbnail.jpg")
 
     command_opts =
       [output: yt_dlp_filepath] ++
@@ -122,7 +119,7 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
       end)
 
     case result do
-      {:ok, _} -> real_filepath
+      {:ok, _} -> filepath
       _ -> nil
     end
   end

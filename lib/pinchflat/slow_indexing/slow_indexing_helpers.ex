@@ -325,19 +325,22 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
         stage = indexing_stage(content_type)
         report_progress(opts, stage)
-        entries = :counters.new(1, [])
+        progress_state = :atomics.new(2, signed: false)
+        ticker = start_progress_ticker(opts, stage, progress_state)
 
         on_entry = fn ->
-          :counters.add(entries, 1, 1)
-          count = :counters.get(entries, 1)
+          count = :atomics.add_get(progress_state, 1, 1)
 
-          if count == 1 or rem(count, 25) == 0 do
-            unit = if count == 1, do: "entry", else: "entries"
-            report_progress(opts, "#{stage} (#{count} #{unit} read)")
+          if count == 1 and :atomics.compare_exchange(progress_state, 2, 0, 1) == :ok do
+            report_progress(opts, format_entry_progress(stage, 1))
           end
         end
 
-        run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry)
+        try do
+          run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry)
+        after
+          stop_progress_ticker(ticker)
+        end
       end)
 
     {successes, errors} = Enum.split_with(results, &match?({:ok, _}, &1))
@@ -375,6 +378,59 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
   defp report_progress(opts, status) do
     if progress = opts[:progress], do: progress.(status)
+  end
+
+  defp format_entry_progress(stage, 1), do: "#{stage} (1 entry read)"
+  defp format_entry_progress(stage, count), do: "#{stage} (#{count} entries read)"
+
+  defp start_progress_ticker(opts, stage, progress_state) do
+    if is_function(opts[:progress], 1) do
+      interval_ms = Keyword.get(opts, :progress_interval_ms, 30_000)
+
+      {:ok, pid} =
+        Task.start_link(fn ->
+          progress_ticker_loop(opts, stage, progress_state, interval_ms)
+        end)
+
+      pid
+    end
+  end
+
+  defp progress_ticker_loop(opts, stage, progress_state, interval_ms) do
+    receive do
+      {:stop, caller} ->
+        send(caller, {:progress_ticker_stopped, self()})
+    after
+      interval_ms ->
+        count = :atomics.get(progress_state, 1)
+        last_reported = :atomics.get(progress_state, 2)
+
+        if count > last_reported and :atomics.compare_exchange(progress_state, 2, last_reported, count) == :ok do
+          report_progress(opts, format_entry_progress(stage, count))
+        end
+
+        progress_ticker_loop(opts, stage, progress_state, interval_ms)
+    end
+  end
+
+  defp stop_progress_ticker(nil), do: :ok
+
+  defp stop_progress_ticker(pid) when is_pid(pid) do
+    ref = Process.monitor(pid)
+    send(pid, {:stop, self()})
+
+    receive do
+      {:progress_ticker_stopped, ^pid} ->
+        Process.demonitor(ref, [:flush])
+        :ok
+
+      {:DOWN, ^ref, :process, ^pid, _reason} ->
+        :ok
+    after
+      1_000 ->
+        Process.demonitor(ref, [:flush])
+        :ok
+    end
   end
 
   defp run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry) do
