@@ -104,9 +104,8 @@ defmodule Pinchflat.Discovery.MentionGenerator do
     case metadata_result do
       {:ok, metadata} ->
         text =
-          [source_value(source, :description), metadata]
-          |> Enum.map(&text_from_term/1)
-          |> Enum.reject(&(&1 == ""))
+          [source_value(source, :description), source_value(metadata, :description)]
+          |> Enum.filter(&is_binary/1)
           |> Enum.join("\n")
           |> truncate_bytes(max_text_bytes)
 
@@ -116,6 +115,7 @@ defmodule Pinchflat.Discovery.MentionGenerator do
           text
           |> Normalizer.normalize(self_references: self_references)
           |> Enum.map(&Candidate.from_reference(&1, :mention))
+          |> Enum.map(&%{&1 | source_ids: List.wrap(source_id(source))})
 
         {:ok, candidates}
 
@@ -236,25 +236,6 @@ defmodule Pinchflat.Discovery.MentionGenerator do
       data when is_binary(data) -> read_at_most(device, remaining - byte_size(data), acc <> data)
     end
   end
-
-  defp text_from_term(value) when is_binary(value), do: value
-
-  defp text_from_term(value) when is_map(value) do
-    value
-    |> Map.values()
-    |> Enum.map(&text_from_term/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp text_from_term(value) when is_list(value) do
-    value
-    |> Enum.map(&text_from_term/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp text_from_term(_value), do: ""
 
   defp truncate_bytes(_text, max_bytes) when max_bytes <= 0, do: ""
   defp truncate_bytes(text, max_bytes) when byte_size(text) <= max_bytes, do: text

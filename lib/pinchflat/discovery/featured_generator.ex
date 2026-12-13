@@ -68,6 +68,7 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     |> Enum.reduce(%{candidates: [], errors: []}, fn source, result ->
       case fetch_source(fetch_fun, source, opts, timeout) do
         {:ok, candidates} ->
+          candidates = Enum.map(candidates, &%{&1 | source_ids: List.wrap(source_id(source))})
           unique_candidates = Candidate.deduplicate(result.candidates ++ candidates)
           %{result | candidates: Enum.take(unique_candidates, max_candidates(opts))}
 

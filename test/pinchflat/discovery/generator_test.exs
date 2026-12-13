@@ -30,7 +30,14 @@ defmodule Pinchflat.Discovery.GeneratorTest do
       File.mkdir_p!(Path.dirname(metadata_path))
 
       File.open!(metadata_path, [:write, :compressed, :binary], fn device ->
-        :ok = IO.binwrite(device, Phoenix.json_library().encode!(%{"description" => "See @metadata_channel"}))
+        :ok =
+          IO.binwrite(
+            device,
+            Phoenix.json_library().encode!(%{
+              "description" => "See @metadata_channel",
+              "entries" => [%{"uploader" => "@advertiser"}]
+            })
+          )
       end)
 
       on_exit(fn -> File.rm(metadata_path) end)
@@ -43,7 +50,7 @@ defmodule Pinchflat.Discovery.GeneratorTest do
         metadata_filepath: metadata_path
       }
 
-      assert {:ok, candidates} = MentionGenerator.generate(sources: [source], max_sources: 1, max_candidates: 2)
+      assert {:ok, candidates} = MentionGenerator.generate(sources: [source], max_sources: 1, max_candidates: 3)
       assert Enum.map(candidates, & &1.reference.key) == ["handle:description_channel", "handle:metadata_channel"]
       refute Enum.any?(candidates, &String.contains?(inspect(&1), "See"))
     end

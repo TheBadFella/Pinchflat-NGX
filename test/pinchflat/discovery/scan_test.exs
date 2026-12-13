@@ -190,6 +190,64 @@ defmodule Pinchflat.Discovery.ScanTest do
     assert Repo.get!(Suggestion, seed.id).state == :validated
   end
 
+  test "ranks matches and independent mentions above a single direct mention" do
+    source_fixture(%{collection_name: "Pottery", description: "See @artist and @studio and @guest"})
+    source_fixture(%{collection_name: "Ceramics", description: "See @guest"})
+
+    identities = %{
+      "artist" => {@channel_id, "Pottery Lessons"},
+      "studio" => {@existing_id, "Unrelated"},
+      "guest" => {@dismissed_id, "Guest"}
+    }
+
+    assert {:ok, %{inserted_count: 3}} =
+             Discovery.scan(
+               manual: true,
+               mentions_enabled: true,
+               featured_enabled: false,
+               validation_opts: [
+                 validate_fun: fn candidate ->
+                   {id, name} = Map.fetch!(identities, candidate.reference.handle)
+                   {:ok, %{channel_id: id, channel_name: name}}
+                 end
+               ]
+             )
+
+    assert [first, second, last] = Discovery.list_suggestions()
+    assert first.channel_name == "Guest"
+    assert second.channel_name == "Pottery Lessons"
+    assert last.channel_name == "Unrelated"
+    assert first.score > second.score and second.score > last.score
+  end
+
+  test "Load more checks suggested channels against local titles and descriptions" do
+    source = source_fixture(%{collection_name: "Making Things", description: "Handmade ceramics"})
+    Pinchflat.MediaFixtures.media_item_fixture(%{source_id: source.id, title: "Pottery glazing"})
+    {:ok, seed} = Discovery.upsert_suggestion(Map.put(suggestion_attrs(@channel_id), :generators, ["featured"]))
+
+    assert {:ok, result} =
+             Discovery.scan(
+               manual: true,
+               load_more: true,
+               featured_enabled: true,
+               generator_opts: [
+                 fetch_fun: fn _ -> [candidate(@existing_id, :featured), candidate(@dismissed_id, :featured)] end
+               ],
+               validation_opts: [
+                 validate_fun: fn found ->
+                   description =
+                     if found.external_channel_id == @existing_id, do: "Pottery and ceramics", else: "Sports"
+
+                   {:ok, %{channel_id: found.external_channel_id, channel_name: "Studio", description: description}}
+                 end
+               ]
+             )
+
+    assert [%Suggestion{external_channel_id: @existing_id, generators: "expanded"}] = result.suggestions
+    assert is_nil(Discovery.get_suggestion_by_external_channel_id(@dismissed_id))
+    assert Repo.get!(Suggestion, seed.id).featured_explored_at
+  end
+
   test "Load more explores the next batch before revisiting the ten highest-scored seeds" do
     channel_ids = for n <- 1..11, do: "UC" <> String.pad_leading(Integer.to_string(n), 22, "0")
     new_id = "UC" <> String.duplicate("e", 22)

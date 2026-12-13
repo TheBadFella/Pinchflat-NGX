@@ -124,6 +124,7 @@ defmodule Pinchflat.Discovery.Validator do
            canonical_url: Normalizer.channel_url(external_channel_id),
            external_channel_id: external_channel_id,
            channel_name: String.trim(channel_name) |> String.slice(0, 200),
+           description: first_value(attrs, [:description, "description"]),
            artwork_url: bounded_artwork_url(artwork_url, candidate.artwork_url)
        }}
     else
@@ -188,7 +189,7 @@ defmodule Pinchflat.Discovery.Validator do
     runner = Application.get_env(:pinchflat, :yt_dlp_runner)
 
     command_opts = [:flat_playlist, :skip_download, :no_warnings, playlist_items: 0]
-    output_template = "playlist:%(.{_type,id,title,channel,channel_id,uploader})j"
+    output_template = "playlist:%(.{_type,id,title,channel,channel_id,uploader,description})j"
     addl_opts = [use_cookies: false, skip_sleep_interval: true, expected_exit_codes: [1]]
 
     case runner.run(candidate.canonical_url, :channel_discovery_validate, command_opts, output_template, addl_opts) do
@@ -215,7 +216,7 @@ defmodule Pinchflat.Discovery.Validator do
   defp normalize_channel_metadata(metadata) do
     id = first_value(metadata, ["channel_id", "id"])
     name = first_value(metadata, ["channel", "uploader", "title"])
-    {:ok, %{channel_id: id, channel_name: name}}
+    {:ok, %{channel_id: id, channel_name: name, description: metadata["description"]}}
   end
 
   defp first_value(map, keys) do
