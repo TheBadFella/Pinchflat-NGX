@@ -283,12 +283,12 @@ cron_jobs = [
   {"#{current_minute} #{current_hour} * * *", Pinchflat.YtDlp.UpdateWorker},
   {System.get_env("RETENTION_CRON", "0 1 * * *"), Pinchflat.Downloading.MediaRetentionWorker,
    timezone: System.get_env("RETENTION_TIMEZONE", "Etc/UTC")},
-  {"0 2 * * *", Pinchflat.Downloading.MediaQualityUpgradeWorker},
+  {System.get_env("QUALITY_UPGRADE_CRON", "0 2 * * *"), Pinchflat.Downloading.MediaQualityUpgradeWorker},
   {"*/10 * * * *", Pinchflat.Downloading.QualityCheckDispatcherWorker},
   # Discovery is opt-in in the database. The worker cancels this cheap
   # scheduled job while disabled, so a setting change does not require a
   # runtime config reload or a scheduler restart.
-  {"0 3 * * *", Pinchflat.Discovery.Worker},
+  {System.get_env("DISCOVERY_CRON", "0 3 * * *"), Pinchflat.Discovery.Worker},
   # Due-watch dispatch is cheap when disabled; the query filters inactive rows.
   {"*/15 * * * *", Pinchflat.MediaWatch.DispatcherWorker}
 ]
@@ -302,10 +302,9 @@ cron_jobs =
 
 cron_jobs =
   if database_adapter == :sqlite do
-    # Monthly at 3AM UTC, after the default UTC retention (1AM) and quality
-    # upgrades (2AM). Custom retention schedules or timezones may change that order.
     # VACUUM can reclaim space from records deleted by those workers.
-    cron_jobs ++ [{"0 3 1 * *", Pinchflat.Diagnostics.DatabaseMaintenanceWorker}]
+    cron_jobs ++
+      [{System.get_env("DB_COMPACTION_CRON", "0 3 1 * *"), Pinchflat.Diagnostics.DatabaseMaintenanceWorker}]
   else
     cron_jobs
   end

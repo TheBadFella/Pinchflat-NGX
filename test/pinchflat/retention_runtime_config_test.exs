@@ -3,9 +3,16 @@ defmodule Pinchflat.RetentionRuntimeConfigTest do
 
   use ExUnit.Case, async: false
 
-  alias Pinchflat.Downloading.MediaRetentionWorker
+  alias Pinchflat.Diagnostics.DatabaseMaintenanceWorker
+  alias Pinchflat.Discovery
+  alias Pinchflat.Downloading.{MediaQualityUpgradeWorker, MediaRetentionWorker}
 
-  @env_vars ~w(RETENTION_CRON RETENTION_TIMEZONE TZ)
+  @maintenance_schedules [
+    {"QUALITY_UPGRADE_CRON", MediaQualityUpgradeWorker, "0 2 * * *", "10 12 * * *"},
+    {"DISCOVERY_CRON", Discovery.Worker, "0 3 * * *", "20 13 * * *"},
+    {"DB_COMPACTION_CRON", DatabaseMaintenanceWorker, "0 3 1 * *", "30 14 1 * *"}
+  ]
+  @env_vars ~w(RETENTION_CRON RETENTION_TIMEZONE TZ) ++ Enum.map(@maintenance_schedules, &elem(&1, 0))
 
   setup do
     previous_values = Map.new(@env_vars, &{&1, System.get_env(&1)})
@@ -70,6 +77,49 @@ defmodule Pinchflat.RetentionRuntimeConfigTest do
       assert {:error, _reason} = Oban.Cron.validate(cron_config())
     end
   end
+
+  test "keeps the maintenance defaults and accepts custom UTC schedules" do
+    assert_maintenance_schedules(2)
+    System.put_env("TZ", "Europe/Berlin")
+
+    for {name, _worker, _default, custom} <- @maintenance_schedules do
+      System.put_env(name, custom)
+    end
+
+    assert_maintenance_schedules(3)
+    assert retention_entry() == {"0 1 * * *", MediaRetentionWorker, timezone: "Etc/UTC"}
+    assert :ok = Oban.Cron.validate(cron_config())
+  end
+
+  test "rejects invalid and empty custom maintenance schedules for active workers" do
+    for {name, worker, _default, _custom} <- @maintenance_schedules,
+        maintenance_enabled?(worker),
+        value <- ["", "60 * * * *"] do
+      System.put_env(name, value)
+      assert {:error, _reason} = Oban.Cron.validate(cron_config())
+      System.delete_env(name)
+    end
+  end
+
+  defp assert_maintenance_schedules(expression_position) do
+    crontab = Keyword.fetch!(cron_config(), :crontab)
+
+    for schedule <- @maintenance_schedules do
+      worker = elem(schedule, 1)
+      entry = Enum.find(crontab, &(elem(&1, 1) == worker))
+
+      if maintenance_enabled?(worker) do
+        assert entry == {elem(schedule, expression_position), worker}
+      else
+        assert is_nil(entry)
+      end
+    end
+  end
+
+  defp maintenance_enabled?(DatabaseMaintenanceWorker),
+    do: Application.get_env(:pinchflat, :database_adapter) == :sqlite
+
+  defp maintenance_enabled?(_worker), do: true
 
   defp retention_entry do
     cron_config()
