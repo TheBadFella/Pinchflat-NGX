@@ -488,6 +488,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
       assert {:ok, res} = DownloadOptionBuilder.build(media_item)
 
       assert {:sponsorblock_remove, "sponsor,intro"} in res
+      refute Keyword.has_key?(res, :postprocessor_args)
       refute Keyword.has_key?(res, :sponsorblock_mark)
     end
 
@@ -533,6 +534,21 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
   end
 
   describe "build/1 when a source overrides sponsorblock categories" do
+    test "does not re-encode if the source disables removal", %{media_item: media_item} do
+      media_item =
+        update_media_profile_attribute(media_item, %{
+          sponsorblock_accurate_cuts: true,
+          sponsorblock_remove_categories: ["sponsor"],
+          sponsorblock_mark_categories: ["intro"]
+        })
+
+      media_item = update_source_attribute(media_item, %{sponsorblock_remove_categories: []})
+
+      assert {:ok, opts} = DownloadOptionBuilder.build(media_item)
+      assert {:sponsorblock_mark, "intro"} in opts
+      refute Keyword.has_key?(opts, :postprocessor_args)
+    end
+
     test "inherits the profile's categories when the source does not override them", %{media_item: media_item} do
       media_item = update_media_profile_attribute(media_item, %{sponsorblock_remove_categories: ["sponsor"]})
 

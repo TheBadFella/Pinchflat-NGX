@@ -1195,11 +1195,12 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert media_item.media_redownloaded_at != nil
     end
 
-    test "a quality upgrade passes the source's SponsorBlock categories to yt-dlp" do
+    test "a quality upgrade uses accurate cuts with the source's SponsorBlock categories" do
       profile =
         media_profile_fixture(%{
           redownload_delay_days: 4,
-          sponsorblock_remove_categories: ["sponsor"]
+          sponsorblock_remove_categories: ["sponsor"],
+          sponsorblock_accurate_cuts: true
         })
 
       source =
@@ -1222,6 +1223,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
         _url, :download, opts, _ot, _addl ->
           assert {:sponsorblock_remove, "intro"} in opts
           refute {:sponsorblock_remove, "sponsor"} in opts
+          assert {:postprocessor_args, "ModifyChapters+ffmpeg_i:-copyts -segment_time_metadata 1"} in opts
 
           {:ok, render_metadata(:media_metadata)}
       end)
