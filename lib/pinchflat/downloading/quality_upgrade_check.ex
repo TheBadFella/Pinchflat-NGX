@@ -7,6 +7,7 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
 
   require Logger
 
+  alias Pinchflat.Downloading.DownloadError
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.FormatDetails
   alias Pinchflat.Downloading.MediaDownloadWorker
@@ -17,6 +18,7 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
   alias Pinchflat.Repo
   alias Pinchflat.Settings.CodecPreferences
   alias Pinchflat.Sources
+  alias Pinchflat.Sources.Source
 
   @doc """
   Checks a single downloaded media item for a better version and queues a
@@ -147,10 +149,7 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
         DownloadOptionBuilder.build_config_file_options_for(media_item)
 
     with :ok <- QualityOptionBuilder.preflight(source.media_profile),
-         {:ok, output} <-
-           Sources.with_cookie_options(source, :downloading, fn addl_opts ->
-             runner().run(media_item.original_url, :check_formats, command_opts, template, addl_opts)
-           end),
+         {:ok, output} <- check_formats(source, media_item.original_url, command_opts, template),
          {:ok, %{"formats" => formats} = info} when is_list(formats) <- Phoenix.json_library().decode(output) do
       {:ok, info}
     else
@@ -158,6 +157,25 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
         Logger.warning("Could not check formats for media item ##{media_item.id}: #{inspect(error)}")
         {:error, error}
     end
+  end
+
+  defp check_formats(source, url, command_opts, template) do
+    cookie_compatible? = source.player_client not in Source.cookie_incompatible_player_clients()
+
+    Sources.with_cookie_options(source, :downloading, [cookie_compatible?: cookie_compatible?], fn runner_opts ->
+      case runner().run(url, :check_formats, command_opts, template, runner_opts) do
+        {:error, message, _status} = error ->
+          if cookie_compatible? and not runner_opts[:use_cookies] and Sources.use_cookies?(source, :error_recovery) and
+               DownloadError.cookie_recoverable?(message) do
+            runner().run(url, :check_formats, command_opts, template, Keyword.put(runner_opts, :use_cookies, true))
+          else
+            error
+          end
+
+        result ->
+          result
+      end
+    end)
   end
 
   defp runner, do: Application.get_env(:pinchflat, :yt_dlp_runner)

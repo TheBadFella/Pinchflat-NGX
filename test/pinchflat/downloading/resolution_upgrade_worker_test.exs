@@ -84,7 +84,35 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorkerTest do
     refute_enqueued(worker: MediaDownloadWorker, args: %{id: not_selected.id})
   end
 
-  test "keeps a video when its formats cannot be checked", %{source: source} do
+  test "retries a sign-in challenge with cookies before queuing a codec upgrade" do
+    Pinchflat.Settings.set(video_codec_preference: "vp9")
+    profile = media_profile_fixture(preferred_resolution: :"720p", video_codec_preference: "avc")
+    source = source_fixture(media_profile_id: profile.id, cookie_behaviour: :when_needed)
+    item = downloaded_item(source, %{video_height: 720, video_codec: "vp9", audio_codec: "mp4a.40.2"})
+    url = item.original_url
+
+    expect(YtDlpRunnerMock, :run, fn ^url, :check_formats, options, _template, runner_opts ->
+      assert options[:format_sort] =~ "avc"
+      assert runner_opts[:use_cookies] == false
+      {:error, "Sign in to confirm you're not a bot", 1}
+    end)
+
+    expect(YtDlpRunnerMock, :run, fn ^url, :check_formats, options, _template, runner_opts ->
+      assert options[:format_sort] =~ "avc"
+      assert runner_opts[:use_cookies] == true
+      selected = %{"height" => 720, "vcodec" => "avc1.64001f", "acodec" => "mp4a.40.2"}
+      {:ok, Phoenix.json_library().encode!(Map.put(selected, "formats", [selected]))}
+    end)
+
+    assert {:ok, _task} = SourceActions.kickoff(:upgrade_resolution, source)
+    assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :media_fetching)
+    assert_enqueued(worker: MediaDownloadWorker, args: %{id: item.id, quality_upgrade?: true})
+    assert Repo.reload!(item).video_codec == "vp9"
+  end
+
+  test "keeps a video when its formats cannot be checked" do
+    profile = media_profile_fixture(preferred_resolution: :"2160p")
+    source = source_fixture(media_profile_id: profile.id, cookie_behaviour: :when_needed)
     item = downloaded_item(source, %{video_height: 1080})
     expect(YtDlpRunnerMock, :run, fn _url, :check_formats, _opts, _template, _addl -> {:error, "HTTP 429", 1} end)
 
