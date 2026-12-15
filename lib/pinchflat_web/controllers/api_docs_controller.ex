@@ -27,7 +27,7 @@ defmodule PinchflatWeb.ApiDocsController do
           data-theme="default"
         ></script>
         <script
-          src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.0/dist/browser/standalone.js"
+          src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.88.1/dist/browser/standalone.js"
           integrity="sha384-EqxZbpc6fWzLoOtNJjm24j61zNQ6Rx5036TDFn84mI+ScgpUOYBghjuYMGddOviy"
           crossorigin="anonymous"
         ></script>
