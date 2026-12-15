@@ -27,6 +27,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     download_nfo
     sponsorblock_mark_categories
     sponsorblock_remove_categories
+    sponsorblock_accurate_cuts
     shorts_behaviour
     livestream_behaviour
     audio_track
@@ -42,7 +43,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     marked_for_deletion_at
   )a
 
-  @required_fields ~w(name output_path_template)a
+  @required_fields ~w(name output_path_template sponsorblock_accurate_cuts)a
 
   @sponsorblock_categories ~w(sponsor intro outro selfpromo preview filler interaction music_offtopic hook)
 
@@ -73,6 +74,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     field :download_nfo, :boolean, default: false
     field :sponsorblock_mark_categories, {:array, :string}, default: []
     field :sponsorblock_remove_categories, {:array, :string}, default: []
+    field :sponsorblock_accurate_cuts, :boolean, default: false
     # NOTE: these do NOT speed up indexing - the indexer still has to go
     # through the entire collection to determine if a media is a short or
     # a livestream.
@@ -115,6 +117,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     |> validate_subset(:sponsorblock_mark_categories, @sponsorblock_categories)
     |> validate_subset(:sponsorblock_remove_categories, @sponsorblock_categories)
     |> validate_sponsorblock_categories_do_not_overlap()
+    |> validate_sponsorblock_accurate_cuts()
     |> put_codec_preference(:video_codec_preference, :video)
     |> put_codec_preference(:audio_codec_preference, :audio)
     |> unique_constraint(:name)
@@ -152,6 +155,16 @@ defmodule Pinchflat.Profiles.MediaProfile do
   Returns [binary()]
   """
   def sponsorblock_categories, do: @sponsorblock_categories
+
+  defp validate_sponsorblock_accurate_cuts(changeset) do
+    if get_field(changeset, :sponsorblock_accurate_cuts) == true and
+         (get_field(changeset, :preferred_resolution) == :audio or
+            get_field(changeset, :media_container) not in [nil, "mp4"]) do
+      add_error(changeset, :sponsorblock_accurate_cuts, "requires an MP4 video profile")
+    else
+      changeset
+    end
+  end
 
   defp validate_sponsorblock_categories_do_not_overlap(changeset) do
     mark = get_field(changeset, :sponsorblock_mark_categories) || []

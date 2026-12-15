@@ -185,6 +185,21 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert Repo.reload!(media_profile).ignore_youtube_super_resolution
     end
 
+    test "saves accurate SponsorBlock cuts for MP4 video profiles", %{conn: conn, media_profile: media_profile} do
+      refute media_profile.sponsorblock_accurate_cuts
+      attrs = Map.put(@update_attrs, :sponsorblock_accurate_cuts, "true")
+
+      saved = put(conn, ~p"/media_profiles/#{media_profile}", media_profile: attrs)
+      assert redirected_to(saved) == ~p"/media_profiles/#{media_profile}"
+      assert Repo.reload!(media_profile).sponsorblock_accurate_cuts
+
+      rejected =
+        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: Map.put(attrs, :preferred_resolution, "audio"))
+
+      assert html_response(rejected, 200) =~ "requires an MP4 video profile"
+      assert Repo.reload!(media_profile).preferred_resolution == media_profile.preferred_resolution
+    end
+
     test "persists and clears profile codec preferences", %{conn: conn, media_profile: media_profile} do
       put(conn, ~p"/media_profiles/#{media_profile}",
         media_profile: Map.merge(@update_attrs, %{video_codec_preference: "vp9,avc", audio_codec_preference: "opus"})

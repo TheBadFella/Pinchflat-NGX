@@ -65,6 +65,11 @@ defmodule PinchflatWeb.Schemas do
         download_metadata: %Schema{type: :boolean, description: "Download metadata", example: true},
         embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", example: true},
         download_nfo: %Schema{type: :boolean, description: "Download NFO file", example: false},
+        sponsorblock_accurate_cuts: %Schema{
+          type: :boolean,
+          description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments",
+          example: false
+        },
         sponsorblock_behaviour: %Schema{
           type: :string,
           enum: [:disabled, :mark, :remove],
@@ -1018,6 +1023,10 @@ defmodule PinchflatWeb.Schemas do
             download_metadata: %Schema{type: :boolean, description: "Download metadata", default: true},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", default: true},
             download_nfo: %Schema{type: :boolean, description: "Download NFO file", default: false},
+            sponsorblock_accurate_cuts: %Schema{
+              type: :boolean,
+              description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments"
+            },
             sponsorblock_behaviour: %Schema{
               type: :string,
               enum: [:disabled, :mark, :remove],
@@ -1124,6 +1133,10 @@ defmodule PinchflatWeb.Schemas do
             download_metadata: %Schema{type: :boolean, description: "Download metadata"},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file"},
             download_nfo: %Schema{type: :boolean, description: "Download NFO file"},
+            sponsorblock_accurate_cuts: %Schema{
+              type: :boolean,
+              description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments"
+            },
             sponsorblock_behaviour: %Schema{
               type: :string,
               enum: [:disabled, :mark, :remove],

@@ -482,6 +482,12 @@
               help="Segments in these categories are kept but marked as chapters so your player can skip them. A category can't also be selected for removal above. Leave everything unchecked to disable SponsorBlock"
             />
           </div>
+          <.input
+            field={f[:sponsorblock_accurate_cuts]}
+            type="toggle"
+            label="Accurate SponsorBlock cuts"
+            help="Use this if audio and video fall out of sync after a cut. MP4 downloads with removed segments are re-encoded to H.264 and AAC, which can take considerably longer at 4K. Redownload affected files to apply it."
+          />
         </section>
 
         <section

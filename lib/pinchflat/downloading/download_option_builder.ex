@@ -225,11 +225,31 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   defp other_site_options(source), do: if(Source.other_site?(source), do: [:no_playlist], else: [])
 
   defp sponsorblock_options(source, media_profile) do
-    [
-      sponsorblock_remove: Enum.join(Source.effective_sponsorblock_remove_categories(source, media_profile), ","),
-      sponsorblock_mark: Enum.join(Source.effective_sponsorblock_mark_categories(source, media_profile), ",")
-    ]
-    |> Enum.reject(fn {_flag, categories} -> categories == "" end)
+    remove = Source.effective_sponsorblock_remove_categories(source, media_profile)
+    mark = Source.effective_sponsorblock_mark_categories(source, media_profile)
+
+    options =
+      [
+        sponsorblock_remove: Enum.join(remove, ","),
+        sponsorblock_mark: Enum.join(mark, ",")
+      ]
+      |> Enum.reject(fn {_flag, categories} -> categories == "" end)
+
+    if media_profile.sponsorblock_accurate_cuts and remove != [] do
+      # Concat's input seeks can emit packets from before the cut. Filter decoded
+      # frames against each segment's boundaries before encoding the output.
+      options ++
+        [
+          :no_force_keyframes_at_cuts,
+          {:postprocessor_args, "ModifyChapters+ffmpeg_i:-copyts -segment_time_metadata 1"},
+          {:postprocessor_args,
+           "ModifyChapters+ffmpeg_o:-vf select=concatdec_select " <>
+             "-af aselect=concatdec_select,aresample=async=1:first_pts=0 " <>
+             "-fps_mode:v passthrough -c:v libx264 -c:a aac"}
+        ]
+    else
+      options
+    end
   end
 
   @doc """
