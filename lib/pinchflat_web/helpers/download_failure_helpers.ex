@@ -6,6 +6,10 @@ defmodule PinchflatWeb.Helpers.DownloadFailureHelpers do
     message = String.downcase(message)
 
     cond do
+      String.contains?(message, "another library record uses a destination for this download") ->
+        {"Download path is already in use",
+         "Another library record uses this download path. Choose a different output path before retrying.", false}
+
       String.contains?(message, ["no space left", "disk quota exceeded", "insufficient storage space", ":enospc"]) ->
         {"Not enough storage space", "Free space on the download and temporary storage volumes before retrying.", false}
 
