@@ -15,18 +15,26 @@ defmodule Pinchflat.Sources.ArchivedChannelTest do
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
   alias Pinchflat.Sources
   alias Pinchflat.Sources.SourceActions
+  alias Pinchflat.YtDlp.CommandRunner
 
   @channel_id "UCarchive000000000000000"
   @video_id "Archive0001"
 
   test "imports and reconciles an unavailable channel without network jobs" do
     root = Path.join(System.tmp_dir!(), "archived-channel-#{System.unique_integer([:positive])}")
-    File.mkdir_p!(root)
-    previous = Application.fetch_env!(:pinchflat, :media_directory)
+    extras = Path.join(root, "extras")
+    File.mkdir_p!(extras)
+    previous_media = Application.fetch_env!(:pinchflat, :media_directory)
+    previous_extras = Application.fetch_env!(:pinchflat, :extras_directory)
+    test_executable = Application.fetch_env!(:pinchflat, :yt_dlp_executable)
     Application.put_env(:pinchflat, :media_directory, root)
+    Application.put_env(:pinchflat, :extras_directory, extras)
+    Application.put_env(:pinchflat, :yt_dlp_executable, System.find_executable("yt-dlp"))
 
     on_exit(fn ->
-      Application.put_env(:pinchflat, :media_directory, previous)
+      Application.put_env(:pinchflat, :media_directory, previous_media)
+      Application.put_env(:pinchflat, :extras_directory, previous_extras)
+      Application.put_env(:pinchflat, :yt_dlp_executable, test_executable)
       File.rm_rf!(root)
     end)
 
@@ -39,7 +47,11 @@ defmodule Pinchflat.Sources.ArchivedChannelTest do
       Jason.encode!(%{id: @video_id, title: "Archive episode", upload_date: "20251208", channel_id: @channel_id})
     )
 
-    profile = media_profile_fixture(%{download_metadata: true})
+    profile =
+      media_profile_fixture(%{
+        download_metadata: true,
+        output_path_template: "Archive/Season {{ upload_year }}/{{ title }}.{{ ext }}"
+      })
 
     assert {:ok, source} =
              Sources.create_archived_channel(%{
@@ -70,12 +82,13 @@ defmodule Pinchflat.Sources.ArchivedChannelTest do
     relocated = Path.join([root, "Archive", "Season 2025", "Archive episode.mkv"])
     relocated_sidecar = Path.rootname(relocated) <> ".info.json"
 
-    stub(YtDlpRunnerMock, :run, fn _, :predict_filepath_from_metadata, opts, _, _ ->
+    stub(YtDlpRunnerMock, :run, fn url, :predict_filepath_from_metadata = action, opts, output, runner_opts ->
       assert :simulate in opts
       assert :skip_download in opts
       info_path = Keyword.fetch!(opts, :load_info_json)
       assert %{"id" => @video_id, "channel_id" => @channel_id} = Jason.decode!(File.read!(info_path))
-      {:ok, Jason.encode!(%{filename: relocated})}
+      assert {:ok, _} = result = CommandRunner.run(url, action, opts, output, runner_opts)
+      result
     end)
 
     {:ok, plan} = Reconciliation.create_plan(%{mode: :full, source_id: source.id, status: :building})

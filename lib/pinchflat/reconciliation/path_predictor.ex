@@ -16,6 +16,7 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.MediaWatch.ReplacementIntent
   alias Pinchflat.Metadata.MetadataFileHelpers
+  alias Pinchflat.Sources.Source
   alias Pinchflat.YtDlp.Media, as: YtDlpMedia
   alias Pinchflat.Utils.FilesystemUtils, as: FSUtils
 
@@ -55,13 +56,17 @@ defmodule Pinchflat.Reconciliation.PathPredictor do
          {:ok, info_json_filepath} <- write_info_json_tmpfile(metadata_map) do
       output_path = DownloadOptionBuilder.build_output_path_for(media_item, template_opts)
 
+      format_options =
+        if Source.archived?(media_item.source),
+          do: [:ignore_no_formats_error],
+          else: DownloadOptionBuilder.build_quality_options_for(media_item.source)
+
       result =
         YtDlpMedia.predict_filepath_from_metadata(
           media_item.original_url,
           info_json_filepath,
           [output: output_path] ++
-            DownloadOptionBuilder.build_quality_options_for(media_item.source) ++
-            DownloadOptionBuilder.build_config_file_options_for(media_item)
+            format_options ++ DownloadOptionBuilder.build_config_file_options_for(media_item)
         )
 
       File.rm(info_json_filepath)
