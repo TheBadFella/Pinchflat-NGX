@@ -13,6 +13,8 @@ defmodule Pinchflat.SponsorBlock.RefreshTest do
 
   @tag :tmp_dir
   test "keeps the verified native timeline across refreshes and skips an unchanged remux", %{tmp_dir: dir} do
+    base = Path.join(dir, "base.mp4")
+    cover = Path.join(dir, "cover.jpg")
     path = Path.join(dir, "original.mp4")
 
     {_, 0} =
@@ -31,6 +33,30 @@ defmodule Pinchflat.SponsorBlock.RefreshTest do
         "libx264",
         "-c:a",
         "aac",
+        base
+      ])
+
+    {_, 0} =
+      System.cmd("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=96x96", "-frames:v", "1", cover])
+
+    {_, 0} =
+      System.cmd("ffmpeg", [
+        "-v",
+        "error",
+        "-i",
+        base,
+        "-i",
+        cover,
+        "-map",
+        "0",
+        "-map",
+        "1:v",
+        "-c",
+        "copy",
+        "-disposition:v:1",
+        "attached_pic",
+        "-metadata",
+        "comment=Original comment",
         path
       ])
 
@@ -69,6 +95,32 @@ defmodule Pinchflat.SponsorBlock.RefreshTest do
                 {2000, 3000, "Fixture"}
               ]
             }} = Remux.inspect_media(staged)
+
+    assert {"mjpeg,1\n", 0} =
+             System.cmd("ffprobe", [
+               "-v",
+               "error",
+               "-select_streams",
+               "v:1",
+               "-show_entries",
+               "stream=codec_name:stream_disposition=attached_pic",
+               "-of",
+               "csv=p=0",
+               staged
+             ])
+
+    assert {comment, 0} =
+             System.cmd("ffprobe", [
+               "-v",
+               "error",
+               "-show_entries",
+               "format_tags=comment",
+               "-of",
+               "default=nw=1",
+               staged
+             ])
+
+    assert String.starts_with?(comment, "TAG:comment=Original comment\n")
 
     assert {:ok, :unchanged} = Refresh.stage(%{item | media_filepath: staged})
     assert File.read!(path) == original

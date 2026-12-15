@@ -3,18 +3,38 @@ defmodule Pinchflat.SponsorBlock.Remux do
 
   @probe_args ["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json"]
   @native_chapter_tag "pinchflat_native_chapters"
+  @native_chapter_comment_marker "\n\npinchflat_native_chapters="
 
   @doc "Reads a local file's duration in seconds and ordered chapter intervals in milliseconds."
   def inspect_media(path) do
+    with {:ok, media} <- probe_media(path) do
+      {:ok, Map.take(media, [:duration, :chapters, :native_chapters])}
+    end
+  end
+
+  defp probe_media(path) do
     extension = Path.extname(path) |> String.downcase()
 
     with true <- extension in [".mp4", ".mkv"],
          {:ok, %{type: :regular}} <- File.lstat(path),
-         {:ok, json} <- run("30s", "ffprobe", @probe_args ++ ["-show_format", "-show_chapters", Path.expand(path)]),
-         {:ok, %{"format" => %{"duration" => value} = format, "chapters" => chapters}} <- Jason.decode(json),
+         args = @probe_args ++ ["-show_entries", "format=duration:format_tags:chapter:stream_disposition=attached_pic"],
+         {:ok, json} <- run("30s", "ffprobe", args ++ [Path.expand(path)]),
+         {:ok, %{"format" => %{"duration" => value} = format, "chapters" => chapters, "streams" => streams}} <-
+           Jason.decode(json),
          {duration, ""} when duration > 0 <- Float.parse(value),
          {:ok, intervals} <- decode_chapters(chapters) do
-      {:ok, %{duration: duration, chapters: intervals, native_chapters: read_native_chapters(format)}}
+      tags = Map.get(format, "tags", %{})
+      {comment, comment_chapters} = split_native_chapter_comment(metadata_tag(tags, "comment") || "")
+      cover? = Enum.any?(streams, &match?(%{"disposition" => %{"attached_pic" => 1}}, &1))
+
+      {:ok,
+       %{
+         duration: duration,
+         chapters: intervals,
+         native_chapters: decode_native_chapters(metadata_tag(tags, @native_chapter_tag)) || comment_chapters,
+         cover?: cover?,
+         comment: comment
+       }}
     else
       _ -> {:error, :unsupported_chapter_layout}
     end
@@ -33,8 +53,8 @@ defmodule Pinchflat.SponsorBlock.Remux do
     metadata = stem <> ".ffmetadata"
 
     try do
-      with {:ok, native_options} <- native_chapter_options(changed, native_chapters),
-           {:ok, _} <- inspect_media(path),
+      with {:ok, media} <- probe_media(path),
+           {:ok, native_options} <- native_chapter_options(changed, native_chapters, media),
            {:ok, streams} <- stream_hashes(path),
            :ok <- File.write(metadata, encode_chapters(chapters), [:exclusive]),
            {:ok, _} <- remux(path, metadata, changed, native_options),
@@ -90,16 +110,27 @@ defmodule Pinchflat.SponsorBlock.Remux do
     end
   end
 
-  defp read_native_chapters(format) do
-    tags = Map.get(format, "tags", %{})
-    entry = Enum.find(tags, fn {key, _value} -> String.downcase(key) == @native_chapter_tag end)
+  defp metadata_tag(tags, tag) do
+    Enum.find_value(tags, fn {key, value} -> if String.downcase(key) == tag, do: value end)
+  end
 
-    with {_, json} <- entry,
-         {:ok, chapters} when is_list(chapters) <- Jason.decode(json),
+  defp decode_native_chapters(json) when is_binary(json) do
+    with {:ok, chapters} when is_list(chapters) <- Jason.decode(json),
          true <- Enum.all?(chapters, &valid_chapter?/1) do
       Enum.map(chapters, &List.to_tuple/1)
     else
       _ -> nil
+    end
+  end
+
+  defp decode_native_chapters(_), do: nil
+
+  defp split_native_chapter_comment(comment) do
+    with {[_ | _] = original, [encoded]} <- comment |> String.split(@native_chapter_comment_marker) |> Enum.split(-1),
+         chapters when is_list(chapters) <- decode_native_chapters(encoded) do
+      {Enum.join(original, @native_chapter_comment_marker), chapters}
+    else
+      _ -> {comment, nil}
     end
   end
 
@@ -109,18 +140,29 @@ defmodule Pinchflat.SponsorBlock.Remux do
 
   defp valid_chapter?(_), do: false
 
-  defp native_chapter_options(_path, nil), do: {:ok, []}
+  defp native_chapter_options(_path, nil, _media), do: {:ok, []}
 
-  defp native_chapter_options(path, chapters) do
+  defp native_chapter_options(path, chapters, media) do
     encoded = chapters |> Enum.map(&Tuple.to_list/1) |> Jason.encode!()
-    flags = if String.downcase(Path.extname(path)) == ".mp4", do: ["-movflags", "use_metadata_tags"], else: []
 
     if byte_size(encoded) <= 64_000 do
-      {:ok, flags ++ ["-metadata", "#{@native_chapter_tag}=#{encoded}"]}
+      {:ok, native_chapter_metadata(String.downcase(Path.extname(path)), encoded, media)}
     else
       {:error, :native_chapters_too_large}
     end
   end
+
+  # FFmpeg writes MP4 cover art in the iTunes metadata atoms it skips in mdta mode.
+  # Keep the original comment text when using that metadata format for the baseline.
+  defp native_chapter_metadata(".mp4", encoded, %{cover?: true, comment: comment}) do
+    ["-metadata", "comment=#{comment}#{@native_chapter_comment_marker}#{encoded}"]
+  end
+
+  defp native_chapter_metadata(".mp4", encoded, _media) do
+    ["-movflags", "use_metadata_tags", "-metadata", "#{@native_chapter_tag}=#{encoded}"]
+  end
+
+  defp native_chapter_metadata(_extension, encoded, _media), do: ["-metadata", "#{@native_chapter_tag}=#{encoded}"]
 
   defp verify_data_streams(path) do
     args = @probe_args ++ ["-select_streams", "d", "-show_entries", "stream=codec_tag_string", path]
