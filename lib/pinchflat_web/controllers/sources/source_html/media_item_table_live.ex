@@ -361,7 +361,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                     <dt class="shrink-0 text-theme-on-surface-muted">Status</dt>
 
                     <dd class="ml-auto min-w-0 max-w-full shrink-0 break-words text-right text-theme-on-surface">
-                      <% status = media_status(media_item) %>
+                      <% status = media_status(media_item, Map.get(@tasks_by_media_item_id, media_item.id)) %>
                       <.tooltip tooltip={status.tooltip} position="bottom-right" tooltip_class="w-64">
                         <span class={["flex items-center gap-1.5", status.class]}>
                           <.icon name={status.icon} class="w-5 h-5 shrink-0" /> <span>{status.label}</span>
@@ -439,7 +439,7 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
                 </:col>
 
                 <:col :let={media_item} :if={@media_state == "other"} label="Status">
-                  <% status = media_status(media_item) %>
+                  <% status = media_status(media_item, Map.get(@tasks_by_media_item_id, media_item.id)) %>
                   <.tooltip tooltip={status.tooltip} position="bottom-right" tooltip_class="w-64">
                     <span class={["flex items-center gap-1.5", status.class]}>
                       <.icon name={status.icon} class="w-5 h-5 shrink-0" /> <span>{status.label}</span>
@@ -1420,6 +1420,17 @@ defmodule PinchflatWeb.Sources.MediaItemTableLive do
   end
 
   # Explains why a media item is in the "Other" tab (neither downloaded nor pending).
+  defp media_status(_media_item, %Task{job: %{state: "executing", args: %{"force" => true}}}) do
+    %{
+      label: "Downloading (forced)",
+      icon: "hero-arrow-down-tray",
+      class: "theme-status-info",
+      tooltip: "A forced download is running"
+    }
+  end
+
+  defp media_status(media_item, _task), do: media_status(media_item)
+
   # Order matters: a retention-culled item has both `culled_at` and `prevent_download`
   # set, so `culled_at` must be checked before `prevent_download`.
   defp media_status(%{unavailable_at: at, unavailable_reason: reason}) when not is_nil(at) do

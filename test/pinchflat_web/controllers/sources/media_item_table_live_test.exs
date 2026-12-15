@@ -296,6 +296,60 @@ defmodule PinchflatWeb.Sources.MediaItemTableLiveTest do
       refute html =~ "Removed"
     end
 
+    test "shows a forced download while it runs and restores the policy status when it stops", %{
+      conn: conn,
+      source: source
+    } do
+      item =
+        media_item_fixture(
+          source_id: source.id,
+          media_filepath: nil,
+          prevent_download: true,
+          download_prevented_reason: :policy
+        )
+
+      {:ok, view, html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "other"))
+      assert html =~ "Blocked by policy"
+
+      view
+      |> element(~s(table [phx-click="force_download"][phx-value-media-id="#{item.id}"]))
+      |> render_click()
+
+      job = Repo.one!(from(j in Oban.Job, where: j.worker == "Pinchflat.Downloading.MediaDownloadWorker"))
+      assert job.args["force"] == true
+      refute render(view) =~ "Downloading (forced)"
+      Repo.update!(Ecto.Changeset.change(job, state: "executing"))
+
+      reload = %{topic: MediaItemTableLive.reload_topic(source.id), event: "reload"}
+      send(view.pid, reload)
+      html = render(view)
+      assert html =~ "Downloading (forced)"
+      refute html =~ "Blocked by policy"
+
+      Repo.update!(Ecto.Changeset.change(job, state: "cancelled"))
+      send(view.pid, reload)
+      html = render(view)
+      assert html =~ "Blocked by policy"
+      refute html =~ "Downloading (forced)"
+    end
+
+    test "explains a shared download destination conflict", %{conn: conn, source: source} do
+      media_item_fixture(
+        source_id: source.id,
+        media_filepath: nil,
+        prevent_download: true,
+        download_prevented_reason: :policy,
+        last_error:
+          "Another library record uses a destination for this download. Set a different output path before retrying."
+      )
+
+      {:ok, view, _html} = live_isolated(conn, MediaItemTableLive, session: create_session(source, "other"))
+
+      assert has_element?(view, ".download-failure-toggle", "Download path is already in use")
+      assert has_element?(view, ".download-failure > p", "Choose a different output path")
+      refute render(view) =~ "The cause was not recognized"
+    end
+
     test "shows phase text for active downloads before total size is known", %{conn: conn, source: source} do
       media_item = media_item_fixture(source_id: source.id, media_filepath: nil)
       {:ok, task} = MediaDownloadWorker.kickoff_with_task(media_item)
