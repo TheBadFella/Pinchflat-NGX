@@ -487,8 +487,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       switch = render_element(view, "#source-status-table-#{source.id}")
       refute switch =~ "title="
-      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing Enabled, No Automatic Downloads")
-      assert switch =~ "Indexing Enabled, No Automatic Downloads"
+      assert has_element?(view, "#source-table td [role=tooltip]", "Indexing, no Auto-Download")
+      assert switch =~ "Indexing, no Auto-Download"
       assert has_element?(view, ~s(th button[data-label="Status"]))
       refute has_element?(view, "th button", "Enabled?")
     end
@@ -509,14 +509,14 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
 
       assert %{
-               label: "Indexing Enabled, No Automatic Downloads",
+               label: "Indexing, no Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-info"
              } =
                IndexTableLive.source_status(%{enabled: true, download_media: false}, false)
 
       assert %{
-               label: "Indexing Enabled, Automatically Downloads",
+               label: "Indexing with Auto-Download",
                icon: "hero-bolt",
                switch_class: "theme-status-switch-success"
              } =
@@ -527,7 +527,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       for {state, expected} <- [
             {"executing", "Downloading"},
             {"available", "Downloading"},
-            {"completed", "Indexing Enabled, Automatically Downloads"}
+            {"completed", "Indexing with Auto-Download"}
           ] do
         source = source_fixture()
         media_item = media_item_fixture(source_id: source.id, media_filepath: nil)
@@ -674,23 +674,24 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
   describe "indexing column" do
     test "shows how often each source is indexed in the table and the poster grid", %{conn: conn} do
       daily = source_fixture(custom_name: "Daily", index_frequency_minutes: 24 * 60)
-      fast = source_fixture(custom_name: "Fast", fast_index: true)
+      fast = source_fixture(custom_name: "Fast", fast_index: true, index_frequency_minutes: 360)
       once = source_fixture(custom_name: "Once", index_frequency_minutes: -1)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
-      assert has_element?(view, ~s(th button[data-label="Index Frequency"] [data-icon="hero-clock"]))
+      assert has_element?(view, ~s(th button[data-label="Full Index Frequency"] [data-icon="hero-clock"]))
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Daily"
-      assert render_element(view, "#source-indexing-mobile-#{daily.id}") =~ "Daily"
-      assert has_element?(view, "#source-retention-mobile-#{daily.id}")
+      assert render_element(view, "#source-indexing-grid-#{daily.id}") =~ "Daily"
       refute has_element?(view, "article p", "Retention:")
       assert render_element(view, "#source-indexing-#{daily.id}") =~ "Indexed every day"
-      assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min"
+      assert render_element(view, "#source-indexing-#{fast.id}") =~ "10 Min · 6 Hours"
+      assert render_element(view, "#source-indexing-grid-#{fast.id}") =~ "10 Min · 6 Hours"
       assert render_element(view, "#source-indexing-#{once.id}") =~ "Indexed only once"
 
       session = Map.put(create_session(), "initial_view_mode", "grid")
       {:ok, grid, _html} = live_isolated(conn, IndexTableLive, session: session)
       assert render_element(grid, "#source-indexing-grid-#{daily.id}") =~ "Daily"
+      assert render_element(grid, "#source-indexing-grid-#{fast.id}") =~ "10 Min · 6 Hours"
     end
 
     test "changes a source's index frequency from the list", %{conn: conn} do
@@ -712,21 +713,54 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert render_element(view, "#source-indexing-#{source.id}") =~ "6 Hours"
     end
 
-    test "leaves the index frequency read-only with fast indexing or for a single video", %{conn: conn} do
+    test "changes the full interval with fast indexing and skips single videos", %{conn: conn} do
       fast = source_fixture(custom_name: "Fast", fast_index: true)
       video = source_fixture(custom_name: "Video", collection_type: :video, index_frequency_minutes: 0)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
-      refute has_element?(view, ~s(button[phx-click="set_source_index_frequency"][phx-value-id="#{fast.id}"]))
+      assert has_element?(view, ~s(button[phx-click="set_source_index_frequency"][phx-value-id="#{fast.id}"]))
 
       render_hook(view, "set_source_index_frequency", %{"id" => to_string(fast.id), "minutes" => "360"})
-      assert Repo.reload!(fast).index_frequency_minutes == fast.index_frequency_minutes
+      assert %{index_frequency_minutes: 360, fast_index: true} = Repo.reload!(fast)
 
       session = Map.put(create_session(), "source_type", "videos")
       {:ok, videos, _html} = live_isolated(conn, IndexTableLive, session: session)
       refute has_element?(videos, ~s(button[phx-click="set_source_index_frequency"]))
       render_hook(videos, "set_source_index_frequency", %{"id" => to_string(video.id), "minutes" => "60"})
       assert Repo.reload!(video).index_frequency_minutes == 0
+    end
+
+    test "toggles fast indexing on a source without changing its full index interval", %{conn: conn} do
+      Pinchflat.Settings.set(pro_enabled: true)
+      source = source_fixture(index_frequency_minutes: 360, fast_index: false)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      option = ~s(#source-table button[phx-click="set_source_fast_index"][phx-value-id="#{source.id}"])
+
+      view |> element(~s(#{option}[phx-value-enabled="true"]), "Turn on Fast Indexing") |> render_click()
+      assert %{fast_index: true, index_frequency_minutes: 360} = Repo.reload!(source)
+
+      view |> element(~s(#{option}[phx-value-enabled="false"]), "Turn off Fast Indexing") |> render_click()
+      assert %{fast_index: false, index_frequency_minutes: 360} = Repo.reload!(source)
+    end
+
+    test "bulk-enables fast indexing without changing the full index interval", %{conn: conn} do
+      Pinchflat.Settings.set(pro_enabled: true)
+      source = source_fixture(index_frequency_minutes: 360, fast_index: false)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      render_click(view, "toggle_select_all")
+
+      option = ~s(button[phx-click="bulk_fast_index"][phx-value-enabled="true"])
+      view |> element(option) |> render_click()
+      assert has_element?(view, ~s(#{option}[data-armed="true"]))
+      refute Repo.reload!(source).fast_index
+
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert %{fast_index: true, index_frequency_minutes: 360} = Repo.reload!(source)
+      assert has_element?(view, "#selected-source-frequency button", "Fast Indexing Changed")
     end
 
     test "leaves index frequency and the download cutoff off the Individual Videos tab", %{conn: conn} do
@@ -736,10 +770,10 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: session)
       render_click(view, "toggle_select_all")
 
-      refute has_element?(view, ~s(th button[data-label="Index Frequency"]))
+      refute has_element?(view, ~s(th button[data-label="Full Index Frequency"]))
       refute has_element?(view, ~s(th button[data-label="Download Retention Cutoff"]))
       refute has_element?(view, "#source-indexing-#{video.id}")
-      refute has_element?(view, "#source-retention-mobile-#{video.id}")
+      refute has_element?(view, "#source-retention-grid-#{video.id}")
       refute has_element?(view, "#selected-source-frequency")
       refute has_element?(view, "#selected-source-cutoff-menu")
 
@@ -759,7 +793,13 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert {"Hourly", "Indexed every hour"} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 60})
       assert {"6 Hours", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 360})
       assert {"Monthly", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 43_200})
-      assert {"10 Min", _} = IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: 43_200})
+
+      assert {"10 Min · Monthly", _} =
+               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: 43_200})
+
+      assert {"10 Min · Once", _} =
+               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: -1})
+
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{fast_index: false, index_frequency_minutes: 0})
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: -1})
     end
@@ -791,20 +831,25 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
   end
 
   describe "sorting by index frequency and download cutoff" do
-    test "orders sources by how often they are indexed, with fast indexing first and once-only last",
+    test "orders sources by full index interval even when they use fast indexing",
          %{conn: conn} do
       weekly = source_fixture(custom_name: "A weekly", index_frequency_minutes: 7 * 24 * 60)
       once = source_fixture(custom_name: "B once", index_frequency_minutes: -1)
       fast = source_fixture(custom_name: "C fast", fast_index: true, index_frequency_minutes: 30 * 24 * 60)
       hourly = source_fixture(custom_name: "D hourly", index_frequency_minutes: 60)
+      fast_hourly = source_fixture(custom_name: "E fast hourly", fast_index: true, index_frequency_minutes: 60)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [fast.id, hourly.id, weekly.id, once.id]
+
+      assert ordered_source_ids(render_element(view, "#source-table")) ==
+               [fast_hourly.id, hourly.id, weekly.id, fast.id, once.id]
 
       render_click(view, "sort_update", %{"sort_key" => "index_frequency"})
-      assert ordered_source_ids(render_element(view, "#source-table")) == [once.id, weekly.id, hourly.id, fast.id]
+
+      assert ordered_source_ids(render_element(view, "#source-table")) ==
+               [once.id, fast.id, weekly.id, fast_hourly.id, hourly.id]
     end
 
     test "orders sources by their download cutoff, shortest window first and no cutoff last", %{conn: conn} do
@@ -876,7 +921,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
 
       assert has_element?(view, ~s(header nav a[aria-current="page"]), "Channels & Playlists")
       assert has_element?(view, "header nav a", "Individual Videos")
-      assert has_element?(view, ~s([data-view-toggle="grid"]), "Poster Grid")
+      assert has_element?(view, ~s([data-view-toggle="grid"]), "Grid")
+      refute render(view) =~ "Poster Grid"
       assert has_element?(view, ~s(header [role="group"][aria-label="Source view"] [data-view-toggle="grid"]))
       refute html =~ "Choose a table or poster library layout."
       refute has_element?(view, "p", "Source view")
@@ -912,12 +958,13 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       end
     end
 
-    test "shows the source type as an icon with its name on hover when the table is narrow", %{conn: conn} do
+    test "shows the source type as an icon with its name on hover", %{conn: conn} do
       source_fixture(collection_type: :playlist)
 
       {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
 
-      assert has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]), "Playlist")
+      refute has_element?(view, ~s(#source-table td span[class*="@max-5xl:hidden"]))
+      assert has_element?(view, "#source-table td .sr-only", "Playlist")
       assert has_element?(view, ~s(#source-table td [data-tooltip-anchor] [data-icon="hero-queue-list"]))
       assert has_element?(view, ~s(#source-table td [role="tooltip"]), "Playlist")
     end
@@ -1242,8 +1289,8 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       view |> element(option) |> render_click()
 
       assert Repo.reload!(daily).index_frequency_minutes == 360
-      assert Repo.reload!(fast).index_frequency_minutes == 30 * 24 * 60
-      assert render(view) =~ "Index frequency changed for 1 source. 1 with fast indexing or a single video"
+      assert %{index_frequency_minutes: 360, fast_index: true} = Repo.reload!(fast)
+      assert render(view) =~ "with a full index every 6 hours"
     end
   end
 
@@ -1660,14 +1707,15 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       refute has_element?(view, "#source-table")
     end
 
-    test "renders the table when the initial view mode is table", %{conn: conn} do
+    test "renders the table when the initial view mode is table, with the grid on phones", %{conn: conn} do
       source_fixture()
 
       {:ok, view, html} = live_isolated(conn, IndexTableLive, session: create_session())
 
       assert html =~ ~s(data-view="table")
-      assert has_element?(view, "#source-table")
-      refute has_element?(view, "#source-poster-grid")
+      assert has_element?(view, "#source-table.hidden.md\\:block")
+      assert has_element?(view, ".md\\:hidden > #source-poster-grid")
+      assert has_element?(view, "nav[aria-label=Pagination]")
     end
 
     test "falls back to the grid for an unknown initial view mode", %{conn: conn} do
@@ -1827,6 +1875,58 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert has_element?(view, ~s(button[phx-click="source_switch"][phx-value-id="#{source.id}"]))
       refute html =~ ~s(action="/sources/#{source.id}/start_all")
       assert html =~ ~s(name="return_to" value="/sources?type=videos")
+    end
+  end
+
+  describe "bulk cookie behaviour" do
+    test "updates valid sources on confirm and reports an invalid source as skipped", %{conn: conn} do
+      first = source_fixture(custom_name: "Channel One", cookie_behaviour: :disabled)
+      second = source_fixture(custom_name: "Channel Two", cookie_behaviour: :when_needed)
+      android = source_fixture(custom_name: "Android Channel", player_client: :android, cookie_behaviour: :disabled)
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: create_session())
+      assert has_element?(view, "#selected-source-cookie-behaviour button[x-ref=trigger][disabled]")
+
+      render_click(view, "toggle_select_all")
+      refute has_element?(view, "#selected-source-cookie-behaviour button[x-ref=trigger][disabled]")
+
+      for label <- ["Disabled", "When Needed", "All Operations"] do
+        assert has_element?(view, "#selected-source-cookie-behaviour button[phx-click='bulk_cookie_behaviour']", label)
+      end
+
+      option = ~s(#selected-source-cookie-behaviour button[phx-value-cookie_behaviour="all_operations"])
+      view |> element(option) |> render_click()
+      assert has_element?(view, ~s(#{option}[data-armed="true"]), "Use All Operations for 3?")
+      assert Repo.reload!(first).cookie_behaviour == :disabled
+
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert Repo.reload!(first).cookie_behaviour == :all_operations
+      assert Repo.reload!(second).cookie_behaviour == :all_operations
+      assert Repo.reload!(android).cookie_behaviour == :disabled
+      assert has_element?(view, "#selected-source-cookie-behaviour button", "Cookies Changed")
+
+      notice = render_element(view, "#source-notice-toasts")
+      assert notice =~ "Updated 2 sources, skipped 1: Android Channel: Player client does not support account cookies"
+    end
+
+    test "updates all selected sources without skipped message and works on Individual Videos tab", %{conn: conn} do
+      video = source_fixture(custom_name: "Single Video", collection_type: :video, cookie_behaviour: :disabled)
+      session = Map.put(create_session(), "source_type", "videos")
+
+      {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: session)
+      render_click(view, "toggle_select_all")
+
+      option = ~s(#selected-source-cookie-behaviour button[phx-value-cookie_behaviour="when_needed"])
+      view |> element(option) |> render_click()
+      ripen_armed(view)
+      view |> element(option) |> render_click()
+
+      assert Repo.reload!(video).cookie_behaviour == :when_needed
+      notice = render_element(view, "#source-notice-toasts")
+      assert notice =~ "Updated 1 source."
+      refute notice =~ "skipped"
     end
   end
 

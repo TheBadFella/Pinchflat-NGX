@@ -11,11 +11,31 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       assert response["info"]["version"] == "1.0.0"
       assert response["paths"]["/healthcheck"]["get"]["summary"] == "Health check"
       assert response["paths"]["/api/media/recent_downloads"]["get"]["summary"] == "Recent downloads"
-      assert response["paths"]["/sources"]["get"]["summary"] == "List sources"
-      assert response["paths"]["/sources"]["post"]["summary"] == "Create source"
+
+      for {method, summary} <- [{"get", "List sources"}, {"post", "Create source"}] do
+        operation = response["paths"]["/api/sources"][method]
+        assert operation["summary"] == summary
+        assert operation["tags"] == ["Sources"]
+        assert operation["security"] == [%{"basicAuth" => []}]
+      end
+
+      refute response["paths"]["/sources"]
       assert response["paths"]["/sources/{id}"]["get"]["summary"] == "Get source"
       assert response["paths"]["/sources/{id}"]["put"]["summary"] == "Update source"
       assert response["paths"]["/sources/{id}"]["delete"]["summary"] == "Delete source"
+    end
+
+    test "omits browser source actions without OpenAPI operation definitions", %{conn: conn} do
+      paths = conn |> get("/api/spec") |> json_response(200) |> Map.fetch!("paths")
+
+      for path <- [
+            "/sources/channel_playlists",
+            "/sources/{source_id}/check_removed",
+            "/sources/{source_id}/relink",
+            "/sources/{source_id}/upgrade_resolution"
+          ] do
+        refute Map.has_key?(paths, path)
+      end
     end
 
     test "documents translated title fields", %{conn: conn} do
@@ -80,11 +100,27 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
       end
     end
 
+    test "documents playlist_filter_mode and mode-aware excluded_playlist_ids", %{conn: conn} do
+      schemas = conn |> get("/api/spec") |> json_response(200) |> then(& &1["components"]["schemas"])
+
+      for properties <- [
+            schemas["Source"]["properties"],
+            schemas["CreateSourceRequest"]["properties"]["source"]["properties"],
+            schemas["UpdateSourceRequest"]["properties"]["source"]["properties"]
+          ] do
+        mode = properties["playlist_filter_mode"]
+        assert mode["type"] == "string"
+        assert mode["enum"] == ["exclude", "include"]
+        assert mode["default"] == "exclude"
+        assert properties["excluded_playlist_ids"]["description"] =~ "playlist_filter_mode"
+      end
+    end
+
     test "routes reference the updated source and media schemas", %{conn: conn} do
       response = conn |> get("/api/spec") |> json_response(200)
 
       create_ref =
-        response["paths"]["/sources"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        response["paths"]["/api/sources"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
 
       update_ref =
         response["paths"]["/sources/{id}"]["put"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]

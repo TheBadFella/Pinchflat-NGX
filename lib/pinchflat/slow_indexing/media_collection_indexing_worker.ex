@@ -73,13 +73,21 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
   Returns :ok | {:ok, %Task{}} | {:error, reason}
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"id" => source_id} = args}) do
+  def perform(%Oban.Job{args: %{"id" => source_id} = args, id: job_id}) do
     source = Sources.get_source!(source_id)
+    if Source.archived?(source), do: {:cancel, :archived_source}, else: index_source(source, args, job_id)
+  rescue
+    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
+    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+  end
+
+  defp index_source(source, args, job_id) do
+    indexing_opts = [was_forced: args["force"], progress: fn status -> update_progress(job_id, status) end]
 
     case {source.index_frequency_minutes, source.last_indexed_at} do
       {index_freq, _} when index_freq > 0 ->
         # If the indexing is on a schedule simply run indexing and reschedule
-        with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: args["force"]) do
+        with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
           maybe_enqueue_fast_indexing_task(source)
           reschedule_indexing(source)
         end
@@ -87,7 +95,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
       {_, nil} ->
         # If the source has never been indexed, index it once
         # even if it's not meant to reschedule
-        with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: args["force"]) do
+        with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
           :ok
         end
 
@@ -95,16 +103,23 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
         # If the source HAS been indexed and is not meant to reschedule,
         # perform a no-op (unless forced)
         if args["force"] do
-          with result when is_list(result) <- perform_indexing_and_notification(source, was_forced: true) do
+          with result when is_list(result) <- perform_indexing_and_notification(source, indexing_opts) do
             :ok
           end
         else
           :ok
         end
     end
+  end
+
+  defp update_progress(nil, _status), do: :ok
+
+  defp update_progress(job_id, status) do
+    if task = Tasks.get_task_by_job_id(job_id) do
+      Tasks.update_task_progress(task, %{progress_status: status})
+    end
   rescue
-    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
-    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+    Ecto.StaleEntryError -> :ok
   end
 
   defp perform_indexing_and_notification(source, indexing_opts) do
@@ -113,6 +128,11 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
     SourceNotifications.wrap_new_media_notification(apprise_server, source, fn ->
       SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source, indexing_opts)
     end)
+    |> case do
+      # The source was turned off; finish without rescheduling.
+      :source_removed -> {:ok, :source_removed}
+      result -> result
+    end
   end
 
   defp reschedule_indexing(source) do

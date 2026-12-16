@@ -11,6 +11,7 @@ config :pinchflat,
   extras_directory: Path.join([System.tmp_dir!(), "test", "extras"]),
   file_watcher_poll_interval: 50,
   db_maintenance_poll_interval: 5,
+  reconcile_wait_timeout_ms: 50,
   # Run reconcile apply serially in tests so it stays within the Ecto SQL sandbox
   # connection (parallel groups run in spawned processes without the sandbox)
   reconcile_backfill_concurrency: 1

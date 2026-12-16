@@ -267,8 +267,11 @@ Invalid or empty cron expressions and timezones cause startup to fail.
 
 Without these settings, retention continues to run daily at 01:00 UTC, even when `TZ` is configured.
 An explicit `RETENTION_TIMEZONE` follows daylight saving time where applicable.
-Other scheduled jobs retain their existing UTC schedules, so retention may run after quality upgrades
-or database maintenance when you change its schedule or timezone.
+Quality upgrades, Discovery, and SQLite database compaction use UTC. You can set their cron schedules
+with `QUALITY_UPGRADE_CRON` (default `0 2 * * *`), `DISCOVERY_CRON` (default `0 3 * * *`), and
+`DB_COMPACTION_CRON` (default `0 3 1 * *`). Discovery still needs to be enabled in Settings.
+Set these schedules during hours when the container is running. Oban skips occurrences while the
+container is stopped. Custom schedules can change the order in which maintenance jobs run.
 
 Automatic quality upgrades skip media already eligible for retention deletion, including media that
 expires while its upgrade is queued. This prevents an upgrade from restarting an already expired

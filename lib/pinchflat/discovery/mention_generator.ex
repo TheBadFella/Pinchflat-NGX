@@ -104,9 +104,8 @@ defmodule Pinchflat.Discovery.MentionGenerator do
     case metadata_result do
       {:ok, metadata} ->
         text =
-          [source_value(source, :description), metadata]
-          |> Enum.map(&text_from_term/1)
-          |> Enum.reject(&(&1 == ""))
+          [source_value(source, :description), source_value(metadata, :description)]
+          |> Enum.filter(&is_binary/1)
           |> Enum.join("\n")
           |> truncate_bytes(max_text_bytes)
 
@@ -116,6 +115,7 @@ defmodule Pinchflat.Discovery.MentionGenerator do
           text
           |> Normalizer.normalize(self_references: self_references)
           |> Enum.map(&Candidate.from_reference(&1, :mention))
+          |> Enum.map(&%{&1 | source_ids: List.wrap(source_id(source))})
 
         {:ok, candidates}
 
@@ -124,21 +124,24 @@ defmodule Pinchflat.Discovery.MentionGenerator do
     end
   end
 
+  @doc false
+  def sources_query(max_sources) do
+    from s in Source,
+      left_join: metadata in SourceMetadata,
+      on: metadata.source_id == s.id,
+      order_by: fragment("RANDOM()"),
+      limit: ^max_sources,
+      select: %{
+        id: s.id,
+        collection_id: s.collection_id,
+        original_url: s.original_url,
+        description: s.description,
+        metadata_filepath: metadata.metadata_filepath
+      }
+  end
+
   defp list_sources(max_sources) do
-    Repo.all(
-      from s in Source,
-        left_join: metadata in SourceMetadata,
-        on: metadata.source_id == s.id,
-        order_by: [asc: s.id],
-        limit: ^max_sources,
-        select: %{
-          id: s.id,
-          collection_id: s.collection_id,
-          original_url: s.original_url,
-          description: s.description,
-          metadata_filepath: metadata.metadata_filepath
-        }
-    )
+    Repo.all(sources_query(max_sources))
   end
 
   defp read_metadata_for_source(source, read_metadata_fun, max_metadata_bytes) do
@@ -233,25 +236,6 @@ defmodule Pinchflat.Discovery.MentionGenerator do
       data when is_binary(data) -> read_at_most(device, remaining - byte_size(data), acc <> data)
     end
   end
-
-  defp text_from_term(value) when is_binary(value), do: value
-
-  defp text_from_term(value) when is_map(value) do
-    value
-    |> Map.values()
-    |> Enum.map(&text_from_term/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp text_from_term(value) when is_list(value) do
-    value
-    |> Enum.map(&text_from_term/1)
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.join("\n")
-  end
-
-  defp text_from_term(_value), do: ""
 
   defp truncate_bytes(_text, max_bytes) when max_bytes <= 0, do: ""
   defp truncate_bytes(text, max_bytes) when byte_size(text) <= max_bytes, do: text

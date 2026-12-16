@@ -28,7 +28,12 @@
           {"profile-yt-dlp", "Advanced"},
           {"profile-template-help", "Template help"}
         ]}
-      />
+        retry={@changeset.action != nil}
+      >
+        <:save>
+          <.button class="w-full" rounding="rounded-m3-sm">Save media profile</.button>
+        </:save>
+      </.settings_nav>
 
       <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
         <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />
@@ -54,6 +59,7 @@
               options={preset_options()}
               type="select"
               x-model="selection"
+              fit_menu
               inputclass="w-full"
               help="You can further customize the settings after selecting a preset. This is just a starting point."
             >
@@ -310,6 +316,48 @@
               help="Don't change this if you're going to consume media via Plex. Leave blank for default"
             />
           </section>
+
+          <section
+            id="profile-codecs"
+            x-data={"{ override: #{codec_override?(f)} }"}
+            data-setting
+            data-setting-label="Codec preferences"
+            data-setting-keywords="codec av1 vp9 h264 hevc opus aac"
+          >
+            <.input
+              type="toggle"
+              id="profile-codec-override"
+              name="codec_override"
+              value={codec_override?(f)}
+              label="Set codec preferences for this profile"
+              help="Off follows the codec preferences in Settings. On uses the lists below for every source with this profile. An empty list follows Settings for that stream."
+              x-model="override"
+            />
+            <fieldset disabled={codec_override?(f)} x-bind:disabled="override" class="m-0 border-0 p-0">
+              <input type="hidden" name={f[:video_codec_preference].name} value="" />
+              <input type="hidden" name={f[:audio_codec_preference].name} value="" />
+            </fieldset>
+            <fieldset
+              disabled={!codec_override?(f)}
+              x-cloak
+              x-show="override"
+              x-bind:disabled="!override"
+              class="m-0 min-w-0 border-0 p-0"
+            >
+              <.ordered_codec_list
+                field={codec_field(f, :video_codec_preference)}
+                kind={:video}
+                legend="Video codec preferences"
+                help="Tick the codecs you prefer and put them in order by dragging or with the arrows."
+              />
+              <.ordered_codec_list
+                field={codec_field(f, :audio_codec_preference)}
+                kind={:audio}
+                legend="Audio codec preferences"
+                help="This picks the audio track's codec, not the final container."
+              />
+            </fieldset>
+          </section>
         </section>
 
         <section
@@ -343,10 +391,21 @@
               type="number"
               label="Redownload Delay (days)"
               min="0"
-              help="Delay in days until new media is redownloaded. Redownloading new media can improve its quality or SponsorBlock tags. Leave blank to not redownload"
+              help="Downloads each new video once more after this many days and replaces the file, even when no better version exists. Use it to refresh SponsorBlock segments. Only videos downloaded within this many days of their publication date are included, compared by calendar date. Turning it on also includes matching existing downloads at the next nightly run (02:00 UTC). Leave blank to turn it off."
               x-init="$watch('selectedPreset', p => p && ($el.value = presets[p], $el.dispatchEvent(new Event('change', { bubbles: true }))))"
             />
           </section>
+
+          <div data-setting data-setting-keywords="quality upgrade better version 4k processing">
+            <.input
+              field={f[:quality_check_delay_minutes]}
+              type="number"
+              label="Check for a better version after (minutes)"
+              min="0"
+              max="2880"
+              help="Once per video, this many minutes after it downloads, ask yt-dlp whether a higher resolution within this profile's preferred resolution, or a preferred codec at the same resolution, is now available, and replace the file only then. Checks run every 10 minutes. 30 to 60 minutes covers most videos; long 4K or 8K uploads can take YouTube several hours to finish processing. Only videos downloaded within two days of publication are checked, and videos downloaded before this option existed are not. Leave blank to turn it off."
+            />
+          </div>
         </section>
 
         <section
@@ -423,6 +482,12 @@
               help="Segments in these categories are kept but marked as chapters so your player can skip them. A category can't also be selected for removal above. Leave everything unchecked to disable SponsorBlock"
             />
           </div>
+          <.input
+            field={f[:sponsorblock_accurate_cuts]}
+            type="toggle"
+            label="Accurate SponsorBlock cuts"
+            help="Use this if audio and video fall out of sync after a cut. MP4 downloads with removed segments are re-encoded to H.264 and AAC, which can take considerably longer at 4K. Redownload affected files to apply it."
+          />
         </section>
 
         <section
@@ -475,9 +540,9 @@
           <.error :for={error <- Keyword.get_values(@changeset.errors, :base)}>{translate_error(error)}</.error>
         </section>
 
-        <div class="theme-surface-raised sticky bottom-0 z-10 px-5 py-3 sm:px-7.5">
-          <.button class="w-full sm:w-auto" rounding="rounded-m3-sm">Save Media profile</.button>
-        </div>
+        <.form_save_bar retry={@changeset.action != nil}>
+          <.button class="shrink-0" rounding="rounded-m3-sm">Save media profile</.button>
+        </.form_save_bar>
       </div>
     </div>
   </section>

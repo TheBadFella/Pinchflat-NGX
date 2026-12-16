@@ -10,9 +10,11 @@ defmodule Pinchflat.Discovery do
 
   import Ecto.Query, warn: false
   alias Pinchflat.Discovery.Candidate
+  alias Pinchflat.Discovery.CollaborationGenerator
   alias Pinchflat.Discovery.FeaturedGenerator
   alias Pinchflat.Discovery.MentionGenerator
   alias Pinchflat.Discovery.Normalizer
+  alias Pinchflat.Discovery.Relevance
   alias Pinchflat.Discovery.Sample
   alias Pinchflat.Discovery.Scoring
   alias Pinchflat.Discovery.Suggestion
@@ -32,6 +34,8 @@ defmodule Pinchflat.Discovery do
   @default_sample_size 12
   @default_pool_size 50
   @default_max_candidates 100
+  @default_max_related_seeds 10
+  @featured_retry_seconds 86_400
 
   @completion_topic "channel_discovery"
   @completion_event "scan_completed"
@@ -248,7 +252,7 @@ defmodule Pinchflat.Discovery do
   end
 
   @doc """
-  Persists validated candidates without creating duplicate rows.
+  Persists validated candidates without creating duplicate rows, skipping channels already saved as sources.
   """
   def persist_suggestions(candidates, opts \\ []) when is_list(candidates) do
     now = Keyword.get(opts, :now) || now()
@@ -258,6 +262,7 @@ defmodule Pinchflat.Discovery do
 
       case upsert_suggestion(attrs) do
         {:ok, suggestion} -> {:cont, {:ok, [suggestion | persisted]}}
+        {:error, :existing_source} -> {:cont, {:ok, persisted}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
@@ -313,21 +318,19 @@ defmodule Pinchflat.Discovery do
     if not manual? and not enabled? do
       {:ok, disabled_result()}
     else
-      run_enabled_scan(opts)
+      if Keyword.get(opts, :load_more, false) and generator_enabled?(:featured, opts) do
+        run_expansion_scan(opts)
+      else
+        run_enabled_scan(opts)
+      end
     end
   end
 
   defp run_enabled_scan(opts) do
     generator_opts = Keyword.get(opts, :generator_opts, [])
 
-    max_candidates =
-      bounded_integer(
-        Keyword.get(opts, :max_candidates, default(:max_candidates) || @default_max_candidates),
-        @default_max_candidates
-      )
-
     {generator_candidates, generator_errors} =
-      [:mention, :featured]
+      [:mention, :featured, :related]
       |> Enum.reduce({[], []}, fn generator, {candidates, errors} ->
         if generator_enabled?(generator, opts) do
           case run_generator(generator, opts, generator_opts) do
@@ -339,12 +342,113 @@ defmodule Pinchflat.Discovery do
         end
       end)
 
+    scan_candidates(generator_candidates, generator_errors, opts)
+  end
+
+  defp run_expansion_scan(opts) do
+    now = Keyword.get(opts, :now) || now()
+    retry_before = DateTime.add(now, -@featured_retry_seconds, :second)
+
+    eligible =
+      from(s in Suggestion,
+        where: s.state == :validated,
+        where:
+          like(fragment("',' || ? || ','", s.generators), "%,featured,%") or
+            like(fragment("',' || ? || ','", s.generators), "%,related,%")
+      )
+      |> maybe_exclude_sources([])
+
+    seeds =
+      from(s in eligible,
+        where: is_nil(s.featured_explored_at) or s.featured_explored_at <= ^retry_before,
+        order_by: [asc_nulls_first: s.featured_explored_at, desc: s.score, asc: s.id],
+        limit: @default_max_related_seeds
+      )
+      |> Repo.all()
+
+    case seeds do
+      [] ->
+        if Repo.exists?(eligible), do: scan_candidates([], [], opts), else: run_enabled_scan(opts)
+
+      seeds ->
+        generator_opts =
+          opts
+          |> Keyword.get(:generator_opts, [])
+          |> Keyword.merge(sources: Enum.map(seeds, &suggestion_source/1), max_sources: length(seeds))
+
+        {candidates, errors} =
+          case safe_call(fn -> FeaturedGenerator.generate(generator_opts) end) do
+            {:ok, candidates} -> {Enum.map(candidates, &%{&1 | generators: ["expanded"], source_ids: []}), []}
+            {:error, reason} -> {[], [%{generator: :expanded, reason: reason}]}
+          end
+
+        scan_candidates(candidates, errors, opts, {seeds, now})
+    end
+  end
+
+  defp scan_candidates(generator_candidates, generator_errors, opts, exploration \\ nil) do
+    {validated, stats} = validate_candidates(generator_candidates, opts, exploration)
+
+    {validated, stats, generator_errors} =
+      maybe_find_collaborators(validated, stats, generator_errors, opts, exploration)
+
+    with {:ok, suggestions} <- persist_scan(validated, Keyword.take(opts, [:now]), exploration) do
+      ids = Enum.map(suggestions, & &1.id)
+
+      visible_ids =
+        from(s in Suggestion, where: s.id in ^ids and s.state == :validated, select: s.id)
+        |> maybe_exclude_sources([])
+        |> Repo.all()
+        |> MapSet.new()
+
+      suggestions = Enum.filter(suggestions, &MapSet.member?(visible_ids, &1.id))
+
+      {:ok,
+       Map.merge(stats, %{
+         status: :completed,
+         validated_count: length(validated),
+         inserted_count: length(suggestions),
+         generator_errors: Enum.reverse(generator_errors),
+         suggestions: suggestions
+       })}
+    end
+  end
+
+  # A featured page can list a known channel by handle, so wait for validation to resolve its stable ID.
+  defp maybe_find_collaborators([], stats, errors, opts, {seeds, _now} = exploration) do
+    case safe_call(fn -> CollaborationGenerator.generate(seeds) end) do
+      {:ok, candidates} ->
+        {validated, extra_stats} = validate_candidates(candidates, opts, exploration)
+
+        stats =
+          Map.merge(stats, extra_stats, fn
+            :validation_rejections, first, second -> Map.merge(first, second, fn _, a, b -> a + b end)
+            _key, first, second -> first + second
+          end)
+
+        {validated, stats, errors}
+
+      {:error, reason} ->
+        {[], stats, [%{generator: :collaboration, reason: reason} | errors]}
+    end
+  end
+
+  defp maybe_find_collaborators(validated, stats, errors, _opts, _exploration), do: {validated, stats, errors}
+
+  defp validate_candidates(generator_candidates, opts, exploration) do
+    max_candidates =
+      bounded_integer(
+        Keyword.get(opts, :max_candidates, default(:max_candidates) || @default_max_candidates),
+        @default_max_candidates
+      )
+
     candidates =
       generator_candidates
       |> Candidate.deduplicate()
       |> exclude_candidates(opts)
+      |> filter_previous_suggestions(opts, exploration)
+      |> Enum.shuffle()
       |> Enum.take(max_candidates)
-      |> exclude_recently_validated(opts)
 
     validation_opts = Keyword.get(opts, :validation_opts, [])
     validation = Validator.validate(candidates, validation_opts)
@@ -353,22 +457,52 @@ defmodule Pinchflat.Discovery do
       validation.validated
       |> Candidate.deduplicate()
       |> exclude_candidates(opts)
-      |> Enum.map(fn candidate -> Candidate.with_score(candidate, Scoring.score(candidate)) end)
+      |> exclude_already_suggested(exploration)
+      |> Relevance.filter_and_score()
 
-    persist_opts = if Keyword.has_key?(opts, :now), do: [now: Keyword.get(opts, :now)], else: []
+    {validated_candidates,
+     %{
+       generated_count: length(generator_candidates),
+       candidate_count: length(candidates),
+       checked_count: validation.checked_count,
+       validation_rejections: rejection_counts(validation.rejected)
+     }}
+  end
 
-    with {:ok, suggestions} <- persist_suggestions(validated_candidates, persist_opts) do
-      {:ok,
-       %{
-         status: :completed,
-         candidate_count: length(candidates),
-         validated_count: length(validated_candidates),
-         inserted_count: length(suggestions),
-         generator_errors: Enum.reverse(generator_errors),
-         validation_rejections: rejection_counts(validation.rejected),
-         suggestions: suggestions
-       }}
-    end
+  defp filter_previous_suggestions(candidates, opts, nil), do: exclude_recently_validated(candidates, opts)
+
+  defp filter_previous_suggestions(candidates, _opts, exploration),
+    do: exclude_already_suggested(candidates, exploration)
+
+  defp exclude_already_suggested(candidates, nil), do: candidates
+  defp exclude_already_suggested([], _exploration), do: []
+
+  defp exclude_already_suggested(candidates, _exploration) do
+    ids = candidates |> Enum.map(& &1.external_channel_id) |> Enum.reject(&is_nil/1)
+
+    saved_ids =
+      Repo.all(
+        from(s in Suggestion,
+          where: s.state == :validated and s.external_channel_id in ^ids,
+          select: s.external_channel_id
+        )
+      )
+      |> MapSet.new()
+
+    Enum.reject(candidates, &MapSet.member?(saved_ids, &1.external_channel_id))
+  end
+
+  defp persist_scan(candidates, opts, nil), do: persist_suggestions(candidates, opts)
+
+  defp persist_scan(candidates, opts, {seeds, explored_at}) do
+    seed_ids = Enum.map(seeds, & &1.id)
+
+    Repo.transact(fn ->
+      with {:ok, suggestions} <- persist_suggestions(candidates, opts) do
+        Repo.update_all(from(s in Suggestion, where: s.id in ^seed_ids), set: [featured_explored_at: explored_at])
+        {:ok, suggestions}
+      end
+    end)
   end
 
   defp run_generator(:mention, opts, generator_opts) do
@@ -377,6 +511,52 @@ defmodule Pinchflat.Discovery do
 
   defp run_generator(:featured, opts, generator_opts) do
     invoke_generator(generator_fun(opts, :featured), generator_opts, &FeaturedGenerator.generate/1)
+  end
+
+  defp run_generator(:related, opts, generator_opts) do
+    invoke_generator(generator_fun(opts, :related), generator_opts, &generate_related/1)
+  end
+
+  # Second hop: the featured tabs of current suggestions. Seeds come only from
+  # suggestions found from the user's own sources, so discovery stays two hops away.
+  defp generate_related(generator_opts) do
+    max_seeds =
+      bounded_integer(
+        Keyword.get(generator_opts, :max_related_seeds, default(:max_related_seeds) || @default_max_related_seeds),
+        @default_max_related_seeds
+      )
+
+    case related_seeds(max_seeds) do
+      [] ->
+        {:ok, []}
+
+      seeds ->
+        with {:ok, candidates} <- FeaturedGenerator.generate(Keyword.put(generator_opts, :sources, seeds)) do
+          {:ok, Enum.map(candidates, &%{&1 | generators: ["related"], source_ids: []})}
+        end
+    end
+  end
+
+  defp related_seeds(max_seeds) do
+    from(s in Suggestion, where: s.state == ^:validated, order_by: fragment("RANDOM()"))
+    |> maybe_exclude_sources([])
+    |> Repo.all()
+    |> Enum.reject(
+      &(parse_generators(&1.generators)
+        |> Enum.any?(fn generator -> generator in ~w(related expanded collaboration) end))
+    )
+    |> Enum.take(max_seeds)
+    |> Enum.map(&suggestion_source/1)
+  end
+
+  defp suggestion_source(suggestion) do
+    %{
+      id: suggestion.id,
+      collection_type: :channel,
+      collection_id: suggestion.external_channel_id,
+      owner_channel_id: nil,
+      original_url: Normalizer.channel_url(suggestion.external_channel_id)
+    }
   end
 
   defp invoke_generator(nil, generator_opts, default_fun), do: safe_call(fn -> default_fun.(generator_opts) end)
@@ -412,6 +592,10 @@ defmodule Pinchflat.Discovery do
 
   defp generator_enabled?(:featured, opts) do
     Keyword.get_lazy(opts, :featured_enabled, fn -> Settings.get!(:channel_discovery_featured_enabled) end)
+  end
+
+  defp generator_enabled?(:related, opts) do
+    Keyword.get_lazy(opts, :related_enabled, fn -> generator_enabled?(:featured, opts) end)
   end
 
   defp add_generator(%Candidate{} = candidate, generator) do
@@ -483,11 +667,21 @@ defmodule Pinchflat.Discovery do
   end
 
   defp list_existing_channel_sources do
-    Repo.all(from source in Source, where: source.collection_type == ^:channel)
+    Repo.all(
+      from source in Source,
+        where:
+          source.collection_type == ^:channel or
+            (source.collection_type == ^:playlist and not is_nil(source.owner_channel_id))
+    )
   end
 
   defp list_dismissed_suggestion_records do
     Repo.all(from suggestion in Suggestion, where: suggestion.state in ^@terminal_states)
+  end
+
+  # A playlist's own ID and URL identify the playlist, not a channel; only its owner matters here.
+  defp identity_records(%Source{collection_type: :playlist} = source) do
+    [%{collection_id: nil, canonical_url: nil, external_channel_id: source.owner_channel_id}]
   end
 
   defp identity_records(%Source{} = source) do
@@ -559,12 +753,25 @@ defmodule Pinchflat.Discovery do
   end
 
   defp existing_source_channel_ids do
-    from(source in Source,
-      where: source.collection_type == ^:channel and not is_nil(source.collection_id),
-      select: source.collection_id
-    )
+    source_channel_ids_query()
     |> Repo.all()
     |> Enum.filter(&is_binary/1)
+  end
+
+  # Channel IDs already covered by a source: channel sources by their own ID and
+  # playlist sources by their owner channel.
+  defp source_channel_ids_query do
+    channel_ids =
+      from(source in Source,
+        where: source.collection_type == ^:channel and not is_nil(source.collection_id),
+        select: source.collection_id
+      )
+
+    from(source in Source,
+      where: source.collection_type == ^:playlist and not is_nil(source.owner_channel_id),
+      select: source.owner_channel_id,
+      union: ^channel_ids
+    )
   end
 
   defp terminal_suggestion_channel_ids do
@@ -697,7 +904,9 @@ defmodule Pinchflat.Discovery do
   defp disabled_result do
     %{
       status: :disabled,
+      generated_count: 0,
       candidate_count: 0,
+      checked_count: 0,
       validated_count: 0,
       inserted_count: 0,
       generator_errors: [],
@@ -710,6 +919,7 @@ defmodule Pinchflat.Discovery do
     Map.take(result, [
       :status,
       :candidate_count,
+      :checked_count,
       :validated_count,
       :inserted_count,
       :generator_errors,
@@ -815,13 +1025,7 @@ defmodule Pinchflat.Discovery do
     if Keyword.get(opts, :include_terminal, false) do
       query
     else
-      source_ids =
-        from(source in Source,
-          where: source.collection_type == ^:channel and not is_nil(source.collection_id),
-          select: source.collection_id
-        )
-
-      where(query, [suggestion], suggestion.external_channel_id not in subquery(source_ids))
+      where(query, [suggestion], suggestion.external_channel_id not in subquery(source_channel_ids_query()))
     end
   end
 

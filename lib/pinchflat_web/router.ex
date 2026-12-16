@@ -77,9 +77,11 @@ defmodule PinchflatWeb.Router do
     post "/migration/confirm_review", Pages.PageController, :confirm_migration_review
     post "/migration/rescan", Pages.PageController, :rescan_migration_review
     get "/discovery", DiscoveryController, :index
+    get "/share", PwaController, :share
 
     post "/sources/cookies/upload", Sources.SourceController, :upload_cookies
     post "/sources/cookies/save", Sources.SourceController, :save_cookies
+    post "/sources/channel_playlists", Sources.SourceController, :channel_playlists
     post "/sources/title_filter/test", Sources.SourceController, :test_title_filter
     get "/sources/title_filters", Sources.SourceController, :list_title_filters
     post "/sources/title_filters", Sources.SourceController, :create_title_filter
@@ -87,6 +89,8 @@ defmodule PinchflatWeb.Router do
     delete "/sources/title_filters/:id", Sources.SourceController, :delete_title_filter
     get "/sources/import", Sources.SourceController, :import_new
     post "/sources/import", Sources.SourceController, :import_create
+    get "/sources/archived/new", Sources.SourceController, :new_archived
+    post "/sources/archived", Sources.SourceController, :create_archived
     get "/sources/:id/import_downloads", Sources.LocalImportController, :new
     post "/sources/:id/import_downloads/preview", Sources.LocalImportController, :preview
     post "/sources/:id/import_downloads/apply", Sources.LocalImportController, :apply
@@ -95,6 +99,7 @@ defmodule PinchflatWeb.Router do
     post "/media_profiles/:id/set_default", MediaProfiles.MediaProfileController, :set_default
     resources "/search", Searches.SearchController, only: [:show], singleton: true
     get "/browse", BrowseController, :index
+    get "/other_websites", OtherSitesController, :index
 
     resources "/settings", Settings.SettingController, only: [:show, :update], singleton: true
     post "/settings/resume_downloads", Settings.SettingController, :resume_downloads
@@ -134,6 +139,8 @@ defmodule PinchflatWeb.Router do
     post "/sources/cutoff/apply_now", Sources.BulkCutoffController, :apply_now
 
     resources "/sources", Sources.SourceController do
+      post "/archive", Sources.SourceController, :archive_channel
+      post "/activate_archived", Sources.SourceController, :activate_archived_channel
       post "/restore_automatic_downloads", Sources.SourceController, :restore_automatic_downloads
       post "/automatic_downloads", Sources.SourceController, :set_automatic_downloads
       post "/start_all", Sources.SourceController, :start_all
@@ -142,18 +149,25 @@ defmodule PinchflatWeb.Router do
       post "/apply_selection", Sources.SourceController, :apply_selection
       post "/force_download_pending", Sources.SourceController, :force_download_pending
       post "/force_redownload", Sources.SourceController, :force_redownload
+      post "/upgrade_resolution", Sources.SourceController, :upgrade_resolution
       post "/force_index", Sources.SourceController, :force_index
       post "/force_metadata_refresh", Sources.SourceController, :force_metadata_refresh
       post "/sync_files_on_disk", Sources.SourceController, :sync_files_on_disk
+      get "/relink", Sources.SourceController, :relink
+      post "/relink", Sources.SourceController, :apply_relink
+      post "/check_removed", Sources.SourceController, :check_removed
       post "/poster/upload", Sources.SourceController, :upload_poster
       post "/poster/url", Sources.SourceController, :set_poster_url
       post "/poster/remove", Sources.SourceController, :remove_poster
 
       resources "/media", MediaItems.MediaItemController, only: [:show, :edit, :update, :delete] do
         post "/force_download", MediaItems.MediaItemController, :force_download
+        post "/refresh_sponsorblock", MediaItems.MediaItemController, :refresh_sponsorblock
         get "/original/files/:role", MediaItems.OriginalController, :file
         get "/original/release", MediaItems.OriginalController, :confirm
         post "/original/release", MediaItems.OriginalController, :release
+        get "/original/restore", MediaItems.OriginalController, :confirm_restore
+        post "/original/restore", MediaItems.OriginalController, :restore
       end
     end
   end
@@ -164,6 +178,12 @@ defmodule PinchflatWeb.Router do
 
     get "/healthcheck", HealthController, :check, log: false
     get "/browser/userscripts/youtube-quick-add-source.user", BrowserUserscriptController, :youtube_quick_add
+  end
+
+  # Public so the browser can install the app before signing in; neither holds instance data.
+  scope "/", PinchflatWeb do
+    get "/manifest", PwaController, :manifest
+    get "/service_worker", PwaController, :service_worker
   end
 
   # Sharing has its own scoped token authorization; the specification is public.
@@ -193,6 +213,9 @@ defmodule PinchflatWeb.Router do
 
     # Search endpoint
     get "/search", Api.SearchController, :search
+
+    get "/sources", Sources.SourceController, :index
+    post "/sources", Sources.SourceController, :create
 
     # Source action endpoints
     post "/sources/:id/actions/download_pending", Api.SourceActionsController, :download_pending

@@ -300,6 +300,106 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_quality_check_due_media_items/1" do
+    setup do
+      media_profile = media_profile_fixture(%{quality_check_delay_minutes: 30})
+      source = source_fixture(%{media_profile_id: media_profile.id, inserted_at: now_minus(10, :days)})
+
+      {:ok, %{media_profile: media_profile, source: source}}
+    end
+
+    test "returns a fresh downloaded item past the 30-minute delay", %{source: source} do
+      media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(45, :minutes),
+          media_downloaded_at: now_minus(35, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == [media_item]
+    end
+
+    test "excludes items before the configured 30-minute delay", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(45, :minutes),
+          media_downloaded_at: now_minus(20, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items when option is off (nil or 0)" do
+      for delay <- [nil, 0] do
+        profile = media_profile_fixture(%{quality_check_delay_minutes: delay})
+        source = source_fixture(%{media_profile_id: profile.id})
+
+        _item =
+          media_item_fixture(%{
+            source_id: source.id,
+            uploaded_at: now_minus(45, :minutes),
+            media_downloaded_at: now_minus(35, :minutes),
+            quality_checked_at: nil
+          })
+      end
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items already checked", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(45, :minutes),
+          media_downloaded_at: now_minus(35, :minutes),
+          quality_checked_at: now_minus(5, :minutes)
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items already redownloaded", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(45, :minutes),
+          media_downloaded_at: now_minus(35, :minutes),
+          media_redownloaded_at: now_minus(5, :minutes),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items with prevent_download", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(45, :minutes),
+          media_downloaded_at: now_minus(35, :minutes),
+          prevent_download: true,
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+
+    test "excludes items downloaded 5 days after publication", %{source: source} do
+      _media_item =
+        media_item_fixture(%{
+          source_id: source.id,
+          uploaded_at: now_minus(6, :days),
+          media_downloaded_at: now_minus(1, :days),
+          quality_checked_at: nil
+        })
+
+      assert Media.list_quality_check_due_media_items() == []
+    end
+  end
+
   describe "list_pending_media_items_for/1" do
     test "it returns pending without a filepath for a given source" do
       source = source_fixture()
@@ -708,6 +808,73 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_pending_media_items_for/1 when filtering descriptions" do
+    test "matches across line breaks in a video description" do
+      source = source_fixture(%{description_filter_regex: "(?i)^(?=.*eclipse anything we've ever seen before).*$"})
+
+      match =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_filepath: nil,
+          description: "Channel intro\nThis will eclipse anything we've ever seen before.\nMore links below."
+        })
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, description: "Channel intro\nAnother video."})
+
+      assert Media.list_pending_media_items_for(source) == [match]
+    end
+
+    test "accepts a title match or a description match and excludes missing descriptions" do
+      source =
+        source_fixture(%{
+          title_filter_regex: "^Keep$",
+          description_filter_regex: "(?i)#cycling",
+          text_filter_operator: :or
+        })
+
+      title_match =
+        media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Keep", description: nil})
+
+      description_match =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_filepath: nil,
+          title: "Other",
+          description: "New #Cycling route"
+        })
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: nil})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Cooking"})
+
+      assert Media.list_pending_media_items_for(source) == [title_match, description_match]
+
+      {:ok, source} = Pinchflat.Sources.update_source(source, %{title_filter_regex: nil})
+      assert Media.list_pending_media_items_for(source) == [description_match]
+    end
+
+    test "needs both filters to match with AND" do
+      source =
+        source_fixture(%{
+          title_filter_regex: "(?i)elemental",
+          description_filter_regex: "(?i)^(?!.*#warmae).*$",
+          text_filter_operator: :and
+        })
+
+      match = media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Elemental", description: nil})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Elemental", description: "Hi #warmae"})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Cooking"})
+
+      assert Media.list_pending_media_items_for(source) == [match]
+    end
+
+    test "ignores descriptions without a description filter" do
+      source = source_fixture(%{title_filter_regex: "(?i)bike"})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "A bike"})
+
+      assert Media.list_pending_media_items_for(source) == []
+    end
+  end
+
   describe "list_pending_media_items_for/1 when testing title regex" do
     test "returns only media items that match the title regex" do
       source = source_fixture(%{title_filter_regex: "(?i)^FOO$"})
@@ -1085,6 +1252,95 @@ defmodule Pinchflat.MediaTest do
       missing = media_item_fixture(%{source_id: source.id, media_filepath: nil, availability: nil})
 
       assert Media.list_pending_media_items_for(source) == [missing]
+    end
+  end
+
+  describe "list_pending_media_items_for/1 when filtering by playlist mode" do
+    alias Pinchflat.Sources.PlaylistMembership
+
+    defp insert_membership!(source, media_id, playlist_id, position \\ 0) do
+      Repo.insert!(%PlaylistMembership{
+        source_id: source.id,
+        media_id: media_id,
+        playlist_id: playlist_id,
+        playlist_title: playlist_id,
+        position: position,
+        entry_index: 0
+      })
+    end
+
+    test "include mode downloads only videos in a selected playlist and skips unselected or playlistless videos" do
+      source =
+        source_fixture(%{excluded_playlist_ids: ["PLkeep"], playlist_filter_mode: :include})
+        |> Ecto.Changeset.change(playlist_exclusions_synced: true)
+        |> Repo.update!()
+
+      included = media_item_fixture(%{source_id: source.id, media_id: "included", media_filepath: nil})
+      both = media_item_fixture(%{source_id: source.id, media_id: "both", media_filepath: nil})
+      other_playlist = media_item_fixture(%{source_id: source.id, media_id: "other", media_filepath: nil})
+      _no_playlist = media_item_fixture(%{source_id: source.id, media_id: "none", media_filepath: nil})
+
+      insert_membership!(source, included.media_id, "PLkeep")
+      insert_membership!(source, both.media_id, "PLother", 0)
+      insert_membership!(source, both.media_id, "PLkeep", 1)
+      insert_membership!(source, other_playlist.media_id, "PLother")
+
+      assert Media.list_pending_media_items_for(source) == [included, both]
+
+      reasons =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where(^MediaQuery.for_source(source))
+        |> select([mi], %{media_id: mi.media_id})
+        |> select_merge(^%{exclusion_reason: MediaQuery.exclusion_reason()})
+        |> Repo.all()
+        |> Map.new(&{&1.media_id, &1.exclusion_reason})
+
+      assert reasons["other"] == "Not in selected playlists"
+      assert reasons["none"] == "Not in selected playlists"
+    end
+
+    test "exclude mode skips videos in a selected playlist and keeps unselected or playlistless videos" do
+      source =
+        source_fixture(%{excluded_playlist_ids: ["PLskip"], playlist_filter_mode: :exclude})
+        |> Ecto.Changeset.change(playlist_exclusions_synced: true)
+        |> Repo.update!()
+
+      skipped = media_item_fixture(%{source_id: source.id, media_id: "skipped", media_filepath: nil})
+      other_playlist = media_item_fixture(%{source_id: source.id, media_id: "other", media_filepath: nil})
+      no_playlist = media_item_fixture(%{source_id: source.id, media_id: "none", media_filepath: nil})
+
+      insert_membership!(source, skipped.media_id, "PLskip")
+      insert_membership!(source, other_playlist.media_id, "PLother")
+
+      assert Media.list_pending_media_items_for(source) == [other_playlist, no_playlist]
+
+      reason =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where([mi], mi.id == ^skipped.id)
+        |> select([mi], ^MediaQuery.exclusion_reason())
+        |> Repo.one!()
+
+      assert reason == "Excluded playlist"
+    end
+
+    test "holds downloads while playlist_exclusions_synced is false in include mode" do
+      source = source_fixture(%{excluded_playlist_ids: ["PLkeep"], playlist_filter_mode: :include})
+      included = media_item_fixture(%{source_id: source.id, media_id: "included", media_filepath: nil})
+      insert_membership!(source, included.media_id, "PLkeep")
+
+      refute source.playlist_exclusions_synced
+      assert Media.list_pending_media_items_for(source) == []
+
+      reason =
+        MediaQuery.new()
+        |> MediaQuery.require_assoc(:media_profile)
+        |> where([mi], mi.id == ^included.id)
+        |> select([mi], ^MediaQuery.exclusion_reason())
+        |> Repo.one!()
+
+      assert reason == "Selected playlists awaiting full index"
     end
   end
 

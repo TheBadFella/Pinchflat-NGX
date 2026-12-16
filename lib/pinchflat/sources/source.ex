@@ -10,6 +10,7 @@ defmodule Pinchflat.Sources.Source do
   alias __MODULE__
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Metadata.SourceMetadata
+  alias Pinchflat.OtherSites.SiteCookies
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Repo
   alias Pinchflat.Tasks.Task
@@ -59,6 +60,7 @@ defmodule Pinchflat.Sources.Source do
     index_frequency_minutes
     fast_index
     cookie_behaviour
+    cookie_site
     player_client
     player_client_fallbacks
     selection_mode
@@ -66,6 +68,10 @@ defmodule Pinchflat.Sources.Source do
     download_public_media
     download_members_only_media
     only_owner_uploads
+    playlist_subfolders
+    playlist_files
+    excluded_playlist_ids
+    playlist_filter_mode
     last_indexed_at
     original_url
     download_cutoff_date
@@ -73,10 +79,14 @@ defmodule Pinchflat.Sources.Source do
     index_cutoff_date
     retention_period_days
     title_filter_regex
+    description_filter_regex
+    text_filter_operator
     download_subdirectory
     media_profile_id
     output_path_template_override
     output_path_template_shorts_override
+    episode_number_regex
+    episode_season_block_size
     marked_for_deletion_at
     min_duration_seconds
     max_duration_seconds
@@ -217,10 +227,25 @@ defmodule Pinchflat.Sources.Source do
     # owner, so items uploaded by other channels can be told apart.
     field :owner_channel_id, :string
     field :only_owner_uploads, :boolean, default: false
+    # Channel sources only: file new downloads under a subfolder named after the
+    # channel playlist they belong to. See Pinchflat.Sources.PlaylistMemberships.
+    field :playlist_subfolders, :boolean, default: false
+    # Channel and playlist sources: write .m3u playlist file(s). See Pinchflat.Sources.PlaylistFiles.
+    field :playlist_files, :boolean, default: false
+    # Holds the selected playlist IDs; `playlist_filter_mode` decides whether
+    # they are excluded or are the only playlists downloaded.
+    field :excluded_playlist_ids, {:array, :string}, default: []
+    field :playlist_filter_mode, Ecto.Enum, values: [:exclude, :include], default: :exclude
+    field :playlist_exclusions_synced, :boolean, default: true
+    # Set by Pinchflat.Sources.SourceRemoval when YouTube reports the content removed.
+    field :removed_at, :utc_datetime
+    field :archived_at, :utc_datetime
+    field :removed_reason, :string
     field :source_type, Ecto.Enum, values: [:automatic, :channel, :playlist, :video], virtual: true, default: :automatic
     field :index_frequency_minutes, :integer, default: 60 * 24
     field :fast_index, :boolean, default: false
     field :cookie_behaviour, Ecto.Enum, values: [:disabled, :when_needed, :all_operations], default: :disabled
+    field :cookie_site, :string
     field :player_client, Ecto.Enum, values: @player_client_values
     field :player_client_fallbacks, {:array, :string}, default: []
     field :selection_mode, Ecto.Enum, values: [:all, :manual], default: :all
@@ -252,11 +277,15 @@ defmodule Pinchflat.Sources.Source do
     field :sponsorblock_remove_categories, {:array, :string}
     field :original_url, :string
     field :title_filter_regex, :string
+    field :description_filter_regex, :string
+    field :text_filter_operator, Ecto.Enum, values: [:and, :or], default: :or
     # nil disables translated titles for this source
     field :title_language, :string
     field :download_subdirectory, :string
     field :output_path_template_override, :string
     field :output_path_template_shorts_override, :string
+    field :episode_number_regex, :string
+    field :episode_season_block_size, :integer
 
     field :min_duration_seconds, :integer
     field :max_duration_seconds, :integer
@@ -336,6 +365,42 @@ defmodule Pinchflat.Sources.Source do
   defp effective_cutoff(_date, _days, _today), do: nil
 
   @doc """
+  Returns true when `source` is a channel with an `index_cutoff_date` and
+  `published` resolves to a UTC date strictly before that cutoff.
+
+  Missing or unparseable dates return false.
+  """
+  def before_index_cutoff?(%__MODULE__{collection_type: :channel, index_cutoff_date: %Date{} = cutoff}, published) do
+    case parse_published_date(published) do
+      %Date{} = date -> Date.compare(date, cutoff) == :lt
+      nil -> false
+    end
+  end
+
+  def before_index_cutoff?(_source, _published), do: false
+
+  defp parse_published_date(%DateTime{} = datetime), do: DateTime.to_date(datetime)
+  defp parse_published_date(%NaiveDateTime{} = naive_datetime), do: NaiveDateTime.to_date(naive_datetime)
+  defp parse_published_date(%Date{} = date), do: date
+
+  defp parse_published_date(value) when is_binary(value) do
+    trimmed = String.trim(value)
+
+    case DateTime.from_iso8601(trimmed) do
+      {:ok, datetime, _offset} ->
+        DateTime.to_date(datetime)
+
+      _ ->
+        case Date.from_iso8601(trimmed) do
+          {:ok, date} -> date
+          _ -> nil
+        end
+    end
+  end
+
+  defp parse_published_date(_value), do: nil
+
+  @doc """
   Returns the SponsorBlock categories to remove for a source with a loaded media profile.
   A nil source value inherits the profile list; an empty list disables the action.
   """
@@ -362,6 +427,53 @@ defmodule Pinchflat.Sources.Source do
   defp effective_sponsorblock_value(nil, _media_profile, _field), do: []
   defp effective_sponsorblock_value(categories, _media_profile, _field), do: categories
 
+  @doc "Returns whether a source was added through the experimental other-sites downloader."
+  def other_site?(%__MODULE__{collection_id: "yt-dlp:" <> _}), do: true
+  def other_site?(_), do: false
+
+  @doc """
+  Builds an offline YouTube channel from user-supplied metadata.
+  """
+  def archived_channel_changeset(attrs) do
+    input =
+      %__MODULE__{}
+      |> cast(attrs, [:custom_name, :collection_id, :description, :media_profile_id])
+      |> update_change(:collection_id, &String.trim/1)
+      |> validate_required([:custom_name, :collection_id, :media_profile_id])
+      |> validate_format(:collection_id, ~r/\AUC[A-Za-z0-9_-]{22}\z/,
+        message: "must be a YouTube channel ID starting with UC"
+      )
+
+    if input.valid? do
+      channel_id = get_field(input, :collection_id)
+
+      %__MODULE__{}
+      |> changeset(
+        %{
+          custom_name: get_field(input, :custom_name),
+          collection_name: get_field(input, :custom_name),
+          collection_id: channel_id,
+          owner_channel_id: channel_id,
+          collection_type: :channel,
+          description: get_field(input, :description),
+          media_profile_id: get_field(input, :media_profile_id),
+          original_url: "https://www.youtube.com/channel/" <> channel_id,
+          enabled: false,
+          fast_index: false,
+          download_media: false
+        },
+        :pre_insert
+      )
+      |> put_change(:archived_at, DateTime.utc_now(:second))
+      |> foreign_key_constraint(:media_profile_id)
+    else
+      input
+    end
+  end
+
+  @doc "Returns whether a source is an offline archive."
+  def archived?(%__MODULE__{archived_at: archived_at}), do: not is_nil(archived_at)
+
   @doc false
   def changeset(source, attrs, validation_stage \\ :initial) do
     # See above for rationale
@@ -374,16 +486,28 @@ defmodule Pinchflat.Sources.Source do
 
     source
     |> cast(attrs, @allowed_fields)
+    |> validate_archived_changes()
+    |> clear_removed_when_enabled()
     |> clear_video_source_filters()
+    |> normalize_playlist_exclusions()
     |> update_change(:original_url, &normalize_youtube_host/1)
     |> normalize_show_url()
+    |> normalize_playlist_watch_url()
     |> dynamic_default(:custom_name, fn cs -> get_field(cs, :collection_name) end)
     |> dynamic_default(:uuid, fn _ -> Ecto.UUID.generate() end)
     |> validate_required(required_fields)
+    |> validate_required([:text_filter_operator, :playlist_filter_mode])
     |> validate_original_url()
-    |> validate_title_regex()
+    |> validate_other_site_url()
+    |> normalize_and_validate_cookie_site()
+    |> validate_filter_regex(:title_filter_regex)
+    |> validate_filter_regex(:description_filter_regex)
+    |> normalize_episode_number_regex()
+    |> validate_episode_number_regex()
+    |> validate_number(:episode_season_block_size, greater_than_or_equal_to: 1, less_than_or_equal_to: 100_000)
     |> normalize_title_language()
     |> validate_title_language()
+    |> validate_playlist_exclusions()
     |> normalize_download_subdirectory()
     |> validate_download_subdirectory()
     |> validate_min_and_max_durations()
@@ -411,6 +535,22 @@ defmodule Pinchflat.Sources.Source do
     |> cast_assoc(:metadata, with: &SourceMetadata.changeset/2, required: false)
     |> unique_constraint([:collection_id, :media_profile_id, :title_filter_regex], error_key: :original_url)
   end
+
+  defp validate_archived_changes(%{data: %__MODULE__{archived_at: archived_at}} = changeset)
+       when not is_nil(archived_at) do
+    changeset
+    |> validate_change(:enabled, fn :enabled, enabled ->
+      if enabled, do: [enabled: "activate this archived channel first"], else: []
+    end)
+    |> validate_change(:download_media, fn :download_media, enabled ->
+      if enabled, do: [download_media: "activate this archived channel first"], else: []
+    end)
+    |> validate_change(:original_url, fn :original_url, _url ->
+      [original_url: "the channel URL is fixed while archived"]
+    end)
+  end
+
+  defp validate_archived_changes(changeset), do: changeset
 
   @doc """
   Returns the finite list of supported YouTube player-client choices.
@@ -492,12 +632,6 @@ defmodule Pinchflat.Sources.Source do
   def source_type_options, do: @source_type_options
 
   @doc false
-  def index_frequency_when_fast_indexing do
-    # 30 days in minutes
-    60 * 24 * 30
-  end
-
-  @doc false
   def fast_index_frequency do
     # minutes
     10
@@ -510,7 +644,7 @@ defmodule Pinchflat.Sources.Source do
 
   @doc false
   def json_exluded_fields do
-    ~w(__meta__ __struct__ metadata tasks media_items custom_poster_filename source_type)a
+    ~w(__meta__ __struct__ metadata tasks media_items custom_poster_filename source_type playlist_exclusions_synced)a
   end
 
   @doc false
@@ -582,6 +716,46 @@ defmodule Pinchflat.Sources.Source do
 
   defp normalize_youtube_host(url), do: url
 
+  @doc """
+  Returns the playlist ID in a video URL opened from a playlist, such as
+  `watch?v=abc&list=PLxyz`, or nil. Mixes (`RD...` lists) are generated for
+  each viewer and never count as playlists; YouTube Music's curated
+  `RDCLAK...` playlists do.
+  """
+  def playlist_id_in_video_url(url) when is_binary(url) do
+    with true <- youtube_video_url?(url),
+         list when is_binary(list) <- URI.decode_query(URI.parse(url).query || "")["list"],
+         true <- Regex.match?(~r/\A[A-Za-z0-9_-]+\z/, list),
+         false <- String.starts_with?(list, "RD") and not String.starts_with?(list, "RDCLAK") do
+      list
+    else
+      _ -> nil
+    end
+  end
+
+  def playlist_id_in_video_url(_url), do: nil
+
+  # A new Automatic or Playlist source given a video opened from a playlist
+  # follows the playlist, as the URL's list parameter asks. Video sources keep
+  # the video, and existing sources keep their saved URL.
+  defp normalize_playlist_watch_url(%Ecto.Changeset{data: %{id: nil}} = changeset) do
+    source_type = get_field(changeset, :source_type)
+    update_change(changeset, :original_url, &normalize_playlist_watch_url(&1, source_type))
+  end
+
+  defp normalize_playlist_watch_url(changeset), do: changeset
+
+  @doc false
+  def normalize_playlist_watch_url(url, source_type) when source_type in [:automatic, :playlist] do
+    case playlist_id_in_video_url(url) do
+      nil -> url
+      "WL" when source_type == :automatic -> url
+      playlist_id -> "https://www.youtube.com/playlist?list=#{playlist_id}"
+    end
+  end
+
+  def normalize_playlist_watch_url(url, _source_type), do: url
+
   defp normalize_show_url(changeset) do
     update_change(changeset, :original_url, fn url ->
       case URI.parse(url || "") do
@@ -608,6 +782,51 @@ defmodule Pinchflat.Sources.Source do
   end
 
   defp validate_original_url(changeset), do: changeset
+
+  defp validate_other_site_url(changeset) do
+    # Retargeting through the source form would replace the site's identity with a bare video ID.
+    if other_site?(changeset.data) and changed?(changeset, :original_url) do
+      add_error(
+        changeset,
+        :original_url,
+        "Add a different video from Other Websites instead of changing this source URL."
+      )
+    else
+      changeset
+    end
+  end
+
+  defp normalize_and_validate_cookie_site(changeset) do
+    if other_site_changeset?(changeset) do
+      changeset
+      |> update_change(:cookie_site, fn
+        value when is_binary(value) ->
+          case value |> String.trim() |> String.downcase() do
+            "" -> nil
+            normalized -> normalized
+          end
+
+        value ->
+          value
+      end)
+      |> validate_change(:cookie_site, fn :cookie_site, site ->
+        if SiteCookies.valid_site?(site) do
+          []
+        else
+          [cookie_site: "must be a valid hostname"]
+        end
+      end)
+    else
+      if get_field(changeset, :cookie_site), do: put_change(changeset, :cookie_site, nil), else: changeset
+    end
+  end
+
+  defp other_site_changeset?(changeset) do
+    case get_field(changeset, :collection_id) do
+      "yt-dlp:" <> _ -> true
+      _ -> false
+    end
+  end
 
   defp normalize_download_subdirectory(changeset) do
     update_change(changeset, :download_subdirectory, fn
@@ -673,14 +892,59 @@ defmodule Pinchflat.Sources.Source do
       !String.starts_with?(segment, "@")
   end
 
-  defp validate_title_regex(%{changes: %{title_filter_regex: regex}} = changeset) when is_binary(regex) do
-    case validate_regex(regex) do
-      {:ok, _} -> changeset
-      _ -> add_error(changeset, :title_filter_regex, "is invalid")
+  defp normalize_playlist_exclusions(changeset) do
+    non_channel? =
+      case get_field(changeset, :collection_type) do
+        nil -> get_field(changeset, :source_type) in [:playlist, :video]
+        type -> type in [:playlist, :video]
+      end
+
+    changeset =
+      if non_channel? do
+        changeset
+        |> put_change(:excluded_playlist_ids, [])
+        |> put_change(:playlist_filter_mode, :exclude)
+      else
+        changeset =
+          update_change(changeset, :excluded_playlist_ids, fn ids ->
+            ids |> List.wrap() |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq() |> Enum.sort()
+          end)
+
+        # An empty include selection means no filter, which matches exclude mode with an empty list.
+        if get_field(changeset, :playlist_filter_mode) == :include and
+             get_field(changeset, :excluded_playlist_ids) == [] do
+          put_change(changeset, :playlist_filter_mode, :exclude)
+        else
+          changeset
+        end
+      end
+
+    if changed?(changeset, :excluded_playlist_ids) or changed?(changeset, :collection_id) or
+         changed?(changeset, :playlist_filter_mode) do
+      force_change(changeset, :playlist_exclusions_synced, get_field(changeset, :excluded_playlist_ids) == [])
+    else
+      changeset
     end
   end
 
-  defp validate_title_regex(changeset), do: changeset
+  defp validate_playlist_exclusions(changeset) do
+    changeset
+    |> validate_length(:excluded_playlist_ids, max: 100)
+    |> validate_change(:excluded_playlist_ids, fn :excluded_playlist_ids, ids ->
+      if Enum.all?(ids, &Regex.match?(~r/\A[A-Za-z0-9_-]{1,100}\z/, &1)),
+        do: [],
+        else: [excluded_playlist_ids: "must contain valid YouTube playlist IDs"]
+    end)
+  end
+
+  defp validate_filter_regex(changeset, field) do
+    validate_change(changeset, field, fn _, regex ->
+      case validate_regex(regex) do
+        {:ok, _} -> []
+        _ -> [{field, "is invalid"}]
+      end
+    end)
+  end
 
   @doc """
   Returns `{label, code}` options for the source title language selector.
@@ -704,7 +968,8 @@ defmodule Pinchflat.Sources.Source do
 
   defp validate_regex(regex) do
     if Pinchflat.Database.postgres?() do
-      Repo.query("SELECT '' ~ $1", [regex])
+      opts = if Repo.in_transaction?(), do: [mode: :savepoint], else: []
+      Repo.query("SELECT '' ~ $1", [regex], opts)
     else
       Repo.query("SELECT regexp_like('', ?)", [regex])
     end
@@ -731,9 +996,39 @@ defmodule Pinchflat.Sources.Source do
     :download_cutoff_date,
     :download_cutoff_days,
     :title_filter_regex,
+    :description_filter_regex,
     :min_duration_seconds,
     :max_duration_seconds
   ]
+
+  defp normalize_episode_number_regex(changeset) do
+    case get_change(changeset, :episode_number_regex) do
+      value when is_binary(value) ->
+        trimmed = String.trim(value)
+        put_change(changeset, :episode_number_regex, if(trimmed == "", do: nil, else: trimmed))
+
+      _ ->
+        changeset
+    end
+  end
+
+  defp validate_episode_number_regex(changeset) do
+    validate_change(changeset, :episode_number_regex, fn :episode_number_regex, pattern ->
+      case Regex.compile(pattern, "iu") do
+        {:ok, _} -> []
+        {:error, _} -> [episode_number_regex: "is not a valid regular expression"]
+      end
+    end)
+  end
+
+  # Turning a removed source back on is how the user says to check it again.
+  defp clear_removed_when_enabled(changeset) do
+    if get_change(changeset, :enabled) == true do
+      changeset |> put_change(:removed_at, nil) |> put_change(:removed_reason, nil)
+    else
+      changeset
+    end
+  end
 
   defp clear_video_source_filters(changeset) do
     if video_source_changeset?(changeset) do

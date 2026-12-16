@@ -216,10 +216,10 @@ export const parseRegex = (regex) => {
   return result
 }
 
-// Contradictions between the word lists: a NONE word that is always found in a title that
+// Contradictions between the word lists: a NONE word that is always found in a text that
 // has one of the ALL or ANY words, under each list's case and whole-word settings. With
 // "Whole words only" on for NONE, "asd" is not found in "asdf", so that pair is not a
-// conflict. A pair only counts when it clashes for every title the word could appear in:
+// conflict. A pair only counts when it clashes for every text the word could appear in:
 // a "*" is tried as nothing, a space and a letter; a word matched without whole words is
 // tried with letters around it; a word that ignores case is tried in upper and lower case
 // when NONE matches capital letters.
@@ -254,9 +254,9 @@ export const findConflicts = ({ any, all, none, options }) => {
         blocked,
         message:
           quote(term) +
-          ' has to be in the title, but NONE skips every title with ' +
+          ' has to appear, but NONE skips everything with ' +
           quote(blocked) +
-          ', so nothing can be downloaded.'
+          ', so nothing can match this filter.'
       })
     }
     for (const term of any.filter(alwaysFound('any'))) {
@@ -266,9 +266,9 @@ export const findConflicts = ({ any, all, none, options }) => {
         blocked,
         message:
           quote(term) +
-          ' is one of the ANY words, but NONE skips every title with ' +
+          ' is one of the ANY words, but NONE skips everything with ' +
           quote(blocked) +
-          ', so that word can never lead to a download.'
+          ', so that word can never lead to a match.'
       })
     }
   }
@@ -276,11 +276,17 @@ export const findConflicts = ({ any, all, none, options }) => {
   return conflicts
 }
 
-// Alpine state for the builder. Merge it into the component that owns `regex`, the
-// value of the real title filter field (bound with x-model there). Builder edits write
-// `regex`; edits to the field are read back into the lists.
-export const titleFilterBuilder = (initialRegex = '') => ({
-  regex: initialRegex,
+// Alpine state for the builder. Merge it into the component that owns `regexes`, the values of
+// the real title and description filter fields. `regex` is the one being edited. Builder edits
+// write it; edits to its field are read back into the lists.
+export const titleFilterBuilder = (
+  initialRegex = '',
+  initialDescriptionRegex = '',
+  initialOperator = 'or'
+) => ({
+  regexes: { title: initialRegex, description: initialDescriptionRegex },
+  operator: initialOperator,
+  target: 'title',
   terms: { any: [], all: [], none: [] },
   options: defaultOptions(),
   custom: false,
@@ -308,14 +314,37 @@ export const titleFilterBuilder = (initialRegex = '') => ({
     )
   },
 
+  get regex() {
+    return this.regexes[this.target]
+  },
+
+  set regex(value) {
+    this.regexes[this.target] = value
+  },
+
+  subject() {
+    return this.target === 'description' ? 'Description' : 'Title'
+  },
+
+  hasFilter() {
+    return this.regexes.title.trim() !== '' || this.regexes.description.trim() !== ''
+  },
+
+  conflictsIn(target) {
+    const parsed = parseRegex(this.regexes[target])
+    return parsed ? findConflicts(parsed) : []
+  },
+
   conflicts() {
-    return this.custom ? [] : findConflicts(this.state())
+    return this.conflictsIn(this.target)
   },
 
   // Returns true when there are conflicts, after opening the group and showing them
-  preventSaveOnConflict() {
-    if (this.conflicts().length === 0) return false
+  preventSaveOnConflict(targets = ['title', 'description']) {
+    const conflicting = targets.filter((target) => this.conflictsIn(target).length > 0)
+    if (conflicting.length === 0) return false
 
+    if (!conflicting.includes(this.target)) this.target = conflicting[0]
     this.conflictsBlockedSave = true
     const group = this.$el?.closest('details')
     if (group) group.open = true
@@ -444,16 +473,32 @@ export const savedTitleFilters = () => ({
   confirmDeleteId: null,
   // The name field only shows while storing a new filter
   adding: false,
-  loadedId: null,
-  // The regex the page opened with
-  startRegex: '',
+  loadedIds: { title: null, description: null },
+  startRegexes: { title: '', description: '' },
+  // The stored filter waiting for a choice between the title and description filter
+  choosingId: null,
 
   async init() {
-    this.startRegex = this.regex.trim()
+    for (const target of ['title', 'description']) {
+      this.startRegexes[target] = this.regexes[target].trim()
+    }
+    this.$watch('target', () => this.cancelAdding())
+
     const data = await this.savedRequest('GET', SAVED_FILTERS_PATH)
     // A source whose filter is a stored one starts with that filter loaded
-    const match = data && this.startRegex && data.filters.find((f) => f.regex === this.startRegex)
-    if (match) this.loadedId = match.id
+    for (const target of data ? ['title', 'description'] : []) {
+      const start = this.startRegexes[target]
+      const match = start && data.filters.find((filter) => filter.regex === start)
+      if (match) this.loadedIds[target] = match.id
+    }
+  },
+
+  get loadedId() {
+    return this.loadedIds[this.target]
+  },
+
+  set loadedId(id) {
+    this.loadedIds[this.target] = id
   },
 
   // Returns the response data, or null after showing the error
@@ -505,7 +550,7 @@ export const savedTitleFilters = () => ({
     return (
       !this.loadedFilter() &&
       regex !== '' &&
-      regex !== this.startRegex &&
+      regex !== this.startRegexes[this.target] &&
       !this.savedFilters.some((filter) => filter.regex === regex)
     )
   },
@@ -523,7 +568,7 @@ export const savedTitleFilters = () => ({
 
   // Stops a contradictory filter from being stored, with the reason shown in the save bar
   blockedByConflict() {
-    if (!this.preventSaveOnConflict?.()) return false
+    if (!this.preventSaveOnConflict?.([this.target])) return false
     this.showSavedMessage(
       'This filter contradicts itself. Fix the conflict shown above, then store it.',
       true,
@@ -532,12 +577,19 @@ export const savedTitleFilters = () => ({
     return true
   },
 
-  loadFilter(filter) {
+  requestLoad(filter) {
     this.confirmDeleteId = null
+    this.choosingId = filter.id
+  },
+
+  loadFilter(filter, target) {
+    this.confirmDeleteId = null
+    this.choosingId = null
     this.adding = false
     this.showSavedMessage('')
-    this.loadedId = filter.id
-    this.regex = filter.regex
+    this.target = target
+    this.loadedIds[target] = filter.id
+    this.regexes[target] = filter.regex
   },
 
   discardChanges() {
@@ -613,6 +665,9 @@ export const savedTitleFilters = () => ({
 
     this.confirmDeleteId = null
     const data = await this.savedRequest('DELETE', SAVED_FILTERS_PATH + '/' + filter.id)
-    if (data && this.loadedId === filter.id) this.loadedId = null
+    if (!data) return
+    for (const target of ['title', 'description']) {
+      if (this.loadedIds[target] === filter.id) this.loadedIds[target] = null
+    }
   }
 })

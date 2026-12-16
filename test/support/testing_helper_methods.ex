@@ -98,4 +98,25 @@ defmodule Pinchflat.TestingHelperMethods do
 
     Map.put(context, :extras_directory, extras_directory)
   end
+
+  @doc """
+  Waits briefly for the shared `:pg` scope of `Oban.Notifiers.PG` to exit.
+
+  The scope is linked to the notifier that started it, so stopping the app's Oban
+  kills it asynchronously. Starting another Oban before it is gone can join the
+  dying scope and fail to start, so call this after stopping an Oban instance.
+  """
+  def await_oban_pg_scope_exit do
+    with pid when is_pid(pid) <- Process.whereis(Oban.Notifiers.PG) do
+      ref = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+      after
+        1_000 -> Process.demonitor(ref, [:flush])
+      end
+    end
+
+    :ok
+  end
 end

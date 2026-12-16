@@ -4,6 +4,8 @@ defmodule PinchflatWeb.Sources.LocalImportController do
   alias Pinchflat.Media.LocalImport
   alias Pinchflat.Sources
 
+  plug :require_active_source
+
   def new(conn, %{"id" => id}) do
     render_page(conn, id, "", nil, nil)
   end
@@ -36,9 +38,24 @@ defmodule PinchflatWeb.Sources.LocalImportController do
   def apply(conn, %{"id" => id}), do: render_page(conn, id, "", nil, "Scan the folder before importing.")
 
   defp render_page(conn, id, directory, preview, error) do
+    source = conn.assigns[:active_source] || Sources.get_source!(id)
+
     conn
     |> put_view(html: PinchflatWeb.Sources.SourceHTML)
-    |> render(:import_downloads, source: Sources.get_source!(id), directory: directory, preview: preview, error: error)
+    |> render(:import_downloads, source: source, directory: directory, preview: preview, error: error)
+  end
+
+  defp require_active_source(conn, _opts) do
+    source = Sources.get_source!(conn.params["id"])
+
+    if is_nil(source.marked_for_deletion_at) do
+      assign(conn, :active_source, source)
+    else
+      conn
+      |> put_flash(:info, "This source is being deleted.")
+      |> redirect(to: ~p"/sources")
+      |> halt()
+    end
   end
 
   defp error_message(:pause_source_first), do: "Pause this source before scanning or importing existing downloads."

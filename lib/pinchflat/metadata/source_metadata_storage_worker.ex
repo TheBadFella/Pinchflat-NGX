@@ -8,12 +8,18 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
 
   require Logger
 
+  import Ecto.Query, warn: false
+
   alias __MODULE__
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
   alias Pinchflat.Sources
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Settings
+  alias Pinchflat.Media.MediaItem
+  alias Pinchflat.Media.MediaQuery
   alias Pinchflat.Utils.StringUtils
+  alias Pinchflat.Utils.FilesystemUtils
   alias Pinchflat.Metadata.NfoBuilder
   alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.YtDlp.ResponseDecoder
@@ -21,6 +27,8 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
   alias Pinchflat.Metadata.SourceImageParser
   alias Pinchflat.Metadata.MetadataFileHelpers
   alias Pinchflat.Downloading.DownloadOptionBuilder
+  alias Pinchflat.Downloading.OutputPathBuilder
+  alias Pinchflat.Reconciliation.PathPredictor
 
   @doc """
   Starts the source metadata storage worker and creates a task for the source.
@@ -59,10 +67,20 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
   """
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"id" => source_id} = args}) do
+    source = Repo.preload(Sources.get_source!(source_id), [:metadata, :media_profile])
+    if Source.archived?(source), do: {:cancel, :archived_source}, else: refresh_source(source, args)
+  rescue
+    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
+    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
+  end
+
+  def perform(%Oban.Job{args: %{id: source_id} = args} = job) do
+    perform(%{job | args: Map.put(args, "id", source_id)})
+  end
+
+  defp refresh_source(source, args) do
     mode = Map.get(args, "mode") || Map.get(args, :mode)
     artwork_repair? = mode in ["artwork_repair", :artwork_repair]
-
-    source = Repo.preload(Sources.get_source!(source_id), [:metadata, :media_profile])
 
     series_directory_result =
       if artwork_repair? do
@@ -105,19 +123,12 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
           end
 
         Logger.error(
-          "#{__MODULE__} could not fetch metadata for source ##{source_id} (#{source.original_url}): " <>
+          "#{__MODULE__} could not fetch metadata for source ##{source.id} (#{source.original_url}): " <>
             "#{inspect(error)}." <> decode_hint
         )
 
         {:error, :source_metadata_fetch_failed}
     end
-  rescue
-    Ecto.NoResultsError -> Logger.info("#{__MODULE__} discarded: source #{source_id} not found")
-    Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
-  end
-
-  def perform(%Oban.Job{args: %{id: source_id} = args} = job) do
-    perform(%{job | args: Map.put(args, "id", source_id)})
   end
 
   defp handle_unavailable_fallback(source) do
@@ -300,18 +311,25 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
     # same path. If a config file changes path-affecting options, this series
     # directory can therefore differ from a later download until an item-level
     # prediction replaces it. Offline prediction is the parity boundary.
+    output_template = DownloadOptionBuilder.build_output_path_for(source)
+
     runner_opts =
-      [output: DownloadOptionBuilder.build_output_path_for(source)] ++
+      [output: output_template] ++
         DownloadOptionBuilder.build_youtube_options_for(source)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(source, :metadata)]
-    details_result = MediaCollection.get_source_details(source.original_url, runner_opts, addl_opts)
+    details_result =
+      Sources.with_cookie_options(source, :metadata, fn addl_opts ->
+        MediaCollection.get_source_details(source.original_url, runner_opts, addl_opts)
+      end)
 
     case maybe_ignore_unavailable_source_metadata(source, details_result) do
       {:ok, %{filepath: filepath}} when is_binary(filepath) ->
         case MetadataFileHelpers.series_directory_from_media_filepath(filepath) do
-          {:ok, series_directory} -> {:ok, series_directory}
-          {:error, _} -> {:ok, nil}
+          {:ok, series_directory} ->
+            resolve_na_series_directory(source, series_directory, output_template)
+
+          {:error, _} ->
+            {:ok, nil}
         end
 
       {:ok, _metadata, :unavailable_fallback} ->
@@ -324,6 +342,56 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
       err ->
         err
     end
+  end
+
+  defp resolve_na_series_directory(source, series_directory, output_template) do
+    if OutputPathBuilder.series_directory_has_na_field?(series_directory, output_template) do
+      Logger.info(
+        "Source ##{source.id} rendered series directory #{inspect(series_directory)} with NA field; " <>
+          "falling back to downloaded item prediction"
+      )
+
+      case predict_series_directory_from_downloaded_item(source, output_template) do
+        {:ok, predicted} ->
+          {:ok, predicted}
+
+        :error ->
+          {:ok, preserve_non_na_series_directory(source.series_directory, output_template)}
+      end
+    else
+      {:ok, series_directory}
+    end
+  end
+
+  defp predict_series_directory_from_downloaded_item(source, output_template) do
+    sample =
+      MediaQuery.new()
+      |> where(^MediaQuery.for_source(source))
+      |> where(^MediaQuery.downloaded())
+      |> order_by(asc: :id)
+      |> Repo.all()
+      |> Repo.preload(:metadata)
+      |> Enum.find(&stored_item_metadata?/1)
+
+    with %MediaItem{} = item <- sample,
+         {:ok, predicted} <- PathPredictor.predict_series_directory(%MediaItem{item | source: source}),
+         false <- OutputPathBuilder.series_directory_has_na_field?(predicted, output_template) do
+      {:ok, predicted}
+    else
+      _ -> :error
+    end
+  end
+
+  defp stored_item_metadata?(%MediaItem{metadata: %{metadata_filepath: filepath}}) when is_binary(filepath) do
+    FilesystemUtils.exists_and_nonempty?(filepath)
+  end
+
+  defp stored_item_metadata?(_item), do: false
+
+  defp preserve_non_na_series_directory(nil, _output_template), do: nil
+
+  defp preserve_non_na_series_directory(existing, output_template) do
+    if OutputPathBuilder.series_directory_has_na_field?(existing, output_template), do: nil, else: existing
   end
 
   defp store_source_nfo(source, series_directory, metadata, show_title) do
@@ -343,7 +411,6 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
     tmp_output_path = "#{tmp_directory()}/#{StringUtils.random_string(16)}/source_image.%(ext)S"
     base_opts = [convert_thumbnails: "jpg", output: tmp_output_path]
     base_opts = if source.collection_type == :video, do: [:no_playlist | base_opts], else: base_opts
-    should_use_cookies = Sources.use_cookies?(source, :metadata)
 
     opts =
       if source.collection_type == :channel do
@@ -354,7 +421,9 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorker do
 
     opts = opts ++ DownloadOptionBuilder.build_youtube_options_for(source)
 
-    MediaCollection.get_source_metadata(source.original_url, opts, use_cookies: should_use_cookies)
+    Sources.with_cookie_options(source, :metadata, fn addl_opts ->
+      MediaCollection.get_source_metadata(source.original_url, opts, addl_opts)
+    end)
   end
 
   defp source_name_from_metadata(source, metadata) do

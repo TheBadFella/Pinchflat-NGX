@@ -10,12 +10,24 @@
   </div>
 
   <nav class="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
-    <.button
-      href={~p"/sources/#{@source}/import_downloads"}
-      variant="secondary"
-    >
-      Import Downloads
-    </.button>
+    <.icon_button
+      icon_name="hero-trash"
+      tooltip="Delete"
+      size="large"
+      icon_class="h-5 w-5 text-theme-error"
+      aria-label={"Delete #{@source.custom_name}"}
+      phx-click={show_modal("delete-source-modal")}
+    />
+    <.source_actions_menu
+      source={@source}
+      pending_count={@pending_count}
+      downloaded_count={@media_statistics.downloaded}
+      downloading={@downloading}
+      json={Jason.Formatter.pretty_print(Phoenix.json_library().encode!(@source))}
+      import_path={~p"/sources/#{@source}/import_downloads"}
+      text="Actions"
+      size="default"
+    />
 
     <.button
       href={~p"/sources/#{@source}/edit"}
@@ -34,6 +46,17 @@
       downloading={@downloading}
       pending_tasks={@pending_tasks}
     />
+    <.removed_source_notice :if={@source.removed_at && !@source.archived_at} source={@source} />
+    <section :if={@source.archived_at} class="theme-surface-accent mb-6 rounded-m3-lg px-6 py-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-theme-on-surface">
+          This channel is archived. You can import local files, and automatic cleanup skips its downloads.
+        </p>
+        <.button method="post" href={~p"/sources/#{@source}/activate_archived"} variant="outline">
+          Activate on YouTube
+        </.button>
+      </div>
+    </section>
     <section
       :if={@source.collection_type == :playlist && @source.selection_mode == :manual}
       class="theme-surface-accent mb-6 rounded-m3-lg px-6 py-5 text-theme-on-surface"
@@ -67,29 +90,14 @@
       </div>
     </section>
     <.blocking_banner source={@source} conditions={@blocking_conditions} />
-    <.source_statistics statistics={@media_statistics} />
+    {live_render(
+      @conn,
+      PinchflatWeb.Sources.SourceStatisticsLive,
+      id: "source-statistics",
+      session: %{"source_id" => @source.id, "statistics" => @media_statistics}
+    )}
     <div x-data="{ showUnset: false }">
       <.tabbed_layout active_tab={@active_tab} tab_href={@tab_href}>
-        <:tab_append>
-          <div class="flex items-center gap-2">
-            <.icon_button
-              icon_name="hero-trash"
-              tooltip="Delete"
-              icon_class="h-5 w-5 text-theme-error"
-              aria-label={"Delete #{@source.custom_name}"}
-              phx-click={show_modal("delete-source-modal")}
-            />
-            <.source_actions_menu
-              source={@source}
-              pending_count={@pending_count}
-              downloaded_count={@media_statistics.downloaded}
-              downloading={@downloading}
-              json={Jason.Formatter.pretty_print(Phoenix.json_library().encode!(@source))}
-              text="Actions"
-            />
-          </div>
-        </:tab_append>
-
         <:tab title="Videos" id="videos">
           {live_render(
             @conn,

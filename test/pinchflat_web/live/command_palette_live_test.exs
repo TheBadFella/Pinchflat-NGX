@@ -148,6 +148,10 @@ defmodule PinchflatWeb.CommandPaletteLiveTest do
       search(view, "")
     end
 
+    search(view, "cookies")
+    assert has_element?(view, ~s([role="option"][href="/other_websites"]))
+    search(view, "")
+
     assert has_element?(view, ~s([role="option"][href="/sources/new"]))
     view |> element(~s(button[phx-value-scope="media"])) |> render_click()
     refute has_element?(view, ~s([role="option"][href="/sources/new"]))

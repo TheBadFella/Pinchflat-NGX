@@ -4,9 +4,10 @@ defmodule Pinchflat.Media.FileSyncing do
   """
 
   alias Pinchflat.Media
-  alias Pinchflat.Utils.MapUtils
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Utils.FilesystemUtils, as: FSUtils
+  alias Pinchflat.Utils.MapUtils
 
   @doc """
   Deletes files that are no longer needed by a media item.
@@ -29,8 +30,8 @@ defmodule Pinchflat.Media.FileSyncing do
     new_non_subtitles = Map.take(new_media_item, non_subtitle_keys)
     new_subtitles = MapUtils.from_nested_list(new_media_item.subtitle_filepaths)
 
-    handle_file_deletion(old_non_subtitles, new_non_subtitles)
-    handle_file_deletion(old_subtitles, new_subtitles)
+    handle_file_deletion(old_non_subtitles, new_non_subtitles, old_media_item.id)
+    handle_file_deletion(old_subtitles, new_subtitles, old_media_item.id)
 
     :ok
   end
@@ -51,7 +52,7 @@ defmodule Pinchflat.Media.FileSyncing do
     end)
   end
 
-  defp handle_file_deletion(old_attributes, new_attributes) do
+  defp handle_file_deletion(old_attributes, new_attributes, media_item_id) do
     # The logic:
     #   - A file should only be deleted if it exists and the new file is different
     #   - The new attributes are the ones we're interested in keeping
@@ -63,7 +64,8 @@ defmodule Pinchflat.Media.FileSyncing do
       files_have_changed = old_filepath && new_filepath && old_filepath != new_filepath
       files_exist_on_disk = files_have_changed && File.exists?(old_filepath) && File.exists?(new_filepath)
 
-      if files_exist_on_disk && !FSUtils.filepaths_reference_same_file?(old_filepath, new_filepath) do
+      if files_exist_on_disk && !FSUtils.filepaths_reference_same_file?(old_filepath, new_filepath) &&
+           !FileReferences.shared?(old_filepath, media_item_id: media_item_id) do
         FSUtils.delete_file_and_remove_empty_directories(old_filepath)
       end
     end)

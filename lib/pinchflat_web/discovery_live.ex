@@ -10,18 +10,23 @@ defmodule PinchflatWeb.DiscoveryLive do
   alias Pinchflat.Discovery.Suggestion
   alias Pinchflat.Discovery.Worker
 
+  @page_size 12
+
   def mount(_params, _session, socket) do
     socket =
       socket
       |> assign(
         visible_suggestions: [],
-        suggestions: [],
+        suggestion_limit: @page_size,
+        more_suggestions: false,
         dismissed_suggestions: [],
         discovery_enabled: Settings.get!(:channel_discovery_enabled),
         mentions_enabled: Settings.get!(:channel_discovery_mentions_enabled),
         featured_enabled: Settings.get!(:channel_discovery_featured_enabled),
         scan_busy: false,
         scan_status: :idle,
+        scan_origin: nil,
+        load_more_known_ids: nil,
         notice: nil
       )
       |> refresh_suggestions()
@@ -38,41 +43,22 @@ defmodule PinchflatWeb.DiscoveryLive do
      |> assign(notice: "Suggestions refreshed.")}
   end
 
+  def handle_event("load_more", _params, socket) do
+    more_saved_suggestions? = socket.assigns.more_suggestions
+
+    socket =
+      socket
+      |> update(:suggestion_limit, &(&1 + @page_size))
+      |> refresh_suggestions()
+
+    if more_saved_suggestions?, do: {:noreply, socket}, else: queue_scan(socket, :load_more)
+  end
+
   def handle_event("scan", _params, %{assigns: %{scan_busy: true}} = socket) do
-    {:noreply,
-     assign(socket,
-       scan_status: :busy,
-       notice: "A discovery scan is already queued or running."
-     )}
+    {:noreply, assign(socket, scan_status: :busy, notice: "A discovery scan is already queued or running.")}
   end
 
-  def handle_event("scan", _params, socket) do
-    case Worker.kickoff() do
-      {:ok, _job} ->
-        {:noreply,
-         assign(socket,
-           scan_busy: true,
-           scan_status: :queued,
-           notice: "Discovery scan queued. Suggestions will refresh when it completes."
-         )}
-
-      {:error, :duplicate_job} ->
-        {:noreply,
-         assign(socket,
-           scan_busy: true,
-           scan_status: :duplicate,
-           notice: "A discovery scan is already queued or running."
-         )}
-
-      {:error, _reason} ->
-        {:noreply,
-         assign(socket,
-           scan_busy: false,
-           scan_status: :error,
-           notice: "Discovery scan could not be queued."
-         )}
-    end
-  end
+  def handle_event("scan", _params, socket), do: queue_scan(socket)
 
   # Accepting only opens New Source. The suggestion leaves the list once the
   # source is saved, so closing the form keeps it available.
@@ -87,22 +73,32 @@ defmodule PinchflatWeb.DiscoveryLive do
   end
 
   def handle_event("dismiss", params, socket) do
-    update_suggestion(socket, params, &Discovery.dismiss_suggestion/1, "Suggestion dismissed.")
+    visible_count = length(socket.assigns.visible_suggestions)
+
+    {:noreply, socket} =
+      update_suggestion(socket, params, &Discovery.dismiss_suggestion/1, "Channel blocked from suggestions.")
+
+    if length(socket.assigns.visible_suggestions) < visible_count, do: queue_scan(socket), else: {:noreply, socket}
   end
 
   def handle_event("restore", params, socket) do
-    update_suggestion(socket, params, &Discovery.restore_suggestion/1, "Suggestion restored.")
+    update_suggestion(socket, params, &Discovery.restore_suggestion/1, "Channel unblocked.")
   end
 
   def handle_info(%Phoenix.Socket.Broadcast{topic: topic, event: event, payload: payload}, socket) do
     if topic == Discovery.completion_topic() and event == Discovery.completion_event() do
+      scan_status = completion_status(payload)
+      notice = completion_notice(payload, socket.assigns.scan_origin, socket.assigns.load_more_known_ids, scan_status)
+
       {:noreply,
        socket
        |> refresh_suggestions()
        |> assign(
          scan_busy: false,
-         scan_status: completion_status(payload),
-         notice: completion_notice(payload)
+         scan_origin: nil,
+         load_more_known_ids: nil,
+         scan_status: scan_status,
+         notice: notice
        )}
     else
       {:noreply, socket}
@@ -315,13 +311,26 @@ defmodule PinchflatWeb.DiscoveryLive do
                 phx-click="dismiss"
                 phx-value-external_channel_id={suggestion_external_id(suggestion)}
                 data-action="dismiss"
-                aria-label={"Dismiss #{suggestion_name(suggestion)}"}
+                aria-label={"Block #{suggestion_name(suggestion)}"}
               >
-                Dismiss
+                Block
               </.button>
             </div>
           </article>
         </div>
+
+        <.button
+          :if={@visible_suggestions != []}
+          id="discovery-load-more"
+          type="button"
+          variant="secondary"
+          phx-click="load_more"
+          disabled={@scan_busy && !@more_suggestions}
+          class="mt-4"
+          aria-controls="discovery-suggestion-list"
+        >
+          Load more
+        </.button>
       </section>
 
       <section
@@ -332,14 +341,14 @@ defmodule PinchflatWeb.DiscoveryLive do
         <div class="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h3 id="discovery-dismissed-heading" class="text-lg font-semibold text-theme-on-surface">
-              Dismissed suggestions
+              Blocked channels
             </h3>
             <p class="mt-1 text-sm text-theme-on-surface-muted">
-              Restore a dismissed channel if you want to review it again.
+              Blocked channels stay out of Discovery until you unblock them.
             </p>
           </div>
           <span class="text-sm text-theme-on-surface-muted" data-dismissed-count={to_string(length(@dismissed_suggestions))}>
-            {length(@dismissed_suggestions)} dismissed
+            {length(@dismissed_suggestions)} blocked
           </span>
         </div>
 
@@ -349,7 +358,7 @@ defmodule PinchflatWeb.DiscoveryLive do
           class="theme-surface-accent mt-4 px-5 py-4 text-sm text-theme-on-surface-muted"
           role="status"
         >
-          No dismissed suggestions.
+          No blocked channels.
         </p>
 
         <ul :if={@dismissed_suggestions != []} id="discovery-dismissed-list" class="mt-4 space-y-3">
@@ -371,9 +380,9 @@ defmodule PinchflatWeb.DiscoveryLive do
               phx-click="restore"
               phx-value-external_channel_id={suggestion_external_id(suggestion)}
               data-action="restore"
-              aria-label={"Restore #{suggestion_name(suggestion)}"}
+              aria-label={"Unblock #{suggestion_name(suggestion)}"}
             >
-              Restore
+              Unblock
             </.button>
           </li>
         </ul>
@@ -382,12 +391,59 @@ defmodule PinchflatWeb.DiscoveryLive do
     """
   end
 
+  defp queue_scan(socket, origin \\ :scan)
+  defp queue_scan(%{assigns: %{scan_busy: true}} = socket, _origin), do: {:noreply, socket}
+
+  defp queue_scan(socket, origin) do
+    case Worker.kickoff(load_more: origin == :load_more) do
+      {:ok, _job} ->
+        {:noreply,
+         assign(socket,
+           scan_busy: true,
+           scan_status: :queued,
+           scan_origin: origin,
+           load_more_known_ids: known_ids_for_origin(origin),
+           notice: "Discovery scan queued. Suggestions will refresh when it completes."
+         )}
+
+      {:error, :duplicate_job} ->
+        {:noreply,
+         assign(socket,
+           scan_busy: true,
+           scan_status: :duplicate,
+           scan_origin: origin,
+           load_more_known_ids: known_ids_for_origin(origin),
+           notice: "A discovery scan is already queued or running."
+         )}
+
+      {:error, _reason} ->
+        {:noreply,
+         assign(socket,
+           scan_busy: false,
+           scan_status: :error,
+           scan_origin: nil,
+           load_more_known_ids: nil,
+           notice: "Discovery scan could not be queued."
+         )}
+    end
+  end
+
+  defp known_ids_for_origin(:load_more) do
+    [states: [:validated]]
+    |> Discovery.list_suggestions()
+    |> MapSet.new(& &1.id)
+  end
+
+  defp known_ids_for_origin(_origin), do: nil
+
   defp refresh_suggestions(socket) do
-    visible_suggestions = Discovery.sample_suggestions()
+    limit = socket.assigns.suggestion_limit
+    suggestions = Discovery.list_suggestions(states: [:validated], limit: limit + 1)
+    {visible_suggestions, remaining} = Enum.split(suggestions, limit)
 
     assign(socket,
       visible_suggestions: visible_suggestions,
-      suggestions: visible_suggestions,
+      more_suggestions: remaining != [],
       dismissed_suggestions: Discovery.list_dismissed_suggestions()
     )
   end
@@ -471,18 +527,36 @@ defmodule PinchflatWeb.DiscoveryLive do
   defp completion_status(%{"status" => "failed"}), do: :error
   defp completion_status(_payload), do: :completed
 
-  defp completion_notice(%{status: :disabled}),
+  defp completion_notice(_payload, _origin, _known_ids, :disabled),
     do: "Discovery is disabled in Settings. Manual scans remain available."
 
-  defp completion_notice(%{"status" => "disabled"}),
-    do: "Discovery is disabled in Settings. Manual scans remain available."
+  defp completion_notice(_payload, _origin, _known_ids, :error),
+    do: "Discovery scan failed. Try again when ready."
 
-  defp completion_notice(%{status: :failed}), do: "Discovery scan failed. Try again when ready."
-  defp completion_notice(%{"status" => "failed"}), do: "Discovery scan failed. Try again when ready."
-
-  defp completion_notice(%{inserted_count: inserted_count}) when is_integer(inserted_count) do
-    "Scan completed. #{inserted_count} new suggestion(s) added."
+  defp completion_notice(payload, :load_more, %MapSet{} = known_ids, :completed) do
+    if has_new_validated_suggestion?(known_ids) do
+      completion_notice(payload)
+    else
+      "No new channels found. Discovery reads your sources' descriptions and featured channels, so adding sources gives it more to work with."
+    end
   end
 
+  defp completion_notice(payload, _origin, _known_ids, _status), do: completion_notice(payload)
+
+  defp completion_notice(%{inserted_count: 0}),
+    do: "Scan completed. No eligible new suggestions were found."
+
+  defp completion_notice(%{inserted_count: 1}),
+    do: "Scan completed. 1 suggestion is available from this scan."
+
+  defp completion_notice(%{inserted_count: count}) when is_integer(count),
+    do: "Scan completed. #{count} suggestions are available from this scan."
+
   defp completion_notice(_payload), do: "Discovery scan completed. Suggestions refreshed."
+
+  defp has_new_validated_suggestion?(known_ids) do
+    [states: [:validated]]
+    |> Discovery.list_suggestions()
+    |> Enum.any?(fn suggestion -> not MapSet.member?(known_ids, suggestion.id) end)
+  end
 end

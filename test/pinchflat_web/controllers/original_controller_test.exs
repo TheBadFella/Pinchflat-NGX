@@ -5,9 +5,12 @@ defmodule PinchflatWeb.OriginalControllerTest do
   import Pinchflat.ProfilesFixtures
   import Pinchflat.SourcesFixtures
 
+  alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
   alias Pinchflat.MediaWatch.Observation
+  alias Pinchflat.MediaWatch.ReplacementIntent
+  alias Pinchflat.MediaWatch.RestoreOriginalWorker
   alias Pinchflat.Repo
 
   setup do
@@ -63,6 +66,185 @@ defmodule PinchflatWeb.OriginalControllerTest do
       response = get(conn, "/sources/#{item.source_id}/media/#{item.id}/original/files/media" <> query)
       assert response.status == 404
     end
+  end
+
+  test "confirmed restore runs the local job and replaces the current media and sidecars", %{
+    conn: conn,
+    item: item,
+    watch: watch
+  } do
+    before = approve_replaced_files(item, watch)
+    route = ~p"/sources/#{item.source_id}/media/#{item}/original/restore"
+    confirmation = conn |> get(route) |> html_response(200)
+    [_, token] = Regex.run(~r/name="confirmation" value="([^"]+)"/, confirmation)
+
+    assert conn |> recycle() |> post(route, %{"confirmation" => token}) |> redirected_to() ==
+             ~p"/sources/#{item.source_id}/media/#{item}"
+
+    assert_enqueued(worker: RestoreOriginalWorker, args: %{id: item.id})
+    assert %{success: 1, failure: 0} = Oban.drain_queue(queue: :media_fetching)
+    assert File.read!(item.media_filepath) == "first artifact"
+    assert File.read!(item.thumbnail_filepath) == before.thumbnail
+    assert {:ok, saved} = OriginalArchive.file(Repo.reload!(watch), "media")
+    assert File.read!(saved) == "first artifact"
+    assert Repo.reload!(item).media_size_bytes == byte_size("first artifact")
+    refute ReplacementIntent.pending?(watch.id)
+  end
+
+  test "restore rejects an expired confirmation generation before queuing", %{
+    conn: conn,
+    item: item,
+    watch: watch
+  } do
+    {:ok, token} = MediaWatch.original_restore_confirmation(watch)
+    {:ok, lease} = MediaWatch.claim_lease(item.id, "replace")
+    MediaWatch.finish_replacement(lease)
+
+    conn =
+      post(conn, ~p"/sources/#{item.source_id}/media/#{item}/original/restore", %{"confirmation" => token})
+
+    assert redirected_to(conn) == ~p"/sources/#{item.source_id}/media/#{item}"
+    refute_enqueued(worker: RestoreOriginalWorker)
+  end
+
+  test "restore preserves the current version when a second acquisition uses one of its sidecars", %{
+    conn: conn,
+    item: item,
+    watch: watch
+  } do
+    approve_replaced_files(item, watch)
+    other = media_item_fixture(%{thumbnail_filepath: item.thumbnail_filepath})
+    {:ok, token} = MediaWatch.original_restore_confirmation(watch)
+
+    assert conn
+           |> post(~p"/sources/#{item.source_id}/media/#{item}/original/restore", %{"confirmation" => token})
+           |> redirected_to() == ~p"/sources/#{item.source_id}/media/#{item}"
+
+    assert_enqueued(worker: RestoreOriginalWorker, args: %{id: item.id})
+    assert %{cancelled: 1} = Oban.drain_queue(queue: :media_fetching)
+    assert File.read!(item.media_filepath) == "current video"
+    assert File.read!(Repo.reload!(other).thumbnail_filepath) == "current thumbnail"
+    assert {:ok, saved} = OriginalArchive.file(Repo.reload!(watch), "media")
+    assert File.read!(saved) == "first artifact"
+    refute ReplacementIntent.pending?(watch.id)
+  end
+
+  test "a restore interrupted before publication leaves the current version intact", %{item: item, watch: watch} do
+    _before = approve_replaced_files(item, watch)
+    {:ok, token} = MediaWatch.original_restore_confirmation(Repo.reload!(watch))
+
+    assert {:error, _} =
+             MediaWatch.restore_original(item, token, before_swap: fn -> raise "simulated interruption" end)
+
+    assert File.read!(item.media_filepath) == "current video"
+    assert File.read!(item.thumbnail_filepath) == "current thumbnail"
+    assert Path.wildcard(item.media_filepath <> ".pinchflat-incoming-*") == []
+    refute ReplacementIntent.pending?(watch.id)
+  end
+
+  test "a failure after the first swap puts the previously active files back", %{item: item, watch: watch} do
+    _before = approve_replaced_files(item, watch)
+    {:ok, token} = MediaWatch.original_restore_confirmation(Repo.reload!(watch))
+
+    fail_on_thumbnail = fn ->
+      {:ok, intent} = ReplacementIntent.read(watch.id)
+      [first, second | _] = intent["incoming"]
+      assert first["destination"] == item.media_filepath
+      assert second["destination"] == item.thumbnail_filepath
+      File.mkdir!(second["backup"])
+
+      quarantine =
+        Path.join(DownloadStaging.replacement_directory(), "quarantine-#{watch.id}-#{intent["operation_id"]}")
+
+      on_exit(fn ->
+        File.rmdir(second["backup"])
+        File.rm_rf!(quarantine)
+      end)
+
+      send(self(), {:restore_quarantine, quarantine})
+    end
+
+    assert {:error, {:pre_image_backup_failed, _}} =
+             MediaWatch.restore_original(item, token, before_swap: fail_on_thumbnail)
+
+    assert_received {:restore_quarantine, quarantine}
+    assert [candidate] = File.ls!(quarantine)
+    assert File.read!(Path.join(quarantine, candidate)) == "first artifact"
+    assert File.read!(item.media_filepath) == "current video"
+    assert File.read!(item.thumbnail_filepath) == "current thumbnail"
+    assert {:ok, original} = OriginalArchive.file(Repo.reload!(watch), "media")
+    assert File.read!(original) == "first artifact"
+    assert Path.wildcard(item.media_filepath <> ".pinchflat-incoming-*") == []
+    refute ReplacementIntent.pending?(watch.id)
+  end
+
+  defp approve_replaced_files(item, watch) do
+    first_thumbnail = File.read!(item.thumbnail_filepath)
+    File.write!(item.media_filepath, "current video")
+    File.write!(item.thumbnail_filepath, "current thumbnail")
+    {:ok, %{entries: entries}} = OriginalArchive.archive_entries(Repo.preload(item, :metadata))
+
+    approved =
+      entries
+      |> Enum.with_index()
+      |> Map.new(fn {entry, index} ->
+        {:ok, %{sha256: sha256, size: size}} = ReplacementIntent.fingerprint(entry.source)
+
+        {Integer.to_string(index), %{"role" => entry.role, "path" => entry.source, "sha256" => sha256, "size" => size}}
+      end)
+
+    watch
+    |> Ecto.Changeset.change(approved_active_files: Map.put(approved, "first", watch.approved_active_files["first"]))
+    |> Repo.update!()
+
+    %{thumbnail: first_thumbnail}
+  end
+
+  test "compares actual playback files without changing either version", %{conn: conn, source: source} do
+    item = media_item_with_attachments(%{source_id: source.id, prevent_download: true, prevent_culling: true})
+    create_test_video(item.media_filepath, "160x90")
+    original_bytes = File.read!(item.media_filepath)
+    {:ok, watch} = Pinchflat.MediaWatchFixtures.enroll_approved_watch(item, Repo.preload(source, :media_profile))
+    {:ok, watch} = MediaWatch.archive_original(watch, Repo.preload(item, :metadata))
+    create_test_video(item.media_filepath, "320x180")
+    current_bytes = File.read!(item.media_filepath)
+
+    page = "/sources/#{item.source_id}/media/#{item.id}"
+    assert conn |> get(page) |> html_response(200) =~ "Compare versions"
+    html = conn |> get(page <> "?compare=1") |> html_response(200)
+    assert html =~ ~s(id="watch-comparison")
+    assert html =~ "320 × 180"
+    assert html =~ "160 × 90"
+    assert html =~ "10.0 fps"
+
+    assert File.read!(item.media_filepath) == current_bytes
+    assert {:ok, saved} = OriginalArchive.file(watch, "media")
+    assert File.read!(saved) == original_bytes
+
+    File.write!(saved, current_bytes)
+    html = conn |> get(page <> "?compare=1") |> html_response(200)
+    assert html =~ "Could not read the current file or verify and read the saved original"
+    refute html =~ "160 × 90"
+  end
+
+  defp create_test_video(path, dimensions) do
+    assert {_, 0} =
+             System.cmd("ffmpeg", [
+               "-v",
+               "error",
+               "-y",
+               "-f",
+               "lavfi",
+               "-i",
+               "testsrc2=size=#{dimensions}:rate=10",
+               "-t",
+               "0.2",
+               "-c:v",
+               "libx264",
+               "-f",
+               "mp4",
+               path
+             ])
   end
 
   test "coordinated archive and manifest edits cannot be listed, displayed or served", %{

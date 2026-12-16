@@ -8,12 +8,17 @@ defmodule PinchflatWeb.Sources.SourceController do
   alias Pinchflat.Repo
   alias Pinchflat.Media
   alias Pinchflat.Media.MediaItem
+  alias Pinchflat.Media.Relink
   alias Pinchflat.Sources
   alias Pinchflat.Sources.CustomPoster
+  alias Pinchflat.Sources.OutputTemplateSuggestions
+  alias Pinchflat.Sources.PlaylistMemberships
+  alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.Reconciliation
   alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.SourceImport
   alias Pinchflat.Sources.SourceActions
+  alias Pinchflat.Sources.SourceRemoval
   alias Pinchflat.Profiles
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Sources.SourceDeletionWorker
@@ -25,6 +30,35 @@ defmodule PinchflatWeb.Sources.SourceController do
 
   # Set by the view toggle on the sources page (see index_table_live.html.heex).
   @source_view_cookie "pinchflat_sources_view"
+
+  @member_actions [
+    :show,
+    :edit,
+    :update,
+    :delete,
+    :restore_automatic_downloads,
+    :set_automatic_downloads,
+    :start_all,
+    :pause_all,
+    :stop_all,
+    :apply_selection,
+    :force_download_pending,
+    :force_redownload,
+    :upgrade_resolution,
+    :force_index,
+    :force_metadata_refresh,
+    :sync_files_on_disk,
+    :relink,
+    :apply_relink,
+    :check_removed,
+    :archive_channel,
+    :activate_archived_channel,
+    :upload_poster,
+    :set_poster_url,
+    :remove_poster
+  ]
+
+  plug :require_active_source when action in @member_actions
 
   tags(["Sources"])
 
@@ -52,7 +86,6 @@ defmodule PinchflatWeb.Sources.SourceController do
         search_term = IndexTableLive.normalize_search_term(params["q"])
 
         conn
-        |> PinchflatWeb.Layouts.put_toast_flash()
         |> render(:index,
           source_type: source_type,
           initial_view_mode: initial_view_mode,
@@ -126,7 +159,10 @@ defmodule PinchflatWeb.Sources.SourceController do
     default_profile_id =
       Profiles.default_media_profile_id(profiles) || if(profile = List.first(profiles), do: profile.id, else: nil)
 
-    default_source = %Source{cookie_behaviour: default_cookie_behaviour(), media_profile_id: default_profile_id}
+    default_source = %Source{
+      cookie_behaviour: Settings.default_cookie_behaviour(),
+      media_profile_id: default_profile_id
+    }
 
     # This lets me preload the settings from another source for more efficient creation
     %Source{} =
@@ -143,7 +179,7 @@ defmodule PinchflatWeb.Sources.SourceController do
     prefill_attrs =
       params
       |> prefill_source_attrs()
-      |> Sources.enrich_new_source_attrs_from_url(cookie_behaviour: default_cookie_behaviour())
+      |> Sources.enrich_new_source_attrs_from_url(cookie_behaviour: Settings.default_cookie_behaviour())
 
     render(
       conn,
@@ -152,6 +188,7 @@ defmodule PinchflatWeb.Sources.SourceController do
         [
           media_profiles: profiles,
           available_folders: saved_source_folders(),
+          output_templates: OutputTemplateSuggestions.list(),
           current_path: ~p"/sources/new",
           layout: get_onboarding_layout(),
           # Most of these don't actually _need_ to be nullified at this point,
@@ -177,6 +214,29 @@ defmodule PinchflatWeb.Sources.SourceController do
     )
   end
 
+  def new_archived(conn, _params) do
+    profiles = media_profiles()
+    profile_id = Profiles.default_media_profile_id(profiles) || if(profile = List.first(profiles), do: profile.id)
+    changeset = Source.archived_channel_changeset(%{media_profile_id: profile_id})
+    render(conn, :new_archived, changeset: changeset, media_profiles: profiles)
+  end
+
+  def create_archived(conn, %{"source" => attrs}) when is_map(attrs) do
+    case Sources.create_archived_channel(attrs) do
+      {:ok, source} ->
+        conn
+        |> put_flash(:info, "Archived channel created. Choose a folder to import its downloads.")
+        |> redirect(to: ~p"/sources/#{source}/import_downloads")
+
+      {:error, changeset} ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> render(:new_archived, changeset: changeset, media_profiles: media_profiles())
+    end
+  end
+
+  def create_archived(conn, _params), do: create_archived(conn, %{"source" => %{}})
+
   operation(:create,
     operation_id: "Sources.SourceController.create",
     summary: "Create source",
@@ -188,7 +248,7 @@ defmodule PinchflatWeb.Sources.SourceController do
     ]
   )
 
-  def create(conn, %{"source" => source_params} = params) do
+  def create(conn, %{"source" => source_params} = params) when is_map(source_params) do
     format = get_format(conn)
     source_params = normalize_sponsorblock_source_params(source_params, format)
     params = Map.put(params, "source", source_params)
@@ -219,6 +279,8 @@ defmodule PinchflatWeb.Sources.SourceController do
     end
   end
 
+  def create(conn, params), do: create(conn, Map.put(params, "source", %{}))
+
   operation(:show,
     operation_id: "Sources.SourceController.show",
     summary: "Get source",
@@ -233,7 +295,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   )
 
   def show(conn, %{"id" => id}) do
-    source = Sources.get_source!(id) |> Sources.preload_api_assocs()
+    source = active_source(conn, id) |> Sources.preload_api_assocs()
     active_tab = tab_param(conn.params, allowed_tabs_for(source), "videos")
 
     selection_media_items =
@@ -271,7 +333,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def edit(conn, %{"id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     changeset = Sources.change_source(source)
     profiles = media_profiles()
     options = source_options_edit(source, profiles)
@@ -285,6 +347,7 @@ defmodule PinchflatWeb.Sources.SourceController do
           changeset: changeset,
           media_profiles: profiles,
           available_folders: saved_source_folders(),
+          output_templates: OutputTemplateSuggestions.list(),
           cutoff_downloaded_items: cutoff_downloaded_items(source),
           current_path: ~p"/sources/#{source}/edit"
         ],
@@ -309,7 +372,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   )
 
   def update(conn, %{"id" => id, "source" => source_params} = params) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     if should_confirm_directory_move?(conn, params, source, source_params) do
       render_directory_move_confirmation(conn, source, source_params)
@@ -362,33 +425,40 @@ defmodule PinchflatWeb.Sources.SourceController do
   @title_filter_test_limit 50
 
   @doc """
-  Tests a title filter regex against pasted sample titles and, for a saved
-  source, its most recent indexed titles.
+  Tests the title and description filters against pasted samples and, for a
+  saved source, its most recent indexed media.
 
-  Returns JSON %{samples: [...], indexed: [...]} or a 422 with %{error: binary()}
+  Returns JSON %{samples: [...], videos: [...], indexed: [...]} or a 422 with %{error: binary()}
   """
+  def channel_playlists(conn, params) do
+    url = params["url"]
+
+    with true <- Source.supported_youtube_url?(url) and not Source.youtube_video_url?(url),
+         {:ok, %URI{path: path}} when is_binary(path) <- URI.new(url),
+         false <- String.trim_trailing(path, "/") in ["/playlist", "/watch"],
+         use_cookies <- params["cookies"] in ["all_operations", "when_needed"],
+         options <- [use_cookies: use_cookies, source_type: :channel],
+         {:ok, %{detected_type: :channel, channel_id: channel_id}} when is_binary(channel_id) <-
+           MediaCollection.get_source_details(url, [], options),
+         true <- Regex.match?(~r/\AUC[A-Za-z0-9_-]+\z/, channel_id),
+         {:ok, playlists} <- PlaylistMemberships.list_channel_playlists(channel_id, use_cookies: use_cookies) do
+      json(conn, %{playlists: playlists})
+    else
+      _ ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "Could not list playlists. Check the YouTube channel URL and its cookie settings."})
+    end
+  end
+
   def test_title_filter(conn, params) do
-    regex = params |> Map.get("regex", "") |> to_string() |> String.trim()
+    settings = text_filter_test_settings(params)
 
-    samples =
-      params
-      |> Map.get("titles", "")
-      |> to_string()
-      |> String.split(["\r\n", "\n"], trim: true)
-      |> Enum.map(&String.trim/1)
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.take(@title_filter_test_limit)
-
-    indexed =
-      case Integer.parse(to_string(params["source_id"])) do
-        {source_id, ""} -> Sources.recent_media_titles(source_id, @title_filter_test_limit)
-        _ -> []
-      end
-
-    with false <- regex == "",
-         {:ok, sample_results} <- Sources.test_title_filter(regex, samples),
-         {:ok, indexed_results} <- Sources.test_title_filter(regex, indexed) do
-      json(conn, %{samples: sample_results, indexed: indexed_results})
+    with false <- is_nil(settings.title_filter_regex) and is_nil(settings.description_filter_regex),
+         {:ok, samples} <- test_filter_samples(settings.title_filter_regex, params["titles"]),
+         {:ok, videos} <- test_sample_video(settings, params["video_title"], params["video_description"]),
+         {:ok, indexed} <- test_indexed_media(settings, params["source_id"]) do
+      json(conn, %{samples: samples, videos: videos, indexed: indexed})
     else
       true ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: "Enter a regex to test."})
@@ -436,12 +506,12 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def upload_poster(conn, %{"source_id" => id, "poster" => %{"file" => %Plug.Upload{} = upload}}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     finish_poster_action(conn, source, CustomPoster.set_from_upload(source, upload))
   end
 
   def upload_poster(conn, %{"source_id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     conn
     |> put_flash(:error, "Please choose a valid poster file.")
@@ -449,12 +519,12 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def set_poster_url(conn, %{"source_id" => id, "poster" => %{"url" => url}}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     finish_poster_action(conn, source, CustomPoster.set_from_url(source, url))
   end
 
   def set_poster_url(conn, %{"source_id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     conn
     |> put_flash(:error, "Please enter a public HTTP(S) poster URL.")
@@ -462,7 +532,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def remove_poster(conn, %{"source_id" => id}) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
     finish_poster_action(conn, source, CustomPoster.remove(source), :removed)
   end
 
@@ -495,7 +565,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   def delete(conn, %{"id" => id} = params) do
     # This awkward comparison converts the string to a boolean
     delete_files = Map.get(params, "delete_files", "") == "true"
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     if Pinchflat.MediaWatch.deletion_blocked?(source) do
       message =
@@ -643,7 +713,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   defp switch_downloads(conn, params, id, action, done_message, idle_message) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     {kind, message} =
       case SourceActions.switch(action, source) do
@@ -663,7 +733,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   items when the source is enabled. Existing files are kept either way.
   """
   def set_automatic_downloads(conn, %{"source_id" => id, "enabled" => enabled} = params) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     {result, message} =
       if enabled == "true",
@@ -684,7 +754,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   end
 
   def restore_automatic_downloads(conn, %{"source_id" => id} = params) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     case Sources.restore_automatic_downloads(source) do
       {:ok, source} ->
@@ -719,6 +789,16 @@ defmodule PinchflatWeb.Sources.SourceController do
     )
   end
 
+  def upgrade_resolution(conn, %{"source_id" => id} = params) do
+    wrap_forced_action(
+      conn,
+      params,
+      id,
+      "Checking downloaded videos for a closer match to your preferred resolution and codecs.",
+      &SourceActions.kickoff(:upgrade_resolution, &1)
+    )
+  end
+
   def force_index(conn, %{"source_id" => id} = params) do
     wrap_forced_action(
       conn,
@@ -739,6 +819,62 @@ defmodule PinchflatWeb.Sources.SourceController do
     )
   end
 
+  def archive_channel(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    case Sources.archive_channel(source) do
+      {:ok, archived} ->
+        conn
+        |> put_flash(:info, "Channel archived. Its downloads are available offline.")
+        |> redirect(to: ~p"/sources/#{archived}")
+
+      {:error, reason} when reason in [:queues_not_paused, :source_jobs_running] ->
+        conn
+        |> put_flash(:error, "Wait for background work to finish, then archive this channel again.")
+        |> redirect(to: ~p"/sources/#{source}")
+
+      _error ->
+        conn
+        |> put_flash(:error, "This channel could not be archived.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
+  end
+
+  def activate_archived_channel(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    case Sources.activate_archived_channel(source) do
+      {:ok, active} ->
+        conn
+        |> put_flash(:info, "Channel activated. Automatic downloads are off until you enable them.")
+        |> redirect(to: ~p"/sources/#{active}")
+
+      _error ->
+        conn
+        |> put_flash(:error, "Could not verify this channel on YouTube. It remains archived.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
+  end
+
+  def check_removed(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    case SourceRemoval.check_again(source) do
+      {:ok, source} ->
+        conn
+        |> put_flash(
+          :info,
+          "Checking #{source.custom_name} again. If YouTube still reports it removed, it will be turned off again."
+        )
+        |> redirect(to: ~p"/sources/#{source}")
+
+      {:error, _changeset} ->
+        conn
+        |> put_flash(:error, "Could not turn #{source.custom_name} back on. Open Edit Source to see why.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
+  end
+
   def sync_files_on_disk(conn, %{"source_id" => id} = params) do
     wrap_forced_action(
       conn,
@@ -747,6 +883,57 @@ defmodule PinchflatWeb.Sources.SourceController do
       "File sync enqueued.",
       &SourceActions.kickoff(:sync_files, &1)
     )
+  end
+
+  def relink(conn, %{"source_id" => id}) do
+    source = active_source(conn, id)
+
+    {entries, error} =
+      case Relink.plan(source) do
+        {:ok, entries} -> {entries, nil}
+        {:error, :too_many_files} -> {[], "The media directory has too many files to search. Nothing was changed."}
+      end
+
+    by_status = Enum.group_by(entries, & &1.status)
+
+    render(conn, :relink,
+      page_title: "Relink Moved Files",
+      source: source,
+      error: error,
+      matched: Map.get(by_status, :matched, []),
+      ambiguous: Map.get(by_status, :ambiguous, []),
+      not_found: Map.get(by_status, :not_found, [])
+    )
+  end
+
+  def apply_relink(conn, %{"source_id" => id} = params) do
+    source = active_source(conn, id)
+
+    ids =
+      params
+      |> Map.get("media_item_ids", [])
+      |> List.wrap()
+      |> Enum.flat_map(fn value ->
+        case Integer.parse(to_string(value)) do
+          {id, ""} -> [id]
+          _ -> []
+        end
+      end)
+
+    case Relink.apply(source, ids) do
+      {:ok, count} ->
+        conn
+        |> put_flash(
+          :info,
+          "Updated the recorded paths of #{count} #{if count == 1, do: "item", else: "items"}. No files were moved."
+        )
+        |> redirect(to: ~p"/sources/#{source}/relink")
+
+      {:error, :too_many_files} ->
+        conn
+        |> put_flash(:error, "The media directory has too many files to search. Nothing was changed.")
+        |> redirect(to: ~p"/sources/#{source}")
+    end
   end
 
   operation(:apply_selection,
@@ -766,7 +953,7 @@ defmodule PinchflatWeb.Sources.SourceController do
   )
 
   def apply_selection(conn, %{"source_id" => id} = params) do
-    source = Sources.get_source!(id)
+    source = active_source(conn, id)
 
     selected_media_ids =
       merge_selected_media_ids(
@@ -895,6 +1082,7 @@ defmodule PinchflatWeb.Sources.SourceController do
               changeset: changeset,
               media_profiles: profiles,
               available_folders: saved_source_folders(),
+              output_templates: OutputTemplateSuggestions.list(),
               current_path: ~p"/sources/new",
               layout: get_onboarding_layout(),
               new_source: true,
@@ -926,6 +1114,7 @@ defmodule PinchflatWeb.Sources.SourceController do
               changeset: %{changeset | action: :update},
               media_profiles: profiles,
               available_folders: saved_source_folders(),
+              output_templates: OutputTemplateSuggestions.list(),
               cutoff_downloaded_items: cutoff_downloaded_items(source),
               current_path: ~p"/sources/#{source}/edit"
             ],
@@ -1033,7 +1222,7 @@ defmodule PinchflatWeb.Sources.SourceController do
 
   # From the sources list (a `return_to`), the message names the source and the list is reloaded.
   defp wrap_forced_action(conn, params, source_id, message, fun) do
-    source = Sources.get_source!(source_id)
+    source = active_source(conn, source_id)
     feedback = PinchflatWeb.Helpers.JobActionHelpers.feedback(fun.(source), message)
 
     case params["return_to"] do
@@ -1120,10 +1309,6 @@ defmodule PinchflatWeb.Sources.SourceController do
     |> where([mp], is_nil(mp.marked_for_deletion_at))
     |> order_by(asc: :name)
     |> Repo.all()
-  end
-
-  defp default_cookie_behaviour do
-    String.to_existing_atom(Settings.get!(:default_cookie_behaviour))
   end
 
   defp get_onboarding_layout do
@@ -1353,6 +1538,57 @@ defmodule PinchflatWeb.Sources.SourceController do
     |> Repo.all()
   end
 
+  defp text_filter_test_settings(params) do
+    %{
+      title_filter_regex: blank_to_nil(params["regex"]),
+      description_filter_regex: blank_to_nil(params["description_regex"]),
+      text_filter_operator: if(params["operator"] == "and", do: "and", else: "or")
+    }
+  end
+
+  defp blank_to_nil(value) do
+    case value |> to_string() |> String.trim() do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp test_filter_samples(nil, _samples), do: {:ok, []}
+
+  defp test_filter_samples(regex, samples) do
+    samples =
+      samples
+      |> to_string()
+      |> String.split(["\r\n", "\n"], trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.take(@title_filter_test_limit)
+
+    Sources.test_title_filter(regex, samples)
+  end
+
+  defp test_sample_video(settings, title, description) do
+    title = title |> to_string() |> String.trim()
+    description = description |> to_string() |> String.trim()
+
+    if title == "" and description == "" do
+      {:ok, []}
+    else
+      label = if title == "", do: description |> String.split(["\r\n", "\n"]) |> hd(), else: title
+
+      with {:ok, match} <- Sources.test_text_filter_sample(settings, title, blank_to_nil(description)) do
+        {:ok, [%{title: label, match: match}]}
+      end
+    end
+  end
+
+  defp test_indexed_media(settings, source_id) do
+    case Integer.parse(to_string(source_id)) do
+      {source_id, ""} -> Sources.test_text_filters(source_id, settings, @title_filter_test_limit)
+      _ -> {:ok, []}
+    end
+  end
+
   defp saved_title_filter_response({:ok, saved_title_filter}, conn) do
     json(conn, %{filter: saved_title_filter_json(saved_title_filter), filters: saved_title_filters_json()})
   end
@@ -1373,6 +1609,28 @@ defmodule PinchflatWeb.Sources.SourceController do
 
   defp saved_title_filter_json(saved_title_filter) do
     Map.take(saved_title_filter, [:id, :name, :regex])
+  end
+
+  defp require_active_source(conn, _opts) do
+    id = conn.params["id"] || conn.params["source_id"]
+    source = Sources.get_source!(id)
+
+    if is_nil(source.marked_for_deletion_at) do
+      assign(conn, :active_source, source)
+    else
+      if get_format(conn) == "json" do
+        raise Ecto.NoResultsError, queryable: Source
+      else
+        conn
+        |> put_flash(:info, "This source is being deleted.")
+        |> redirect(to: SourceHTML.source_list_path(conn.params["return_to"]))
+        |> halt()
+      end
+    end
+  end
+
+  defp active_source(conn, id) do
+    conn.assigns[:active_source] || Sources.get_source!(id)
   end
 
   defp saved_title_filter_error(changeset) do

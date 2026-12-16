@@ -65,7 +65,9 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert html =~ ~s|x-data="settingsNav()"|
       assert html =~ ~s(id="setting-search")
       refute html =~ ~s(aria-label="Settings in )
-      assert html =~ ~r/class="theme-surface-raised sticky bottom-0[^"]*">\s*<button[^>]*>\s*Save Media profile/
+      # Save sits under the section rail on lg and in a bar fixed to the card's bottom below lg.
+      assert html =~ ~r/lg:border-t[^"]*lg:pt-4">\s*<button[^>]*>\s*Save media profile/
+      assert html =~ ~r/data-save-bar[^>]*lg:hidden[^>]*>.*?Save media profile/s
       assert html =~ "lg:bg-theme-surface-2"
 
       separated =
@@ -183,6 +185,40 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert Repo.reload!(media_profile).ignore_youtube_super_resolution
     end
 
+    test "saves accurate SponsorBlock cuts for MP4 video profiles", %{conn: conn, media_profile: media_profile} do
+      refute media_profile.sponsorblock_accurate_cuts
+      attrs = Map.put(@update_attrs, :sponsorblock_accurate_cuts, "true")
+
+      saved = put(conn, ~p"/media_profiles/#{media_profile}", media_profile: attrs)
+      assert redirected_to(saved) == ~p"/media_profiles/#{media_profile}"
+      assert Repo.reload!(media_profile).sponsorblock_accurate_cuts
+
+      rejected =
+        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: Map.put(attrs, :preferred_resolution, "audio"))
+
+      assert html_response(rejected, 200) =~ "requires an MP4 video profile"
+      assert Repo.reload!(media_profile).preferred_resolution == media_profile.preferred_resolution
+    end
+
+    test "persists and clears profile codec preferences", %{conn: conn, media_profile: media_profile} do
+      put(conn, ~p"/media_profiles/#{media_profile}",
+        media_profile: Map.merge(@update_attrs, %{video_codec_preference: "vp9,avc", audio_codec_preference: "opus"})
+      )
+
+      media_profile = Repo.reload!(media_profile)
+      assert {media_profile.video_codec_preference, media_profile.audio_codec_preference} == {"vp9,avc", "opus"}
+
+      conn = get(conn, ~p"/media_profiles/#{media_profile}/edit")
+      assert html_response(conn, 200) =~ "Set codec preferences for this profile"
+
+      put(conn, ~p"/media_profiles/#{media_profile}",
+        media_profile: Map.merge(@update_attrs, %{video_codec_preference: "", audio_codec_preference: ""})
+      )
+
+      media_profile = Repo.reload!(media_profile)
+      assert {media_profile.video_codec_preference, media_profile.audio_codec_preference} == {nil, nil}
+    end
+
     test "renders errors when data is invalid", %{conn: conn, media_profile: media_profile} do
       conn = put(conn, ~p"/media_profiles/#{media_profile}", media_profile: @invalid_attrs)
       assert html_response(conn, 200) =~ "Editing \"#{media_profile.name}\""
@@ -247,7 +283,15 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       assert redirected_to(conn) == ~p"/media_profiles"
       assert Profiles.default_media_profile_id() == second.id
 
+      assert Phoenix.Flash.get(conn.assigns.flash, :default_profile_saved)
+      refute Phoenix.Flash.get(conn.assigns.flash, :info)
+
       html = conn |> recycle() |> get(~p"/media_profiles") |> html_response(200)
+      assert html =~ ~s(id="default-profile-saved-toast")
+      assert html =~ "is now the default media profile."
+      {first_position, _} = :binary.match(html, ~s(href="/media_profiles/#{first.id}"))
+      {second_position, _} = :binary.match(html, ~s(href="/media_profiles/#{second.id}"))
+      assert first_position < second_position
       assert html =~ "Default"
       assert html =~ ~s(/media_profiles/#{first.id}/set_default)
       refute html =~ ~s(/media_profiles/#{second.id}/set_default)
@@ -299,6 +343,40 @@ defmodule PinchflatWeb.MediaProfileControllerTest do
       after
         Repo.update_all(Pinchflat.Settings.Setting, set: [plex_enabled: false])
       end
+    end
+  end
+
+  describe "quality check delay" do
+    setup [:create_media_profile]
+
+    test "edit page renders both help texts and search keywords", %{conn: conn, media_profile: media_profile} do
+      html = conn |> get(~p"/media_profiles/#{media_profile}/edit") |> html_response(200)
+
+      assert html =~ "Check for a better version after (minutes)"
+      assert html =~ ~s(name="media_profile[quality_check_delay_minutes]")
+      assert html =~ ~s(max="2880")
+      assert html =~ ~s(data-setting-keywords="quality upgrade better version 4k processing")
+      assert html =~ "Use it to refresh SponsorBlock segments."
+      assert html =~ "Checks run every 10 minutes. 30 to 60 minutes covers most videos"
+      assert html =~ "Only videos downloaded within two days of publication are checked"
+    end
+
+    test "saves and clears quality_check_delay_minutes", %{conn: conn, media_profile: media_profile} do
+      conn =
+        put(conn, ~p"/media_profiles/#{media_profile}", media_profile: %{quality_check_delay_minutes: "40"})
+
+      assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
+      assert Profiles.get_media_profile!(media_profile.id).quality_check_delay_minutes == 40
+
+      conn =
+        conn
+        |> recycle()
+        |> put(~p"/media_profiles/#{media_profile}",
+          media_profile: %{quality_check_delay_minutes: ""}
+        )
+
+      assert redirected_to(conn) == ~p"/media_profiles/#{media_profile}"
+      assert is_nil(Profiles.get_media_profile!(media_profile.id).quality_check_delay_minutes)
     end
   end
 

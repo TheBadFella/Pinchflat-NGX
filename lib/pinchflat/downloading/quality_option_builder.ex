@@ -28,13 +28,26 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
   def app_plugin_dir, do: Application.get_env(:pinchflat, :yt_dlp_app_plugin_dir, @app_plugin_dir)
 
   @doc """
-  Returns true when the current settings require the ordered-codec plugin.
+  Returns the {video, audio} codec preferences for a media profile. A profile
+  that sets its own list overrides the global setting for that stream.
   """
-  def ordered_codecs_enabled? do
-    CodecPreferences.plugin_required?(
-      Settings.get!(:video_codec_preference),
-      Settings.get!(:audio_codec_preference)
-    )
+  def codec_preferences(media_profile \\ nil) do
+    {
+      profile_value(media_profile, :video_codec_preference) || Settings.get!(:video_codec_preference),
+      profile_value(media_profile, :audio_codec_preference) || Settings.get!(:audio_codec_preference)
+    }
+  end
+
+  defp profile_value(%MediaProfile{} = profile, field), do: Map.get(profile, field)
+  defp profile_value(_profile, _field), do: nil
+
+  @doc """
+  Returns true when the preferences in effect for the profile (or the global
+  settings without one) require the ordered-codec plugin.
+  """
+  def ordered_codecs_enabled?(media_profile \\ nil) do
+    {video, audio} = codec_preferences(media_profile)
+    CodecPreferences.plugin_required?(video, audio)
   end
 
   @doc """
@@ -44,15 +57,15 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
   Runs before a download so a missing plugin fails loudly with an actionable
   message instead of yt-dlp's raw KeyError traceback.
   """
-  def preflight do
-    if ordered_codecs_enabled?() do
+  def preflight(media_profile \\ nil) do
+    if ordered_codecs_enabled?(media_profile) do
       if plugin_available?() do
         :ok
       else
         {:error,
          "Ordered codec preferences are enabled but the bundled codec-order plugin is missing at " <>
            "#{app_plugin_dir()}. Rebuild or reinstall Pinchflat-ngx, or clear the ordered codec " <>
-           "preferences in Settings to fall back to a single codec."}
+           "preferences in Settings or the media profile to fall back to a single codec."}
       end
     else
       :ok
@@ -85,7 +98,7 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
   def build(media_profile, opts \\ [])
 
   def build(%MediaProfile{preferred_resolution: :audio, media_container: container} = media_profile, _opts) do
-    audio_pref = Settings.get!(:audio_codec_preference)
+    {_video_pref, audio_pref} = codec_preferences(media_profile)
 
     [
       :extract_audio,
@@ -97,8 +110,7 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
   end
 
   def build(%MediaProfile{preferred_resolution: resolution_atom, media_container: container} = media_profile, _opts) do
-    video_pref = Settings.get!(:video_codec_preference)
-    audio_pref = Settings.get!(:audio_codec_preference)
+    {video_pref, audio_pref} = codec_preferences(media_profile)
     {resolution_string, _} = resolution_atom |> Atom.to_string() |> Integer.parse()
 
     [

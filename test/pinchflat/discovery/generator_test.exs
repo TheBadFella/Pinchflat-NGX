@@ -30,7 +30,14 @@ defmodule Pinchflat.Discovery.GeneratorTest do
       File.mkdir_p!(Path.dirname(metadata_path))
 
       File.open!(metadata_path, [:write, :compressed, :binary], fn device ->
-        :ok = IO.binwrite(device, Phoenix.json_library().encode!(%{"description" => "See @metadata_channel"}))
+        :ok =
+          IO.binwrite(
+            device,
+            Phoenix.json_library().encode!(%{
+              "description" => "See @metadata_channel",
+              "entries" => [%{"uploader" => "@advertiser"}]
+            })
+          )
       end)
 
       on_exit(fn -> File.rm(metadata_path) end)
@@ -43,7 +50,7 @@ defmodule Pinchflat.Discovery.GeneratorTest do
         metadata_filepath: metadata_path
       }
 
-      assert {:ok, candidates} = MentionGenerator.generate(sources: [source], max_sources: 1, max_candidates: 2)
+      assert {:ok, candidates} = MentionGenerator.generate(sources: [source], max_sources: 1, max_candidates: 3)
       assert Enum.map(candidates, & &1.reference.key) == ["handle:description_channel", "handle:metadata_channel"]
       refute Enum.any?(candidates, &String.contains?(inspect(&1), "See"))
     end
@@ -56,6 +63,19 @@ defmodule Pinchflat.Discovery.GeneratorTest do
 
       assert {:ok, candidates} = MentionGenerator.generate(sources: sources, max_sources: 2, max_candidates: 1)
       assert length(candidates) == 1
+    end
+
+    test "orders database sources randomly instead of ascending by ID" do
+      {sql, params} = Pinchflat.Repo.to_sql(:all, MentionGenerator.sources_query(1))
+
+      assert sql =~ ~r/ORDER BY RANDOM\(\)/i
+      refute sql =~ ~r/ORDER BY .*"id"/i
+      assert params == [1]
+
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @first_channel"})
+      Pinchflat.SourcesFixtures.source_fixture(%{description: "See @second_channel"})
+
+      assert {:ok, [_candidate]} = MentionGenerator.generate(max_sources: 1)
     end
   end
 
@@ -77,6 +97,46 @@ defmodule Pinchflat.Discovery.GeneratorTest do
       assert [%{source_id: 1, reason: :runner_failed}] = result.errors
     end
 
+    test "scans channel sources and the owner channels of playlist sources once each" do
+      playlist_owner = "UC" <> String.duplicate("c", 22)
+
+      Pinchflat.SourcesFixtures.source_fixture(%{collection_type: :channel, collection_id: @channel_id})
+
+      for suffix <- ["p", "q"] do
+        Pinchflat.SourcesFixtures.source_fixture(%{
+          collection_type: :playlist,
+          collection_id: "PL" <> String.duplicate(suffix, 32),
+          owner_channel_id: playlist_owner
+        })
+      end
+
+      Pinchflat.SourcesFixtures.source_fixture(%{
+        collection_type: :playlist,
+        collection_id: "PL" <> String.duplicate("r", 32),
+        owner_channel_id: nil
+      })
+
+      test_pid = self()
+
+      fetch_fun = fn source, _opts ->
+        send(test_pid, {:fetched, FeaturedGenerator.featured_url(source)})
+        []
+      end
+
+      FeaturedGenerator.generate_with_errors(fetch_fun: fetch_fun, max_sources: 10)
+
+      fetched =
+        for _ <- 1..2 do
+          assert_receive {:fetched, url}
+          url
+        end
+
+      refute_receive {:fetched, _url}
+
+      expected = Enum.map([@channel_id, playlist_owner], &(Normalizer.channel_url(&1) <> "/featured"))
+      assert Enum.sort(fetched) == Enum.sort(expected)
+    end
+
     test "uses the configured runner without cookies and parses bounded output" do
       source = %{
         id: 1,
@@ -93,6 +153,9 @@ defmodule Pinchflat.Discovery.GeneratorTest do
 
         {:ok,
          Phoenix.json_library().encode!(%{
+           "_type" => "playlist",
+           "id" => @channel_id,
+           "channel_id" => @channel_id,
            "entries" => [%{"id" => @other_channel_id, "title" => "Featured channel"}]
          })}
       end)

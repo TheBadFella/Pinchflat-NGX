@@ -138,6 +138,22 @@ defmodule Pinchflat.Downloading.QualityOptionBuilderTest do
       assert {:format_sort, "res:1080,+codec:av1:m4a"} in res
     end
 
+    test "uses the profile's codec preferences instead of the global ones", %{media_profile: media_profile} do
+      Settings.set(video_codec_preference: "avc")
+      Settings.set(audio_codec_preference: "m4a")
+
+      {:ok, media_profile} =
+        Profiles.update_media_profile(media_profile, %{
+          preferred_resolution: :"1080p",
+          video_codec_preference: "av01",
+          audio_codec_preference: ""
+        })
+
+      assert media_profile.video_codec_preference == "av1"
+      assert media_profile.audio_codec_preference == nil
+      assert {:format_sort, "res:1080,+codec:av1:m4a"} in QualityOptionBuilder.build(media_profile)
+    end
+
     test "includes custom remux target for videos if specified", %{media_profile: media_profile} do
       {:ok, media_profile} = Profiles.update_media_profile(media_profile, %{media_container: "mkv"})
 
@@ -363,6 +379,20 @@ defmodule Pinchflat.Downloading.QualityOptionBuilderTest do
       assert message =~ "codec-order plugin is missing"
       assert message =~ missing
       assert message =~ "clear the ordered codec preferences"
+    end
+
+    test "checks the plugin when only the media profile orders codecs" do
+      missing = Path.join(System.tmp_dir!(), "missing-app-plugins-#{System.unique_integer([:positive])}")
+      Application.put_env(:pinchflat, :yt_dlp_app_plugin_dir, missing)
+      on_exit(fn -> Application.delete_env(:pinchflat, :yt_dlp_app_plugin_dir) end)
+
+      Settings.set(video_codec_preference: "avc")
+      Settings.set(audio_codec_preference: "m4a")
+      media_profile = media_profile_fixture(%{video_codec_preference: "vp9,avc"})
+
+      assert :ok = QualityOptionBuilder.preflight()
+      assert {:error, message} = QualityOptionBuilder.preflight(media_profile)
+      assert message =~ "codec-order plugin is missing"
     end
 
     test "fails when the directory exists but exposes no plugin" do

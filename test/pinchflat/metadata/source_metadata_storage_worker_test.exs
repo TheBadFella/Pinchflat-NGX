@@ -762,6 +762,324 @@ defmodule Pinchflat.Metadata.SourceMetadataStorageWorkerTest do
       source = source_fixture(%{series_directory: nil, cookie_behaviour: :disabled})
       perform_job(SourceMetadataStorageWorker, %{id: source.id})
     end
+
+    test "stores real channel ID series_directory with reporter template when playlist_channel_id is returned" do
+      template =
+        "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ upload_yyyy_mm_dd }} - {{ title }} [{{ id }}].{{ ext }}"
+
+      profile = media_profile_fixture(%{output_path_template: template})
+
+      source =
+        source_fixture(%{
+          series_directory: nil,
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UC411",
+          owner_channel_id: "UC411"
+        })
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_source_details, opts, _ot, _addl ->
+          output = Keyword.fetch!(opts, :output)
+          assert output =~ "%(channel,playlist_channel)S"
+          assert output =~ "%(channel_id,playlist_channel_id)S"
+
+          filename =
+            Path.join([
+              Application.get_env(:pinchflat, :media_directory),
+              "youtube",
+              "Channel Name [UC411]",
+              "Season 2024",
+              "2024-01-01 - First Video [vid1].mp4"
+            ])
+
+          {:ok,
+           Jason.encode!(%{
+             playlist_channel: "Channel Name",
+             playlist_channel_id: "UC411",
+             playlist_id: "UC411",
+             playlist_title: "Channel Name - Videos",
+             filename: filename
+           })}
+
+        _url, :get_source_metadata, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{"channel" => "Channel Name", "channel_id" => "UC411"})}
+      end)
+
+      assert :ok = perform_job(SourceMetadataStorageWorker, %{id: source.id})
+      reloaded = Repo.reload!(source)
+
+      assert reloaded.series_directory ==
+               Path.join([Application.get_env(:pinchflat, :media_directory), "youtube", "Channel Name [UC411]"])
+    end
+
+    test "falls back to downloaded item prediction when source details still render NA" do
+      template =
+        "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ upload_yyyy_mm_dd }} - {{ title }} [{{ id }}].{{ ext }}"
+
+      profile = media_profile_fixture(%{output_path_template: template})
+
+      source =
+        source_fixture(%{
+          series_directory: nil,
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UC411",
+          owner_channel_id: "UC411"
+        })
+
+      media_item =
+        Pinchflat.MediaFixtures.media_item_fixture(%{
+          source_id: source.id,
+          media_id: "vid411",
+          title: "First Video",
+          media_filepath:
+            Path.join([
+              Application.get_env(:pinchflat, :media_directory),
+              "youtube",
+              "Channel Name [UC411]",
+              "Season 2024",
+              "2024-01-01 - First Video [vid411].mp4"
+            ])
+        })
+
+      metadata_filepath =
+        MetadataFileHelpers.compress_and_store_metadata_for(media_item, %{
+          "id" => "vid411",
+          "title" => "First Video",
+          "channel" => "Channel Name",
+          "channel_id" => "UC411",
+          "upload_date" => "20240101"
+        })
+
+      {:ok, _} =
+        media_item
+        |> Repo.preload(:metadata)
+        |> Pinchflat.Media.update_media_item(%{
+          metadata: %{
+            metadata_filepath: metadata_filepath,
+            thumbnail_filepath: media_item.thumbnail_filepath || "/tmp/test/thumb.jpg"
+          }
+        })
+
+      na_filename =
+        Path.join([
+          Application.get_env(:pinchflat, :media_directory),
+          "youtube",
+          "Channel Name [NA]",
+          "Season 2024",
+          "2024-01-01 - First Video [vid411].mp4"
+        ])
+
+      predicted_filename =
+        Path.join([
+          Application.get_env(:pinchflat, :media_directory),
+          "youtube",
+          "Channel Name [UC411]",
+          "Season 2024",
+          "2024-01-01 - First Video [vid411].mp4"
+        ])
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_source_details, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{channel: "Channel Name", playlist_id: "UC411", filename: na_filename})}
+
+        _url, :predict_filepath_from_metadata, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{filename: predicted_filename})}
+
+        _url, :get_source_metadata, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{"channel" => "Channel Name", "channel_id" => "UC411"})}
+      end)
+
+      assert :ok = perform_job(SourceMetadataStorageWorker, %{id: source.id})
+      reloaded = Repo.reload!(source)
+
+      assert reloaded.series_directory ==
+               Path.join([Application.get_env(:pinchflat, :media_directory), "youtube", "Channel Name [UC411]"])
+    end
+
+    test "does not store an NA series_directory when no downloaded item exists" do
+      template =
+        "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ upload_yyyy_mm_dd }} - {{ title }} [{{ id }}].{{ ext }}"
+
+      profile = media_profile_fixture(%{output_path_template: template})
+      source = source_fixture(%{series_directory: nil, media_profile_id: profile.id})
+
+      na_filename =
+        Path.join([
+          Application.get_env(:pinchflat, :media_directory),
+          "youtube",
+          "Channel Name [NA]",
+          "Season 2024",
+          "2024-01-01 - First Video [vid411].mp4"
+        ])
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_source_details, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{channel: "Channel Name", playlist_id: "UC411", filename: na_filename})}
+
+        _url, :get_source_metadata, _opts, _ot, _addl ->
+          {:ok, Jason.encode!(%{"channel" => "Channel Name", "channel_id" => "UC411"})}
+      end)
+
+      assert :ok = perform_job(SourceMetadataStorageWorker, %{id: source.id})
+      refute Repo.reload!(source).series_directory
+    end
+
+    @tag :tmp_dir
+    test "end-to-end: indexing, downloading one item, and running metadata worker place artwork, NFO, and video in the same channel ID folder",
+         %{tmp_dir: tmp_dir} do
+      template =
+        "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ upload_yyyy_mm_dd }} - {{ title }} [{{ id }}].{{ ext }}"
+
+      profile =
+        media_profile_fixture(%{
+          output_path_template: template,
+          download_nfo: true,
+          download_source_images: true
+        })
+
+      source =
+        source_fixture(%{
+          series_directory: nil,
+          media_profile_id: profile.id,
+          collection_type: :channel,
+          collection_id: "UC411e2e",
+          owner_channel_id: "UC411e2e",
+          original_url: "https://www.youtube.com/@e2echannel/videos"
+        })
+
+      series_dir =
+        Path.join([Application.get_env(:pinchflat, :media_directory), "youtube", "Channel Name [UC411e2e]"])
+
+      video_path = Path.join([series_dir, "Season 2024", "2024-01-01 - First Video [e2evid1].mp4"])
+
+      avatar = Path.join(tmp_dir, "avatar.jpg")
+      fanart = Path.join(tmp_dir, "fanart.jpg")
+      banner = Path.join(tmp_dir, "banner.jpg")
+      File.write!(avatar, "avatar")
+      File.write!(fanart, "fanart")
+      File.write!(banner, "banner")
+
+      stub(UserScriptRunnerMock, :run, fn _, _ -> {:ok, "", 0} end)
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_media_attributes_for_collection, _opts, _ot, _addl ->
+          {:ok,
+           Jason.encode!(%{
+             id: "e2evid1",
+             title: "First Video",
+             description: "desc",
+             original_url: "https://www.youtube.com/watch?v=e2evid1",
+             live_status: "not_live",
+             aspect_ratio: 1.77,
+             upload_date: "20240101",
+             duration: 120,
+             channel_id: "UC411e2e",
+             filename: video_path
+           })}
+
+        _url, :get_downloadable_status, _opts, _ot, _addl ->
+          {:ok, ~s({"live_status":"not_live"})}
+
+        _url, :download_thumbnail, opts, _ot, _addl ->
+          thumb = opts |> Keyword.fetch!(:output) |> String.replace_suffix(".%(ext)s", ".jpg")
+          Pinchflat.Utils.FilesystemUtils.write_p!(thumb, "thumb-bytes")
+          {:ok, ""}
+
+        _url, :download, _opts, _ot, _addl ->
+          Pinchflat.Utils.FilesystemUtils.write_p!(video_path, "video-bytes")
+          thumb_path = Path.rootname(video_path) <> ".jpg"
+          Pinchflat.Utils.FilesystemUtils.write_p!(thumb_path, "thumb-bytes")
+
+          {:ok,
+           Jason.encode!(%{
+             id: "e2evid1",
+             title: "First Video",
+             description: "desc",
+             original_url: "https://www.youtube.com/watch?v=e2evid1",
+             live_status: "not_live",
+             aspect_ratio: 1.77,
+             duration: 120,
+             channel: "Channel Name",
+             channel_id: "UC411e2e",
+             upload_date: "20240101",
+             _filename: video_path,
+             filename: video_path,
+             filepath: video_path,
+             requested_downloads: [%{"filepath" => video_path}],
+             thumbnails: [%{"filepath" => thumb_path}]
+           })}
+
+        _url, :get_source_details, _opts, _ot, _addl ->
+          rendered_path =
+            Path.join([
+              Application.get_env(:pinchflat, :media_directory),
+              "youtube",
+              "Channel Name [UC411e2e]",
+              "Season 2024",
+              "2024-01-01 - First Video [e2evid1].mp4"
+            ])
+
+          {:ok,
+           Jason.encode!(%{
+             playlist_channel: "Channel Name",
+             playlist_channel_id: "UC411e2e",
+             playlist_id: "UC411e2e",
+             playlist_title: "Channel Name - Videos",
+             filename: rendered_path
+           })}
+
+        _url, :get_source_metadata, _opts, _ot, _addl ->
+          {:ok,
+           Jason.encode!(%{
+             "id" => "UC411e2e",
+             "channel" => "Channel Name",
+             "channel_id" => "UC411e2e",
+             "title" => "Channel Name - Videos",
+             "thumbnails" => [
+               %{"id" => "avatar_uncropped", "filepath" => avatar},
+               %{"id" => "banner_uncropped", "filepath" => banner},
+               %{"id" => "banner_w", "width" => 1600, "height" => 400, "filepath" => fanart}
+             ]
+           })}
+      end)
+
+      assert {:ok, [media_attrs]} =
+               Pinchflat.YtDlp.MediaCollection.get_media_attributes_for_collection(source.original_url)
+
+      {:ok, media_item} =
+        Pinchflat.Media.create_media_item(%{
+          media_id: media_attrs.media_id,
+          title: media_attrs.title,
+          description: media_attrs.description,
+          original_url: media_attrs.original_url,
+          uploaded_at: media_attrs.uploaded_at,
+          duration_seconds: media_attrs.duration_seconds,
+          predicted_media_filepath: media_attrs.predicted_media_filepath,
+          source_id: source.id
+        })
+
+      assert :ok = perform_job(Pinchflat.Downloading.MediaDownloadWorker, %{id: media_item.id})
+      assert :ok = perform_job(SourceMetadataStorageWorker, %{id: source.id})
+
+      reloaded_source = Repo.reload!(source)
+      reloaded_item = Repo.reload!(media_item)
+
+      assert reloaded_source.series_directory == series_dir
+      assert File.exists?(reloaded_item.media_filepath)
+      assert String.starts_with?(reloaded_item.media_filepath, series_dir <> "/")
+      assert reloaded_source.nfo_filepath == Path.join(series_dir, "tvshow.nfo")
+      assert File.exists?(reloaded_source.nfo_filepath)
+      assert reloaded_source.poster_filepath == Path.join(series_dir, "poster.jpg")
+      assert File.exists?(reloaded_source.poster_filepath)
+      assert reloaded_source.fanart_filepath == Path.join(series_dir, "fanart.jpg")
+      assert File.exists?(reloaded_source.fanart_filepath)
+      assert reloaded_source.banner_filepath == Path.join(series_dir, "banner.jpg")
+      assert File.exists?(reloaded_source.banner_filepath)
+
+      File.rm_rf!(series_dir)
+    end
   end
 
   describe "perform/1 when storing the series NFO" do

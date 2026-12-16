@@ -71,8 +71,7 @@ defmodule PinchflatWeb.CustomComponents.YtDlpOptionsComponents do
         >
           yt-dlp options list
         </a>
-        for flags. <span class="font-mono">--verbose</span>
-        is a reasonably safe troubleshooting example.
+        for flags. <span class="font-mono">--verbose</span> is a reasonably safe troubleshooting example.
       </p>
 
       <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">

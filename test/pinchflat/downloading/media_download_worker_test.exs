@@ -109,6 +109,210 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert media_item.media_filepath != nil
     end
 
+    test "a pending acquisition does not replace an existing YouTube acquisition's sidecar", %{media_item: item} do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.delete_env(:pinchflat, :download_staging_directory)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      {:ok, pending} = Media.update_media_item(item, %{media_id: "SharedVid01"})
+      root = Application.fetch_env!(:pinchflat, :media_directory)
+      relative = Path.join("shared-#{Ecto.UUID.generate()}", "episode.mp4")
+      original = Path.join(root, relative)
+      original_sidecar = Path.rootname(original) <> ".info.json"
+      File.mkdir_p!(Path.dirname(original))
+      File.write!(original, "original bytes")
+      File.write!(original_sidecar, "original sidecar")
+      on_exit(fn -> File.rm_rf(Path.dirname(original)) end)
+
+      other =
+        media_item_fixture(%{
+          media_id: pending.media_id,
+          media_filepath: original,
+          metadata_filepath: original_sidecar,
+          media_downloaded_at: now()
+        })
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :download, opts, _template, _addl ->
+          assert :no_force_overwrites in opts
+          staging_root = Pinchflat.Downloading.DownloadStaging.replacement_directory()
+          output = Keyword.fetch!(Enum.filter(opts, &is_tuple/1), :output)
+
+          destination_root =
+            if String.starts_with?(output, staging_root <> "/") do
+              [stage | _] = output |> Path.relative_to(staging_root) |> Path.split()
+              Path.join(staging_root, stage)
+            else
+              root
+            end
+
+          path = Path.join(destination_root, relative)
+          sidecar = Path.rootname(path) <> ".info.json"
+          File.mkdir_p!(Path.dirname(path))
+          unless File.exists?(path), do: File.write!(path, "downloaded bytes")
+          File.write!(sidecar, "rewritten sidecar")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "requested_subtitles"])
+            |> Map.merge(%{
+              "id" => pending.media_id,
+              "original_url" => pending.original_url,
+              "filepath" => path,
+              "infojson_filename" => sidecar
+            })
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      result = perform_job(MediaDownloadWorker, %{id: pending.id})
+      assert File.read!(original_sidecar) == "original sidecar"
+      assert File.read!(original) == "original bytes"
+      assert result == {:cancel, :shared_download_path}
+      assert is_nil(Repo.reload!(pending).media_filepath)
+      assert Repo.reload!(other).metadata_filepath == original_sidecar
+    end
+
+    @tag :tmp_dir
+    test "finishes a staged episode download without overwriting its indexed date", %{
+      media_item: item,
+      tmp_dir: staging
+    } do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.put_env(:pinchflat, :download_staging_directory, staging)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      relative_path = "podcast-#{item.id}/episode.mp3"
+      destination = Path.join(Application.fetch_env!(:pinchflat, :media_directory), relative_path)
+
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :download, opts, _template, _addl ->
+          [stage] = File.ls!(staging)
+          staged_home = Path.join(staging, stage)
+          assert String.starts_with?(Keyword.fetch!(opts, :output), staged_home <> "/")
+          staged_file = Path.join(staged_home, relative_path)
+          File.mkdir_p!(Path.dirname(staged_file))
+          File.write!(staged_file, "episode audio")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{"id" => item.media_id, "original_url" => item.original_url, "filepath" => staged_file})
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id})
+      downloaded = Repo.reload!(item)
+      assert downloaded.uploaded_at == item.uploaded_at
+      assert downloaded.upload_date_index == item.upload_date_index
+      assert downloaded.media_filepath == destination
+      assert %DateTime{} = downloaded.media_downloaded_at
+      assert File.read!(destination) == "episode audio"
+    end
+
+    @tag :tmp_dir
+    test "keeps the original bytes for a second acquisition after a forced download changes paths", %{
+      media_item: item,
+      tmp_dir: staging
+    } do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.put_env(:pinchflat, :download_staging_directory, staging)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      media_root = Application.fetch_env!(:pinchflat, :media_directory)
+      relative_folder = "shared-replacement-#{Ecto.UUID.generate()}"
+      old_filepath = Path.join([media_root, relative_folder, "original.mp4"])
+      replacement_relative_path = Path.join(relative_folder, "replacement.mp4")
+      replacement_filepath = Path.join(media_root, replacement_relative_path)
+      File.mkdir_p!(Path.dirname(old_filepath))
+      File.write!(old_filepath, "original video bytes")
+      on_exit(fn -> File.rm_rf(Path.dirname(old_filepath)) end)
+
+      {:ok, item} = Media.update_media_item(item, %{media_filepath: old_filepath, media_downloaded_at: now()})
+      other = media_item_fixture(%{media_id: item.media_id, media_filepath: old_filepath, media_downloaded_at: now()})
+
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :download, _opts, _template, _addl ->
+          [stage] = File.ls!(staging)
+          staged_file = Path.join([staging, stage, replacement_relative_path])
+          File.mkdir_p!(Path.dirname(staged_file))
+          File.write!(staged_file, "replacement video bytes")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{"id" => item.media_id, "original_url" => item.original_url, "filepath" => staged_file})
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id, force: true})
+      assert Repo.reload!(item).media_filepath == replacement_filepath
+      assert File.read!(replacement_filepath) == "replacement video bytes"
+      assert Repo.reload!(other).media_filepath == old_filepath
+      assert File.read!(old_filepath) == "original video bytes"
+    end
+
+    @tag :tmp_dir
+    test "blocks a forced download from overwriting another acquisition", %{
+      media_item: item,
+      tmp_dir: staging
+    } do
+      original_staging = Application.get_env(:pinchflat, :download_staging_directory)
+      Application.put_env(:pinchflat, :download_staging_directory, staging)
+      on_exit(fn -> Application.put_env(:pinchflat, :download_staging_directory, original_staging) end)
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 1_000_000_000} end)
+
+      media_root = Application.fetch_env!(:pinchflat, :media_directory)
+      relative_folder = "shared-replacement-#{Ecto.UUID.generate()}"
+      old_filepath = Path.join([media_root, relative_folder, "original.mp4"])
+      replacement_relative_path = Path.join(relative_folder, "original.mp4")
+      File.mkdir_p!(Path.dirname(old_filepath))
+      File.write!(old_filepath, "original video bytes")
+      on_exit(fn -> File.rm_rf(Path.dirname(old_filepath)) end)
+
+      {:ok, item} = Media.update_media_item(item, %{media_filepath: old_filepath, media_downloaded_at: now()})
+      other = media_item_fixture(%{media_id: item.media_id, media_filepath: old_filepath, media_downloaded_at: now()})
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :download, _opts, _template, _addl ->
+          [stage] = File.ls!(staging)
+          staged_file = Path.join([staging, stage, replacement_relative_path])
+          File.mkdir_p!(Path.dirname(staged_file))
+          File.write!(staged_file, "replacement video bytes")
+
+          metadata =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{"id" => item.media_id, "original_url" => item.original_url, "filepath" => staged_file})
+
+          {:ok, Jason.encode!(metadata)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      result = perform_job(MediaDownloadWorker, %{id: item.id, force: true})
+      assert Repo.reload!(item).media_filepath == old_filepath
+      assert Repo.reload!(other).media_filepath == old_filepath
+      assert File.read!(old_filepath) == "original video bytes"
+      assert result == {:cancel, :shared_download_path}
+      assert Repo.reload!(item).last_error =~ "Another library record"
+    end
+
     test "finalized downloads enqueue a library refresh", %{media_item: media_item} do
       {:ok, _} =
         Settings.update_setting(Settings.record(), %{
@@ -991,11 +1195,12 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert media_item.media_redownloaded_at != nil
     end
 
-    test "a quality upgrade passes the source's SponsorBlock categories to yt-dlp" do
+    test "a quality upgrade uses accurate cuts with the source's SponsorBlock categories" do
       profile =
         media_profile_fixture(%{
           redownload_delay_days: 4,
-          sponsorblock_remove_categories: ["sponsor"]
+          sponsorblock_remove_categories: ["sponsor"],
+          sponsorblock_accurate_cuts: true
         })
 
       source =
@@ -1018,6 +1223,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
         _url, :download, opts, _ot, _addl ->
           assert {:sponsorblock_remove, "intro"} in opts
           refute {:sponsorblock_remove, "sponsor"} in opts
+          assert {:postprocessor_args, "ModifyChapters+ffmpeg_i:-copyts -segment_time_metadata 1"} in opts
 
           {:ok, render_metadata(:media_metadata)}
       end)
@@ -1216,6 +1422,182 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert reloaded.prevent_download == false
       assert is_nil(reloaded.download_prevented_reason)
       assert is_nil(reloaded.error_type)
+    end
+  end
+
+  describe "perform/1 with title_episode and title_episode_season template" do
+    test "persists Season 2300/S2300E2301 paths and matching NFO tags for matched titles, and date fallback for unmatched" do
+      profile =
+        media_profile_fixture(%{
+          output_path_template:
+            "Season {{ title_episode_season }}/S{{ title_episode_season }}E{{ title_episode }} - {{ title }}.{{ ext }}",
+          download_thumbnail: true,
+          download_nfo: true
+        })
+
+      source = source_fixture(%{media_profile_id: profile.id})
+
+      matched =
+        %{
+          media_filepath: nil,
+          source_id: source.id,
+          title: "My Show - Episode 2301"
+        }
+        |> media_item_fixture()
+
+      unmatched =
+        %{
+          media_filepath: nil,
+          source_id: source.id,
+          title: "Promo - Coming soon"
+        }
+        |> media_item_fixture()
+
+      stub(UserScriptRunnerMock, :run, fn _event, _data -> {:ok, "", 0} end)
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, "thumb"} end)
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl ->
+          {:ok, "{}"}
+
+        _url, :download_thumbnail, _opts, _ot, _addl ->
+          {:ok, ""}
+
+        _url, :download, opts, _ot, _addl ->
+          # The thumbnail step adds its own `output: "thumbnail:..."` option; use the media one.
+          [output_template] = for {:output, value} <- opts, not String.starts_with?(value, "thumbnail:"), do: value
+
+          if String.contains?(output_template, "Season 2300/S2300E2301") do
+            target =
+              String.replace(
+                output_template,
+                ["%(title)S", "%(ext)S"],
+                fn
+                  "%(title)S" -> "My Show - Episode 2301"
+                  "%(ext)S" -> "mp4"
+                end
+              )
+
+            thumb_target = Path.rootname(target) <> ".jpg"
+            File.mkdir_p!(Path.dirname(target))
+            File.write!(target, "video")
+            File.write!(thumb_target, "thumb")
+
+            {:ok,
+             render_parsed_metadata(:media_metadata)
+             |> Map.merge(%{
+               "id" => matched.media_id,
+               "title" => matched.title,
+               "uploader" => "Example Channel",
+               "description" => "desc",
+               "upload_date" => "20210309",
+               "filepath" => target,
+               "thumbnails" => [%{"filepath" => thumb_target}]
+             })
+             |> Jason.encode!()}
+          else
+            target =
+              String.replace(
+                output_template,
+                ["%(upload_date>%Y)S", "%(upload_date>%m%d)S", "%(title)S", "%(ext)S"],
+                fn
+                  "%(upload_date>%Y)S" -> "2021"
+                  "%(upload_date>%m%d)S" -> "0309"
+                  "%(title)S" -> "Promo - Coming soon"
+                  "%(ext)S" -> "mp4"
+                end
+              )
+
+            thumb_target = Path.rootname(target) <> ".jpg"
+            File.mkdir_p!(Path.dirname(target))
+            File.write!(target, "video")
+            File.write!(thumb_target, "thumb")
+
+            {:ok,
+             render_parsed_metadata(:media_metadata)
+             |> Map.merge(%{
+               "id" => unmatched.media_id,
+               "title" => unmatched.title,
+               "uploader" => "Example Channel",
+               "description" => "desc",
+               "upload_date" => "20210309",
+               "filepath" => target,
+               "thumbnails" => [%{"filepath" => thumb_target}]
+             })
+             |> Jason.encode!()}
+          end
+      end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: matched.id})
+      reloaded_matched = Repo.reload!(matched)
+      assert String.starts_with?(reloaded_matched.media_filepath, "/tmp/test/media/")
+
+      assert String.ends_with?(
+               reloaded_matched.media_filepath,
+               "Season 2300/S2300E2301 - My Show - Episode 2301.mp4"
+             )
+
+      assert Path.rootname(reloaded_matched.thumbnail_filepath) == Path.rootname(reloaded_matched.media_filepath)
+      assert Path.rootname(reloaded_matched.nfo_filepath) == Path.rootname(reloaded_matched.media_filepath)
+
+      nfo = File.read!(reloaded_matched.nfo_filepath)
+      assert nfo =~ "<season>2300</season>"
+      assert nfo =~ "<episode>2301</episode>"
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: unmatched.id})
+      reloaded_unmatched = Repo.reload!(unmatched)
+      assert String.starts_with?(reloaded_unmatched.media_filepath, "/tmp/test/media/")
+      assert String.ends_with?(reloaded_unmatched.media_filepath, "Season 2021/S2021E0309 - Promo - Coming soon.mp4")
+    end
+  end
+
+  describe "manual force redownload timestamps" do
+    test "updates media_redownloaded_at while preserving media_downloaded_at" do
+      source = source_fixture()
+      original_downloaded_at = ~U[2026-12-01 10:00:00Z]
+
+      item =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_id: "manual_force_ts",
+          media_filepath: "/tmp/test/media/manual_force_ts.mp4",
+          media_downloaded_at: original_downloaded_at,
+          media_redownloaded_at: nil
+        })
+
+      File.mkdir_p!(Path.dirname(item.media_filepath))
+      File.write!(item.media_filepath, "old bytes")
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :download, opts, _template, _addl ->
+          output = opts[:output] |> String.replace("%(title)S.%(ext)s", "video.mp4")
+          File.mkdir_p!(Path.dirname(output))
+          File.write!(output, "new bytes")
+
+          info =
+            render_parsed_metadata(:media_metadata)
+            |> Map.drop(["upload_date", "timestamp", "thumbnails", "infojson_filename", "requested_subtitles"])
+            |> Map.merge(%{
+              "id" => item.media_id,
+              "title" => item.title,
+              "original_url" => item.original_url,
+              "duration" => 120,
+              "filepath" => output
+            })
+
+          {:ok, Jason.encode!(info)}
+
+        _url, :download_thumbnail, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      stub(DiskSpaceCheckerMock, :available_bytes, fn _path -> {:ok, 10_000_000_000} end)
+
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id, force: true})
+      reloaded = Repo.reload!(item)
+      assert reloaded.media_downloaded_at == original_downloaded_at
+      assert %DateTime{} = reloaded.media_redownloaded_at
+      assert DateTime.compare(reloaded.media_redownloaded_at, original_downloaded_at) == :gt
     end
   end
 end

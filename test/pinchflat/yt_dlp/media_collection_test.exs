@@ -192,6 +192,29 @@ defmodule Pinchflat.YtDlp.MediaCollectionTest do
               }} = MediaCollection.get_source_details(@channel_url)
     end
 
+    test "uses the collection channel identity when the first entry omits channel_id" do
+      output_template =
+        "/youtube/%(channel,playlist_channel)S [%(channel_id,playlist_channel_id)S]/Season %(upload_date>%Y)S/%(title)S.%(ext)S"
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl_opts ->
+        Phoenix.json_library().encode(%{
+          playlist_channel: "Channel owner",
+          playlist_channel_id: "UCowner",
+          playlist_id: "UCowner",
+          playlist_title: "Channel owner - Videos",
+          filename: "/youtube/Channel owner [UCowner]/Season 2024/First Video.mp4"
+        })
+      end)
+
+      assert {:ok,
+              %{
+                detected_type: :channel,
+                channel_id: "UCowner",
+                channel_name: "Channel owner",
+                filepath: "/youtube/Channel owner [UCowner]/Season 2024/First Video.mp4"
+              }} = MediaCollection.get_source_details(@channel_url, output: output_template)
+    end
+
     test "prefers the collection owner over the first video's channel" do
       expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl_opts ->
         Phoenix.json_library().encode(%{

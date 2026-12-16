@@ -14,6 +14,10 @@
     </script>
     <link phx-track-static rel="stylesheet" href={~p"/assets/app.css"} />
     <link rel="icon" type="image/x-icon" href={~p"/favicon.ico?cachebust=2024-03-20"} />
+    <%!-- use-credentials lets the manifest load behind an auth proxy --%>
+    <link rel="manifest" href={~p"/manifest"} crossorigin="use-credentials" />
+    <link rel="apple-touch-icon" href={~p"/images/pwa/maskable-192.png"} />
+    <meta name="theme-color" content="#000000" />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/app.js"}>
     </script>
   </head>
@@ -43,6 +47,7 @@
     data-socket-path={Path.join(Application.get_env(:pinchflat, :base_route_path), "/live")}
     data-sidebar-logo={~p"/images/logo-2024-03-20.png"}
     data-sidebar-icon={~p"/images/icon-2024-03-20.png"}
+    data-service-worker={~p"/service_worker"}
   >
     {@inner_content} <.donate_modal conn={@conn} />
     <template

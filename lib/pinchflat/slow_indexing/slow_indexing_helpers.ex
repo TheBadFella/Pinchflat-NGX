@@ -14,6 +14,9 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   alias Pinchflat.Tasks
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Sources.PlaylistFiles
+  alias Pinchflat.Sources.PlaylistMemberships
+  alias Pinchflat.Sources.SourceRemoval
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.Utils.FilesystemUtils
@@ -63,7 +66,8 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   Given a media source, creates (indexes) the media by creating media_items for each
   media ID in the source. Afterward, kicks off a download task for each pending media
   item belonging to the source. Returns a list of media items or changesets
-  (if the media item couldn't be created).
+  (if the media item couldn't be created), or `:source_removed` when YouTube
+  reports the content removed (see `Pinchflat.Sources.SourceRemoval`).
 
   Indexing is slow and usually returns a list of all media data at once for record creation.
   To help with this, we use a file follower to watch the file that yt-dlp writes to
@@ -95,12 +99,14 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
   Available options:
     - `was_forced`: Whether the indexing was forced by the user
+    - `progress`: Optional callback that receives status messages during indexing
 
   Returns [%MediaItem{} | %Ecto.Changeset{}] | {:error, reason}
   """
   def index_and_enqueue_download_for_media_items(source, opts \\ [])
 
   def index_and_enqueue_download_for_media_items(%Source{collection_type: :video} = source, opts) do
+    report_progress(opts, "Reading video details")
     source = Repo.preload(source, :media_profile)
     was_forced = Keyword.get(opts, :was_forced, false)
 
@@ -108,23 +114,95 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       base_indexing_options(source) ++
         build_download_archive_options(source, was_forced, :all) ++ build_index_cutoff_options(source, :all)
 
-    {:ok, metadata} =
-      MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts,
-        raw_metadata: true,
-        use_cookies: Sources.use_cookies?(source, :indexing),
-        expected_exit_codes: [1]
+    result =
+      Sources.with_cookie_options(
+        source,
+        :indexing,
+        [base_opts: [raw_metadata: true, expected_exit_codes: [1]]],
+        fn runner_opts ->
+          MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
+        end
       )
 
-    persist_single_video_index(source, metadata, command_opts)
+    with {:ok, metadata} <-
+           handle_removed_source(source, check_video_placeholder(source, result, command_opts)) do
+      report_progress(opts, "Saving indexed media")
+      persist_single_video_index(source, metadata, command_opts)
+    end
   end
 
   def index_and_enqueue_download_for_media_items(%Source{} = source, opts) do
+    report_progress(opts, "Preparing to index")
     source = Repo.preload(source, :media_profile)
     urls = Enum.map(indexing_urls_for(source), fn {url, _content_type} -> url end)
     translated_titles = MediaCollection.get_source_translated_titles(source, urls)
-    {:ok, media_attributes} = setup_file_watcher_and_kickoff_indexing(source, opts, translated_titles)
-    persist_indexed_media(Repo.reload!(source), media_attributes, translated_titles)
+    # Before indexing, so downloads started by this run already see the memberships.
+    maybe_refresh_playlist_memberships(source)
+    result = setup_file_watcher_and_kickoff_indexing(source, opts, translated_titles)
+
+    with {:ok, media_attributes} <- handle_removed_source(source, result) do
+      report_progress(opts, "Saving #{length(media_attributes)} indexed entries")
+      persist_indexed_media(Repo.reload!(source), media_attributes, translated_titles)
+    end
   end
+
+  # With --ignore-no-formats-error, yt-dlp can return a placeholder and hide the
+  # removal error. Check again only for that response, keeping the existing
+  # indexing behavior for temporary failures and access restrictions.
+  defp check_video_placeholder(source, {:ok, [%{"title" => "youtube video #" <> _}]} = result, command_opts) do
+    checked =
+      Sources.with_cookie_options(
+        source,
+        :indexing,
+        [base_opts: [raw_metadata: true, expected_exit_codes: [1], strict_availability: true]],
+        fn runner_opts ->
+          MediaCollection.get_media_attributes_for_collection(source.original_url, command_opts, runner_opts)
+        end
+      )
+
+    if SourceRemoval.removal_message(checked), do: checked, else: result
+  end
+
+  defp check_video_placeholder(_source, result, _command_opts), do: result
+
+  # When YouTube says the content is gone, the source is turned off and
+  # `:source_removed` is returned. Any other failure raises as before, so the
+  # job's normal retries still apply.
+  defp handle_removed_source(_source, {:ok, _value} = result), do: result
+
+  defp handle_removed_source(source, error) do
+    case SourceRemoval.removal_message(error) do
+      nil ->
+        raise MatchError, term: error
+
+      message ->
+        SourceRemoval.mark_removed(source, message)
+        :source_removed
+    end
+  end
+
+  defp maybe_refresh_playlist_memberships(%Source{collection_type: :channel} = source)
+       when source.playlist_subfolders or source.playlist_files or source.excluded_playlist_ids != [] or
+              source.playlist_filter_mode == :include do
+    case PlaylistMemberships.refresh(source) do
+      {:ok, count} ->
+        Logger.info("Recorded #{count} playlist memberships for source #{source.id}")
+
+      error when not source.playlist_exclusions_synced ->
+        raise "Could not load the selected playlists for source #{source.id}: #{inspect(error)}"
+
+      error ->
+        Logger.warning("Could not refresh playlist memberships for source #{source.id}: #{inspect(error)}")
+    end
+
+    PlaylistFiles.sync(source)
+  end
+
+  # Also removes playlist files left from when the option was on.
+  defp maybe_refresh_playlist_memberships(%Source{collection_type: type} = source) when type in [:channel, :playlist],
+    do: PlaylistFiles.sync(source)
+
+  defp maybe_refresh_playlist_memberships(_source), do: :ok
 
   defp persist_single_video_index(source, metadata, command_opts) do
     case Repo.transaction(fn ->
@@ -143,7 +221,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
              Enum.map(metadata, fn attrs ->
                updated = Sources.resolve_intake_video_title(current, attrs["id"], attrs["title"])
                {:ok, attrs} = refresh_video_prediction(source, updated, attrs, command_opts)
-               YtDlpMedia.response_to_struct(attrs)
+               single_video_attributes(attrs, current)
              end)
 
            persist_indexed_media(Repo.reload!(current), media_attributes)
@@ -228,7 +306,6 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   # for a sufficiently long time.
   defp setup_file_watcher_and_kickoff_indexing(source, opts, translated_titles) do
     was_forced = Keyword.get(opts, :was_forced, false)
-    should_use_cookies = Sources.use_cookies?(source, :indexing)
 
     base_command_opts = base_indexing_options(source) |> Enum.reject(&match?({:output, _}, &1))
 
@@ -246,7 +323,24 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
             build_download_archive_options(source, was_forced, content_type) ++
             build_index_cutoff_options(source, content_type)
 
-        run_indexing_command(source, url, content_type, command_opts, should_use_cookies, translated_titles)
+        stage = indexing_stage(content_type)
+        report_progress(opts, stage)
+        progress_state = :atomics.new(2, signed: false)
+        ticker = start_progress_ticker(opts, stage, progress_state)
+
+        on_entry = fn ->
+          count = :atomics.add_get(progress_state, 1, 1)
+
+          if count == 1 and :atomics.compare_exchange(progress_state, 2, 0, 1) == :ok do
+            report_progress(opts, format_entry_progress(stage, 1))
+          end
+        end
+
+        try do
+          run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry)
+        after
+          stop_progress_ticker(ticker)
+        end
       end)
 
     {successes, errors} = Enum.split_with(results, &match?({:ok, _}, &1))
@@ -277,25 +371,89 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
       build_dateafter_options(source)
   end
 
-  defp run_indexing_command(source, url, content_type, command_opts, should_use_cookies, translated_titles) do
+  defp indexing_stage(:videos), do: "Reading videos"
+  defp indexing_stage(:shorts), do: "Reading Shorts"
+  defp indexing_stage(:streams), do: "Reading streams"
+  defp indexing_stage(_), do: "Reading collection"
+
+  defp report_progress(opts, status) do
+    if progress = opts[:progress], do: progress.(status)
+  end
+
+  defp format_entry_progress(stage, 1), do: "#{stage} (1 entry read)"
+  defp format_entry_progress(stage, count), do: "#{stage} (#{count} entries read)"
+
+  defp start_progress_ticker(opts, stage, progress_state) do
+    if is_function(opts[:progress], 1) do
+      interval_ms = Keyword.get(opts, :progress_interval_ms, 30_000)
+
+      {:ok, pid} =
+        Task.start_link(fn ->
+          progress_ticker_loop(opts, stage, progress_state, interval_ms)
+        end)
+
+      pid
+    end
+  end
+
+  defp progress_ticker_loop(opts, stage, progress_state, interval_ms) do
+    receive do
+      {:stop, caller} ->
+        send(caller, {:progress_ticker_stopped, self()})
+    after
+      interval_ms ->
+        count = :atomics.get(progress_state, 1)
+        last_reported = :atomics.get(progress_state, 2)
+
+        if count > last_reported and :atomics.compare_exchange(progress_state, 2, last_reported, count) == :ok do
+          report_progress(opts, format_entry_progress(stage, count))
+        end
+
+        progress_ticker_loop(opts, stage, progress_state, interval_ms)
+    end
+  end
+
+  defp stop_progress_ticker(nil), do: :ok
+
+  defp stop_progress_ticker(pid) when is_pid(pid) do
+    ref = Process.monitor(pid)
+    send(pid, {:stop, self()})
+
+    receive do
+      {:progress_ticker_stopped, ^pid} ->
+        Process.demonitor(ref, [:flush])
+        :ok
+
+      {:DOWN, ^ref, :process, ^pid, _reason} ->
+        :ok
+    after
+      1_000 ->
+        Process.demonitor(ref, [:flush])
+        :ok
+    end
+  end
+
+  defp run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry) do
     {:ok, pid} = FileFollowerServer.start_link()
 
     handler = fn filepath ->
-      setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles)
+      setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles, on_entry)
     end
 
     # Exit code 1 is declared as expected so the runner logs it at debug instead
     # of error — failures are logged here instead, where we can tell a channel
     # legitimately missing a shorts/streams tab apart from a real error.
-    runner_opts = [
+    base_runner_opts = [
       source: source,
       content_type: content_type,
       file_listener_handler: handler,
-      use_cookies: should_use_cookies,
       expected_exit_codes: [1]
     ]
 
-    result = MediaCollection.get_media_attributes_for_collection(url, command_opts, runner_opts)
+    result =
+      Sources.with_cookie_options(source, :indexing, [base_opts: base_runner_opts], fn runner_opts ->
+        MediaCollection.get_media_attributes_for_collection(url, command_opts, runner_opts)
+      end)
 
     # Finish streaming writes before the caller persists the corrected final predictions.
     monitor = Process.monitor(pid)
@@ -316,7 +474,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   defp refresh_video_prediction(source, updated_source, attrs, command_opts) do
-    media = YtDlpMedia.response_to_struct(attrs)
+    media = single_video_attributes(attrs, source)
 
     item = %MediaItem{
       source: updated_source,
@@ -351,6 +509,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
         File.rm(filepath)
       end
     end
+  end
+
+  defp single_video_attributes(attrs, source) do
+    if Source.other_site?(source),
+      do: YtDlpMedia.response_to_struct(attrs, nil, content_type: :videos),
+      else: YtDlpMedia.response_to_struct(attrs)
   end
 
   # A channel not having a shorts/streams/live tab is a normal state of affairs,
@@ -406,7 +570,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     end
   end
 
-  defp setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles) do
+  defp setup_file_follower_watcher(pid, filepath, source, content_type, translated_titles, on_entry) do
     FileFollowerServer.watch_file(pid, filepath, fn line ->
       case Phoenix.json_library().decode(line) do
         {:ok, media_attrs} ->
@@ -417,6 +581,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
           translated_title = MediaCollection.translated_title_for(media_struct, translated_titles)
           create_media_item_and_enqueue_download(source, media_struct, translated_title)
+          on_entry.()
 
         err ->
           Logger.debug("FileFollowerServer Handler: Error decoding JSON: #{inspect(err)}")

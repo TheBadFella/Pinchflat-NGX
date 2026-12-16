@@ -65,6 +65,11 @@ defmodule PinchflatWeb.Schemas do
         download_metadata: %Schema{type: :boolean, description: "Download metadata", example: true},
         embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", example: true},
         download_nfo: %Schema{type: :boolean, description: "Download NFO file", example: false},
+        sponsorblock_accurate_cuts: %Schema{
+          type: :boolean,
+          description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments",
+          example: false
+        },
         sponsorblock_behaviour: %Schema{
           type: :string,
           enum: [:disabled, :mark, :remove],
@@ -97,6 +102,18 @@ defmodule PinchflatWeb.Schemas do
           example: :"1080p"
         },
         media_container: %Schema{type: :string, nullable: true, description: "Media container format", example: "mp4"},
+        video_codec_preference: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+          example: "av1,vp9"
+        },
+        audio_codec_preference: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+          example: "opus,m4a"
+        },
         retention_period_days: %Schema{
           type: :integer,
           nullable: true,
@@ -107,6 +124,15 @@ defmodule PinchflatWeb.Schemas do
           type: :integer,
           nullable: true,
           description: "Delay before redownloading",
+          example: nil
+        },
+        quality_check_delay_minutes: %Schema{
+          type: :integer,
+          nullable: true,
+          minimum: 0,
+          maximum: 2880,
+          description:
+            "Minutes after a fresh download to check once for a better version; null or 0 turns the check off",
           example: nil
         },
         inserted_at: %Schema{type: :string, format: :date_time, description: "Creation timestamp"},
@@ -262,7 +288,34 @@ defmodule PinchflatWeb.Schemas do
           description:
             "Maximum number of newest videos to keep downloaded or pending for this source. Nil disables the limit."
         },
-        title_filter_regex: %Schema{type: :string, nullable: true, description: "Regex to filter media titles"},
+        title_filter_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Regex to filter media titles"
+        },
+        description_filter_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Regex to filter media descriptions"
+        },
+        text_filter_operator: %Schema{
+          type: :string,
+          enum: ["and", "or"],
+          description:
+            "With both a title and a description filter: and downloads media that matches both, or media that matches either"
+        },
+        episode_number_regex: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+        },
+        episode_season_block_size: %Schema{
+          type: :integer,
+          nullable: true,
+          minimum: 1,
+          maximum: 100_000,
+          description: "Number of episodes per season block for title_episode_season (defaults to 100)"
+        },
         title_language: %Schema{
           type: :string,
           nullable: true,
@@ -281,6 +334,30 @@ defmodule PinchflatWeb.Schemas do
         only_owner_uploads: %Schema{
           type: :boolean,
           description: "Only download playlist videos uploaded by owner_channel_id"
+        },
+        playlist_filter_mode: %Schema{
+          type: :string,
+          enum: [:exclude, :include],
+          default: :exclude,
+          description:
+            "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist",
+          example: :exclude
+        },
+        excluded_playlist_ids: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description:
+            "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
+        },
+        playlist_subfolders: %Schema{
+          type: :boolean,
+          description:
+            "Channel sources only: put new downloads in a subfolder named after the first channel playlist containing the video"
+        },
+        playlist_files: %Schema{
+          type: :boolean,
+          description:
+            "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
         },
         watch_window_days: %Schema{
           type: :integer,
@@ -611,7 +688,32 @@ defmodule PinchflatWeb.Schemas do
               minimum: 1,
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
-            title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            title_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media titles"
+            },
+            description_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media descriptions"
+            },
+            text_filter_operator: %Schema{
+              type: :string,
+              enum: ["and", "or"],
+              description:
+                "With both a title and a description filter: and downloads media that matches both, or media that matches either"
+            },
+            episode_number_regex: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+            },
+            episode_season_block_size: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 1,
+              maximum: 100_000,
+              description: "Number of episodes per season block for title_episode_season (defaults to 100)"
+            },
             title_language: %Schema{
               type: :string,
               nullable: true,
@@ -627,6 +729,29 @@ defmodule PinchflatWeb.Schemas do
             only_owner_uploads: %Schema{
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
+            },
+            playlist_filter_mode: %Schema{
+              type: :string,
+              enum: [:exclude, :include],
+              default: :exclude,
+              description:
+                "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist"
+            },
+            excluded_playlist_ids: %Schema{
+              type: :array,
+              items: %Schema{type: :string},
+              description:
+                "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
+            },
+            playlist_subfolders: %Schema{
+              type: :boolean,
+              description:
+                "Channel sources only: put new downloads in a subfolder named after the first channel playlist containing the video"
+            },
+            playlist_files: %Schema{
+              type: :boolean,
+              description:
+                "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
             },
             output_path_template_shorts_override: %Schema{
               type: :string,
@@ -745,7 +870,32 @@ defmodule PinchflatWeb.Schemas do
               minimum: 1,
               description: "Maximum number of newest videos to keep downloaded or pending for this source"
             },
-            title_filter_regex: %Schema{type: :string, description: "Regex to filter media titles"},
+            title_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media titles"
+            },
+            description_filter_regex: %Schema{
+              type: :string,
+              description: "Regex to filter media descriptions"
+            },
+            text_filter_operator: %Schema{
+              type: :string,
+              enum: ["and", "or"],
+              description:
+                "With both a title and a description filter: and downloads media that matches both, or media that matches either"
+            },
+            episode_number_regex: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Custom PCRE regex to extract episode numbers from titles for output templates"
+            },
+            episode_season_block_size: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 1,
+              maximum: 100_000,
+              description: "Number of episodes per season block for title_episode_season (defaults to 100)"
+            },
             title_language: %Schema{
               type: :string,
               nullable: true,
@@ -761,6 +911,29 @@ defmodule PinchflatWeb.Schemas do
             only_owner_uploads: %Schema{
               type: :boolean,
               description: "Only download playlist videos uploaded by owner_channel_id"
+            },
+            playlist_filter_mode: %Schema{
+              type: :string,
+              enum: [:exclude, :include],
+              default: :exclude,
+              description:
+                "How excluded_playlist_ids filters a channel source: exclude skips videos in the listed playlists, while include downloads only videos in at least one listed playlist"
+            },
+            excluded_playlist_ids: %Schema{
+              type: :array,
+              items: %Schema{type: :string},
+              description:
+                "YouTube playlist IDs selected for a channel source; playlist_filter_mode decides whether matching videos are excluded or included"
+            },
+            playlist_subfolders: %Schema{
+              type: :boolean,
+              description:
+                "Channel sources only: put new downloads in a subfolder named after the first channel playlist containing the video"
+            },
+            playlist_files: %Schema{
+              type: :boolean,
+              description:
+                "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
             },
             output_path_template_shorts_override: %Schema{
               type: :string,
@@ -850,6 +1023,10 @@ defmodule PinchflatWeb.Schemas do
             download_metadata: %Schema{type: :boolean, description: "Download metadata", default: true},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", default: true},
             download_nfo: %Schema{type: :boolean, description: "Download NFO file", default: false},
+            sponsorblock_accurate_cuts: %Schema{
+              type: :boolean,
+              description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments"
+            },
             sponsorblock_behaviour: %Schema{
               type: :string,
               enum: [:disabled, :mark, :remove],
@@ -882,7 +1059,27 @@ defmodule PinchflatWeb.Schemas do
               default: :"1080p"
             },
             media_container: %Schema{type: :string, description: "Media container format", default: "mp4"},
+            video_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+              example: "av1,vp9"
+            },
+            audio_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+              example: "opus,m4a"
+            },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
+            quality_check_delay_minutes: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 0,
+              maximum: 2880,
+              description:
+                "Minutes after a fresh download to check once for a better version; null or 0 turns the check off"
+            },
             retention_period_days: %Schema{
               type: :integer,
               nullable: true,
@@ -936,6 +1133,10 @@ defmodule PinchflatWeb.Schemas do
             download_metadata: %Schema{type: :boolean, description: "Download metadata"},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file"},
             download_nfo: %Schema{type: :boolean, description: "Download NFO file"},
+            sponsorblock_accurate_cuts: %Schema{
+              type: :boolean,
+              description: "Re-encode MP4 video to H.264 and AAC when removing SponsorBlock segments"
+            },
             sponsorblock_behaviour: %Schema{
               type: :string,
               enum: [:disabled, :mark, :remove],
@@ -963,7 +1164,27 @@ defmodule PinchflatWeb.Schemas do
               description: "Preferred video resolution"
             },
             media_container: %Schema{type: :string, description: "Media container format"},
+            video_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated video codec preference in priority order. Null follows the global setting.",
+              example: "av1,vp9"
+            },
+            audio_codec_preference: %Schema{
+              type: :string,
+              nullable: true,
+              description: "Comma-separated audio codec preference in priority order. Null follows the global setting.",
+              example: "opus,m4a"
+            },
             redownload_delay_days: %Schema{type: :integer, description: "Delay before redownloading"},
+            quality_check_delay_minutes: %Schema{
+              type: :integer,
+              nullable: true,
+              minimum: 0,
+              maximum: 2880,
+              description:
+                "Minutes after a fresh download to check once for a better version; null or 0 turns the check off"
+            },
             retention_period_days: %Schema{
               type: :integer,
               nullable: true,
@@ -1063,7 +1284,11 @@ defmodule PinchflatWeb.Schemas do
           nullable: true,
           description: "Download progress percent"
         },
-        progress_status: %Schema{type: :string, nullable: true, description: "Download progress status"},
+        progress_status: %Schema{
+          type: :string,
+          nullable: true,
+          description: "Download or full indexing progress status"
+        },
         progress_downloaded_bytes: %Schema{
           type: :integer,
           nullable: true,

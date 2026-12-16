@@ -25,6 +25,14 @@ defmodule PinchflatWeb.CustomComponents.SettingsNavComponents do
   attr :placeholder, :string, default: nil
   attr :bleed, :string, default: "-mx-5 bg-theme-surface-2 px-5 sm:-mx-7.5 sm:px-7.5"
 
+  attr :retry, :boolean,
+    default: false,
+    doc: "the form came back with errors, so its values are not saved yet even when unchanged since"
+
+  slot :save,
+    doc:
+      "the form's save button, shown under the section list on `lg` and up. Pair it with `form_save_bar/1` for smaller screens."
+
   attr :desktop_nav_surface, :atom,
     default: :transparent,
     values: [:transparent, :surface_2],
@@ -70,7 +78,48 @@ defmodule PinchflatWeb.CustomComponents.SettingsNavComponents do
           {title}
         </a>
       </nav>
+      <div :if={@save != []} class="hidden lg:mt-4 lg:block lg:border-t lg:border-theme-outline/60 lg:pt-4">
+        {render_slot(@save)}
+        <.unsaved_status retry={@retry} class="mt-2" />
+      </div>
+      <span role="status" class="sr-only" x-text="unsavedChanges ? 'Unsaved changes' : ''"></span>
     </div>
+    """
+  end
+
+  @doc """
+  The save button's home below `lg`, where the section rail becomes a chip row:
+  a bar fixed to the bottom of the form's card.
+  """
+  attr :retry, :boolean, default: false
+  slot :inner_block, required: true
+
+  def form_save_bar(assigns) do
+    ~H"""
+    <div
+      data-save-bar
+      class="theme-surface-raised sticky bottom-0 z-10 flex items-center gap-3 px-5 py-3 sm:px-7.5 lg:hidden"
+    >
+      <.unsaved_status retry={@retry} class="min-w-0 flex-1" />
+      {render_slot(@inner_block)}
+    </div>
+    """
+  end
+
+  attr :retry, :boolean, default: false
+  attr :class, :string, default: nil
+
+  defp unsaved_status(assigns) do
+    ~H"""
+    <p aria-hidden="true" class={["min-h-5 text-xs", @class]}>
+      <span
+        x-cloak
+        x-show="unsavedChanges > 0"
+        class="theme-status-warning"
+        x-text="unsavedChanges === 1 ? '1 unsaved change' : `${unsavedChanges} unsaved changes`"
+      ></span>
+      <span :if={@retry} x-show="unsavedChanges === 0" class="theme-status-error">Not saved yet</span>
+    </p>
     """
   end
 

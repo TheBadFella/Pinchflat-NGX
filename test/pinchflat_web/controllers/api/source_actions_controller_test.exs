@@ -292,4 +292,14 @@ defmodule PinchflatWeb.Api.SourceActionsControllerTest do
       end
     end
   end
+
+  test "action endpoints return 404 when source is marked for deletion", %{conn: conn} do
+    source = source_fixture(%{marked_for_deletion_at: DateTime.utc_now()})
+
+    for action <- ~w(download_pending redownload index refresh_metadata sync_files) do
+      assert_error_sent 404, fn ->
+        post(conn, "/api/sources/#{source.id}/actions/#{action}")
+      end
+    end
+  end
 end

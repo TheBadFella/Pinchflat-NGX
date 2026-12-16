@@ -16,7 +16,11 @@ defmodule Pinchflat.YoutubeBrowser.ProviderTest do
             print(' ', flush=True)
             time.sleep(0.02)
     elif query == 'https://www.youtube.com/watch?v=dQw4w9WgXcQ':
-        print(json.dumps({'id': 'dQw4w9WgXcQ', 'title': 'Exact video'}))
+        if '--dump-single-json' in sys.argv:
+            # Full dumps can carry ~11 MB of automatic_captions (#404)
+            print(json.dumps({'id': 'dQw4w9WgXcQ', 'automatic_captions': 'x' * (9 * 1024 * 1024)}))
+        else:
+            print(json.dumps({'id': 'dQw4w9WgXcQ', 'title': 'Exact video'}))
     elif query.endswith(':array'):
         print('[]')
     elif query.endswith(':bad_entries'):

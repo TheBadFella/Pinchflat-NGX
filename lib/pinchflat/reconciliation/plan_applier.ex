@@ -18,6 +18,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   alias Pinchflat.Media
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Reconciliation
   alias Pinchflat.Metadata.NfoBuilder
@@ -70,15 +71,58 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   # apply runs inside the Ecto SQL sandbox in tests, and a spawned process
   # wouldn't share the sandbox connection. SQLite serializes writes regardless.
   defp apply_groups(groups, fun) do
+    group_list = Map.to_list(groups)
+
     case backfill_concurrency() do
       1 ->
-        Enum.each(groups, fun)
+        Enum.each(group_list, fn {media_item_id, item_rows} = group ->
+          try do
+            fun.(group)
+          rescue
+            exception ->
+              handle_group_failure(media_item_id, item_rows, {exception, __STACKTRACE__})
+          catch
+            :throw, value ->
+              handle_group_failure(media_item_id, item_rows, {{:nocatch, value}, __STACKTRACE__})
+
+            :exit, reason ->
+              handle_group_failure(media_item_id, item_rows, reason)
+          end
+        end)
 
       max ->
-        groups
-        |> Task.async_stream(fun, max_concurrency: max, timeout: :infinity, ordered: false)
-        |> Stream.run()
+        stream =
+          Task.Supervisor.async_stream_nolink(
+            Pinchflat.Reconciliation.TaskSupervisor,
+            group_list,
+            fun,
+            max_concurrency: max,
+            ordered: true,
+            timeout: :timer.minutes(10),
+            on_timeout: :kill_task
+          )
+
+        group_list
+        |> Enum.zip(stream)
+        |> Enum.each(fn
+          {_group, {:ok, _result}} ->
+            :ok
+
+          {{media_item_id, item_rows}, {:exit, reason}} ->
+            handle_group_failure(media_item_id, item_rows, reason)
+        end)
     end
+  end
+
+  defp handle_group_failure(media_item_id, item_rows, reason) do
+    detail = Reconciliation.format_exit_reason(reason)
+    Logger.error("Reconcile apply task failed for media item ##{media_item_id}: #{detail}")
+
+    row_ids = Enum.map(item_rows, & &1.id)
+    now = DateTime.utc_now(:second)
+
+    from(rpi in ReconcilePlanItem, where: rpi.id in ^row_ids and rpi.status == :planned)
+    |> Repo.update_all(set: [status: :failed, detail: "Apply task failed: #{detail}", updated_at: now])
   end
 
   defp backfill_concurrency do
@@ -179,6 +223,14 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     end
   end
 
+  defp apply_media_item_row(%{source: %Source{archived_at: %DateTime{}}}, %{action: action})
+       when action in [:delete, :redownload],
+       do: {:skipped, "Archived channel files are kept"}
+
+  defp apply_media_item_row(%{source: %Source{archived_at: %DateTime{}}}, %{action: :backfill, attribute: attribute})
+       when attribute in ["thumbnail", "subtitles"],
+       do: {:skipped, "An archived channel does not fetch media sidecars from YouTube"}
+
   defp apply_media_item_row(media_item, %{action: :move} = row) do
     case check_interrupted_media_move(media_item, row) do
       {:already_moved, change} ->
@@ -189,7 +241,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
              :ok <- verify_destination_free(row) do
           # If from_path is shared by another entity, copy instead of moving to prevent stranding
           move_or_copy =
-            if path_shared?(row.from_path, media_item_id: media_item.id) do
+            if FileReferences.shared?(row.from_path, media_item_id: media_item.id, active_sources_only: true) do
               FSUtils.cp_p(row.from_path, row.to_path)
             else
               FSUtils.move_p(row.from_path, row.to_path)
@@ -205,7 +257,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
   defp apply_media_item_row(media_item, %{action: :delete} = row) do
     with :ok <- verify_current_path_for_delete(media_item, row) do
-      if path_shared?(row.from_path, media_item_id: media_item.id) do
+      if FileReferences.shared?(row.from_path, media_item_id: media_item.id, active_sources_only: true) do
         {:ok, change_for_attribute(row.attribute, nil)}
       else
         case FSUtils.delete_file_and_remove_empty_directories(row.from_path) do
@@ -327,9 +379,9 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
       [output: "#{rootname}.%(ext)s"] ++
         DownloadOptionBuilder.build_youtube_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(media_item.source, :metadata)]
-
-    case YtDlpMedia.download_thumbnail(media_item.original_url, command_opts, addl_opts) do
+    case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
+           YtDlpMedia.download_thumbnail(media_item.original_url, command_opts, addl_opts)
+         end) do
       {:ok, _} ->
         if File.exists?(row.to_path) do
           {:ok, %{thumbnail_filepath: row.to_path}}
@@ -361,9 +413,9 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
     command_opts = command_opts ++ DownloadOptionBuilder.build_youtube_options_for(media_item)
 
-    addl_opts = [use_cookies: Sources.use_cookies?(media_item.source, :metadata)]
-
-    case YtDlpMedia.download_subtitles(media_item.original_url, command_opts, addl_opts) do
+    case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
+           YtDlpMedia.download_subtitles(media_item.original_url, command_opts, addl_opts)
+         end) do
       {:ok, _} ->
         case discover_subtitles(rootname) do
           empty when map_size(empty) == 0 ->
@@ -503,6 +555,12 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   end
 
   # Record-only row: the series directory itself moved, no file operation
+  defp apply_source_row(%Source{archived_at: %DateTime{}}, %{action: :delete}),
+    do: {:skipped, "Archived channel files are kept"}
+
+  defp apply_source_row(%Source{archived_at: %DateTime{}}, %{action: :backfill, attribute: "source_images"}),
+    do: {:skipped, "An archived channel does not fetch series artwork from YouTube"}
+
   defp apply_source_row(source, %{action: :move, attribute: "series_directory"} = row) do
     if source.series_directory == row.from_path do
       {:ok, %{series_directory: row.to_path}}
@@ -521,7 +579,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
              :ok <- verify_destination_free(row) do
           # If from_path is shared by another entity, copy instead of moving to prevent stranding
           move_or_copy =
-            if path_shared?(row.from_path, source_id: source.id) do
+            if FileReferences.shared?(row.from_path, source_id: source.id, active_sources_only: true) do
               FSUtils.cp_p(row.from_path, row.to_path)
             else
               FSUtils.move_p(row.from_path, row.to_path)
@@ -537,7 +595,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
   defp apply_source_row(source, %{action: :delete} = row) do
     with :ok <- verify_current_source_path_for_delete(source, row) do
-      if path_shared?(row.from_path, source_id: source.id) do
+      if FileReferences.shared?(row.from_path, source_id: source.id, active_sources_only: true) do
         {:ok, source_change_for_attribute(row.attribute, nil)}
       else
         case FSUtils.delete_file_and_remove_empty_directories(row.from_path) do
@@ -636,79 +694,6 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
         end
       end
     end)
-  end
-
-  defp path_shared?(nil, _opts), do: false
-
-  defp path_shared?(from_path, opts) do
-    media_item_id = Keyword.get(opts, :media_item_id)
-    source_id = Keyword.get(opts, :source_id)
-
-    path_shared_by_other_media_item?(from_path, media_item_id) or
-      path_shared_by_other_source?(from_path, source_id)
-  end
-
-  defp path_shared_by_other_media_item?(from_path, media_item_id) do
-    scalar_query =
-      from(m in MediaItem,
-        where:
-          m.media_filepath == ^from_path or
-            m.thumbnail_filepath == ^from_path or
-            m.metadata_filepath == ^from_path or
-            m.nfo_filepath == ^from_path
-      )
-
-    scalar_query =
-      if media_item_id do
-        where(scalar_query, [m], m.id != ^media_item_id)
-      else
-        scalar_query
-      end
-
-    if Repo.exists?(scalar_query) do
-      true
-    else
-      subtitles_query =
-        if Pinchflat.Database.sqlite?() do
-          from(m in MediaItem,
-            where: fragment("instr(?, ?) > 0", m.subtitle_filepaths, ^from_path)
-          )
-        else
-          from(m in MediaItem,
-            where: fragment("?::text LIKE ?", m.subtitle_filepaths, ^("%" <> from_path <> "%"))
-          )
-        end
-
-      subtitles_query =
-        if media_item_id do
-          where(subtitles_query, [m], m.id != ^media_item_id)
-        else
-          subtitles_query
-        end
-
-      Repo.exists?(subtitles_query)
-    end
-  end
-
-  defp path_shared_by_other_source?(from_path, source_id) do
-    query =
-      from(s in Source,
-        where: is_nil(s.marked_for_deletion_at),
-        where:
-          s.poster_filepath == ^from_path or
-            s.fanart_filepath == ^from_path or
-            s.banner_filepath == ^from_path or
-            s.nfo_filepath == ^from_path
-      )
-
-    query =
-      if source_id do
-        where(query, [s], s.id != ^source_id)
-      else
-        query
-      end
-
-    Repo.exists?(query)
   end
 
   # ---- Wrap-up ----

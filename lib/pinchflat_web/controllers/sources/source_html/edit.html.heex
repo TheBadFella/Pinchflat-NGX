@@ -44,6 +44,7 @@
     method="patch"
     current_path={@current_path}
     available_folders={@available_folders}
+    output_templates={@output_templates}
     cutoff_downloaded_items={@cutoff_downloaded_items}
     cookie_file_path={@cookie_file_path}
     cookie_file_exists={@cookie_file_exists}
@@ -58,79 +59,90 @@
     yt_dlp_options_inherited={@yt_dlp_options_inherited}
     yt_dlp_options_profile_presence={@yt_dlp_options_profile_presence}
     yt_dlp_error={@yt_dlp_error}
-  />
-
-  <section class="theme-surface-accent rounded-m3-lg px-6 py-5 text-theme-on-surface">
-    <div class="space-y-2">
-      <h3 class="text-lg font-bold">Custom Source Poster</h3>
-      <p class="max-w-3xl text-sm text-theme-on-surface-muted">
+  >
+    <:poster>
+      <h3 class="text-2xl text-theme-on-surface">Custom Source Poster</h3>
+      <p class="mt-2 max-w-prose text-sm text-theme-on-surface-muted">
         Use a local JPEG, PNG, or WebP file, or provide a public HTTP(S) URL. This poster takes precedence over
-        fetched artwork until you remove it.
+        fetched artwork until you remove it. Uploading or setting a poster saves it right away, separately from
+        Save source.
       </p>
-    </div>
 
-    <div :if={source_image?(@source, :poster)} class="mt-5 flex flex-wrap items-center gap-4">
-      <img
-        src={poster_preview_url(@source)}
-        alt="Source poster preview"
-        class="h-32 w-24 rounded-m3-sm border border-theme-outline/70 object-cover"
-      />
-      <p :if={custom_poster_present?(@source)} class="text-sm text-theme-on-surface-muted">
-        A custom poster is active for this source.
-      </p>
-      <p :if={!custom_poster_present?(@source)} class="text-sm text-theme-on-surface-muted">
-        No custom poster is set; the fetched poster is being used.
-      </p>
-    </div>
-
-    <div class="mt-6 grid gap-6 lg:grid-cols-2">
-      <.form
-        for={%{}}
-        as={:poster}
-        action={~p"/sources/#{@source}/poster/upload"}
-        method="post"
-        multipart
-        class="space-y-4"
-      >
-        <.input
-          type="file"
-          name="poster[file]"
-          value={nil}
-          label="Upload poster"
-          accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-          help="JPEG, PNG, or WebP up to 10 MB. The decoded image is validated before saving."
+      <div :if={source_image?(@source, :poster)} class="mt-5 flex flex-wrap items-center gap-4">
+        <img
+          src={poster_preview_url(@source)}
+          alt="Source poster preview"
+          class="h-32 w-24 rounded-m3-sm border border-theme-outline/70 object-cover"
         />
-        <.button rounding="rounded-m3-sm">Upload Custom Poster</.button>
-      </.form>
+        <p :if={custom_poster_present?(@source)} class="text-sm text-theme-on-surface-muted">
+          A custom poster is active for this source.
+        </p>
+        <p :if={!custom_poster_present?(@source)} class="text-sm text-theme-on-surface-muted">
+          No custom poster is set; the fetched poster is being used.
+        </p>
+      </div>
 
-      <.form for={%{}} as={:poster} action={~p"/sources/#{@source}/poster/url"} method="post" class="space-y-4">
-        <.input
-          type="url"
-          name="poster[url]"
-          value={nil}
-          label="Poster URL"
-          placeholder="https://example.com/poster.jpg"
-          help="Only public HTTP(S) URLs are accepted; redirects and private addresses are blocked."
-        />
-        <.button rounding="rounded-m3-sm">Use Poster URL</.button>
-      </.form>
-    </div>
+      <div class="mt-6 grid gap-6 xl:grid-cols-2">
+        <div class="space-y-4">
+          <.input
+            type="file"
+            id="poster-file"
+            name="poster[file]"
+            value={nil}
+            form="poster-upload-form"
+            label="Upload poster"
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            help="JPEG, PNG, or WebP up to 10 MB. The decoded image is validated before saving."
+          />
+          <.button type="submit" form="poster-upload-form" rounding="rounded-m3-sm">Upload Custom Poster</.button>
+        </div>
 
-    <.form
-      :if={custom_poster_present?(@source)}
-      for={%{}}
-      action={~p"/sources/#{@source}/poster/remove"}
-      method="post"
-      class="mt-6"
-    >
+        <div class="space-y-4">
+          <.input
+            type="url"
+            id="poster-url"
+            name="poster[url]"
+            value={nil}
+            form="poster-url-form"
+            label="Poster URL"
+            placeholder="https://example.com/poster.jpg"
+            help="Only public HTTP(S) URLs are accepted; redirects and private addresses are blocked."
+          />
+          <.button type="submit" form="poster-url-form" rounding="rounded-m3-sm">Use Poster URL</.button>
+        </div>
+      </div>
+
       <.button
+        :if={custom_poster_present?(@source)}
         type="submit"
+        form="poster-remove-form"
+        class="mt-6"
         color="theme-danger-button-solid"
         rounding="rounded-m3-sm"
         data-confirm="Remove the custom poster and use fetched artwork again?"
       >
         Remove Custom Poster
       </.button>
-    </.form>
-  </section>
+    </:poster>
+  </.source_form>
+
+  <%!-- The poster fields above submit these forms through their form attribute. --%>
+  <.form
+    for={%{}}
+    as={:poster}
+    id="poster-upload-form"
+    action={~p"/sources/#{@source}/poster/upload"}
+    method="post"
+    multipart
+  >
+  </.form>
+  <.form for={%{}} as={:poster} id="poster-url-form" action={~p"/sources/#{@source}/poster/url"} method="post"></.form>
+  <.form
+    :if={custom_poster_present?(@source)}
+    for={%{}}
+    id="poster-remove-form"
+    action={~p"/sources/#{@source}/poster/remove"}
+    method="post"
+  >
+  </.form>
 </div>

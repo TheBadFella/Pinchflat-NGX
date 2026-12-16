@@ -89,6 +89,28 @@ defmodule Pinchflat.MediaWatch.ReplacementFenceTest do
   end
 
   describe "unapproved fence" do
+    test "a replacement leaves a shared original and its archive intact" do
+      Application.put_env(:pinchflat, :media_watch_destructive_enabled, true)
+      {item, watch} = watched_item()
+      other = media_item_fixture(%{media_filepath: item.media_filepath})
+      {:ok, lease} = MediaWatch.claim_lease(item.id, "replace")
+      staged = staged_file("replacement artifact")
+
+      assert {:error, :shared_download_path} =
+               MediaWatch.commit_replacement(
+                 lease,
+                 item,
+                 %{source_map: %{staged => item.media_filepath}},
+                 fn _pre_images -> flunk("the shared file must not be transferred") end,
+                 fn _json -> flunk("the acquisition must retain its file path") end
+               )
+
+      assert Repo.reload!(item).media_filepath == Repo.reload!(other).media_filepath
+      assert File.read!(item.media_filepath) == "first artifact"
+      assert File.read!(watched_archive_media(watch)) == "first artifact"
+      refute ReplacementIntent.pending?(watch.id)
+    end
+
     test "a disabled execution gate refuses the commit before any file moves" do
       Application.put_env(:pinchflat, :media_watch_destructive_enabled, false)
       {item, watch} = watched_item()
