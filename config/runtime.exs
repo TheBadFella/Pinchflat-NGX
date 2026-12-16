@@ -78,6 +78,10 @@ if System.get_env("PHX_SERVER") do
   config :pinchflat, PinchflatWeb.Endpoint, server: true
 end
 
+if System.get_env("WAYBACK_FALLBACK_ENABLED") == "true" do
+  config :pinchflat, wayback_fallback_enabled: true
+end
+
 pot_provider_url =
   case System.get_env("POT_PROVIDER_URL") do
     value when is_binary(value) ->
@@ -267,25 +271,40 @@ config :pinchflat, reconcile_backfill_concurrency: max(yt_dlp_worker_count, 1)
 # breaks something
 %{hour: current_hour, minute: current_minute} = DateTime.utc_now()
 
+sponsorblock_refresh_interval_days =
+  case Integer.parse(System.get_env("SPONSORBLOCK_REFRESH_INTERVAL_DAYS", "0")) do
+    {days, ""} when days in 0..365 -> days
+    _ -> raise ArgumentError, "SPONSORBLOCK_REFRESH_INTERVAL_DAYS must be an integer from 0 to 365"
+  end
+
+config :pinchflat, :sponsorblock_refresh_interval_days, sponsorblock_refresh_interval_days
+
 cron_jobs = [
   {"#{current_minute} #{current_hour} * * *", Pinchflat.YtDlp.UpdateWorker},
   {System.get_env("RETENTION_CRON", "0 1 * * *"), Pinchflat.Downloading.MediaRetentionWorker,
    timezone: System.get_env("RETENTION_TIMEZONE", "Etc/UTC")},
-  {"0 2 * * *", Pinchflat.Downloading.MediaQualityUpgradeWorker},
+  {System.get_env("QUALITY_UPGRADE_CRON", "0 2 * * *"), Pinchflat.Downloading.MediaQualityUpgradeWorker},
+  {"*/10 * * * *", Pinchflat.Downloading.QualityCheckDispatcherWorker},
   # Discovery is opt-in in the database. The worker cancels this cheap
   # scheduled job while disabled, so a setting change does not require a
   # runtime config reload or a scheduler restart.
-  {"0 3 * * *", Pinchflat.Discovery.Worker},
+  {System.get_env("DISCOVERY_CRON", "0 3 * * *"), Pinchflat.Discovery.Worker},
   # Due-watch dispatch is cheap when disabled; the query filters inactive rows.
   {"*/15 * * * *", Pinchflat.MediaWatch.DispatcherWorker}
 ]
 
 cron_jobs =
+  if sponsorblock_refresh_interval_days > 0 do
+    cron_jobs ++ [{"*/15 * * * *", Pinchflat.SponsorBlock.RefreshDispatcherWorker}]
+  else
+    cron_jobs
+  end
+
+cron_jobs =
   if database_adapter == :sqlite do
-    # Monthly at 3AM UTC, after the default UTC retention (1AM) and quality
-    # upgrades (2AM). Custom retention schedules or timezones may change that order.
     # VACUUM can reclaim space from records deleted by those workers.
-    cron_jobs ++ [{"0 3 1 * *", Pinchflat.Diagnostics.DatabaseMaintenanceWorker}]
+    cron_jobs ++
+      [{System.get_env("DB_COMPACTION_CRON", "0 3 1 * *"), Pinchflat.Diagnostics.DatabaseMaintenanceWorker}]
   else
     cron_jobs
   end

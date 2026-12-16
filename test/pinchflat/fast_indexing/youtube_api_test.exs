@@ -117,6 +117,24 @@ defmodule Pinchflat.FastIndexing.YoutubeApiTest do
 
       assert {:error, "error"} = YoutubeApi.get_recent_media_ids(source)
     end
+
+    test "filters channel items published strictly before index_cutoff_date while keeping boundary and unparseable dates" do
+      channel = source_fixture(collection_type: :channel, collection_id: "UC_test", index_cutoff_date: ~D[2026-12-01])
+
+      expect(HTTPClientMock, :get, fn _url, _headers ->
+        {:ok,
+         Jason.encode!(%{
+           "items" => [
+             %{"contentDetails" => %{"videoId" => "on_cutoff", "videoPublishedAt" => "2026-12-01T00:00:00Z"}},
+             %{"contentDetails" => %{"videoId" => "before_cutoff", "videoPublishedAt" => "2026-11-30T23:59:59Z"}},
+             %{"contentDetails" => %{"videoId" => "missing_date"}},
+             %{"contentDetails" => %{"videoId" => "bad_date", "videoPublishedAt" => "not-a-date"}}
+           ]
+         })}
+      end)
+
+      assert {:ok, ["on_cutoff", "missing_date", "bad_date"]} = YoutubeApi.get_recent_media_ids(channel)
+    end
   end
 
   describe "test_api_key/1" do

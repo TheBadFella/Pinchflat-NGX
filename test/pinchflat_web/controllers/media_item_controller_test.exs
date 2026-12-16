@@ -376,6 +376,32 @@ defmodule PinchflatWeb.MediaItemControllerTest do
       refute File.exists?(media_item.media_filepath)
     end
 
+    test "Delete and Ignore leaves shared files playable until the final owner removes them",
+         %{conn: conn, media_item: item} do
+      other =
+        media_item_fixture(%{
+          media_id: item.media_id,
+          media_filepath: item.media_filepath,
+          thumbnail_filepath: item.thumbnail_filepath,
+          subtitle_filepaths: item.subtitle_filepaths
+        })
+
+      conn = delete(conn, ~p"/sources/#{item.source_id}/media/#{item.id}?prevent_download=true")
+      assert redirected_to(conn) == ~p"/sources/#{item.source_id}"
+      assert %{media_filepath: nil, prevent_download: true} = Repo.reload!(item)
+      assert Repo.reload!(other).media_filepath == item.media_filepath
+      stream = conn |> recycle() |> get(~p"/media/#{other.uuid}/stream")
+      assert response(stream, 200) == File.read!(item.media_filepath)
+
+      assert [%{files_deleted: false}] = Repo.all(Pinchflat.DeletionHistory.DeletionEvent)
+
+      delete(recycle(conn), ~p"/sources/#{other.source_id}/media/#{other.id}")
+      assert is_nil(Repo.reload!(other).media_filepath)
+      refute File.exists?(item.media_filepath)
+      refute File.exists?(item.thumbnail_filepath)
+      assert Enum.all?(item.subtitle_filepaths, fn [_, path] -> not File.exists?(path) end)
+    end
+
     test "redirects to the source page", %{conn: conn, media_item: media_item} do
       conn = delete(conn, ~p"/sources/#{media_item.source_id}/media/#{media_item.id}")
 

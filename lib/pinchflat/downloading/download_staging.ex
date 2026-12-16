@@ -490,29 +490,30 @@ defmodule Pinchflat.Downloading.DownloadStaging do
   end
 
   defp do_move_file(source, destination, opts) do
-    if Keyword.get(opts, :transfer_mode) == :copy do
-      copy_then_rename(source, destination)
-    else
-      case File.rename(source, destination) do
-        :ok ->
-          :ok
+    cond do
+      Keyword.get(opts, :require_new_destination) ->
+        copy_then_publish(source, destination, &File.ln/2, true)
 
-        {:error, :exdev} ->
-          copy_then_rename(source, destination)
+      Keyword.get(opts, :transfer_mode) == :copy ->
+        copy_then_publish(source, destination)
 
-        {:error, reason} ->
-          {:error, reason}
-      end
+      true ->
+        case File.rename(source, destination) do
+          :ok -> :ok
+          {:error, :exdev} -> copy_then_publish(source, destination)
+          {:error, reason} -> {:error, reason}
+        end
     end
   end
 
-  defp copy_then_rename(source, destination) do
+  defp copy_then_publish(source, destination, publish \\ &File.rename/2, keep_temporary? \\ false) do
     temporary_destination = destination <> ".pinchflat-ngx-copy-#{Ecto.UUID.generate()}"
 
     case File.cp(source, temporary_destination) do
       :ok ->
-        case File.rename(temporary_destination, destination) do
+        case publish.(temporary_destination, destination) do
           :ok ->
+            if keep_temporary?, do: File.rm(temporary_destination)
             File.rm(source)
 
           {:error, reason} ->

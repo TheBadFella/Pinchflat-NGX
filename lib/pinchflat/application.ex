@@ -26,6 +26,7 @@ defmodule Pinchflat.Application do
       Pinchflat.Boot.PreJobStartupTasks,
       {Pinchflat.Database.PostgresMigration, Application.fetch_env!(:pinchflat, Oban)},
       {Task.Supervisor, name: Pinchflat.MigrationTasks},
+      {Task.Supervisor, name: Pinchflat.Reconciliation.TaskSupervisor},
       Pinchflat.Boot.PostJobStartupTasks,
       {DNSCluster, query: Application.get_env(:pinchflat, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Pinchflat.PubSub},

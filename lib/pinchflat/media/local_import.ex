@@ -6,6 +6,7 @@ defmodule Pinchflat.Media.LocalImport do
 
   import Ecto.Query
 
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Repo
   alias Pinchflat.Sources.Source
@@ -253,7 +254,7 @@ defmodule Pinchflat.Media.LocalImport do
     item = if entry.existing_id, do: Repo.get!(MediaItem, entry.existing_id), else: %MediaItem{}
     attrs = Map.put(entry.attrs, :media_downloaded_at, DateTime.utc_now() |> DateTime.truncate(:second))
 
-    case item |> MediaItem.changeset(attrs) |> Repo.insert_or_update() do
+    case item |> MediaItem.changeset(attrs) |> Youtube.persist_acquisition() do
       {:ok, imported} -> Pinchflat.Tasks.delete_pending_tasks_for(imported)
       {:error, _changeset} -> Repo.rollback(:invalid_media_record)
     end

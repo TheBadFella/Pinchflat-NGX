@@ -16,6 +16,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   alias Pinchflat.Media
   alias Pinchflat.Settings
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Sources.PlaylistFiles
   alias Pinchflat.Media.FileSyncing
   alias Pinchflat.Media.DownloadState
   alias Pinchflat.Media.MediaItem
@@ -83,9 +84,12 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         is_quality_upgrade = Map.get(args, "quality_upgrade?", false)
         should_reset_last_error = Map.get(args, "reset_last_error", false)
 
-        current = Media.get_media_item!(media_item_id)
+        current = media_item_id |> Media.get_media_item!() |> Repo.preload(:source)
 
         cond do
+          Source.archived?(current.source) ->
+            {:cancel, :archived_source}
+
           missing_watched_active_file?(current) ->
             restore_missing_active_file(current, job_id)
 
@@ -246,7 +250,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:ok, downloaded_media_item} ->
         maybe_update_progress(job_id, %{progress_percent: 100.0, progress_status: "Finishing"})
 
-        finish_first_download_postprocessing(media_item, downloaded_media_item, is_quality_upgrade)
+        finish_first_download_postprocessing(media_item, downloaded_media_item, is_quality_upgrade, should_force)
 
       {:recovered, recovered_media_item, _message} ->
         persist_download_failure(recovered_media_item, :transient, should_force)
@@ -278,6 +282,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:error, :cancelled, message} ->
         maybe_update_progress(job_id, %{progress_status: message})
         {:cancel, message}
+
+      {:error, :shared_download_path, message} ->
+        maybe_update_progress(job_id, %{progress_status: message})
+        {:cancel, :shared_download_path}
 
       {:error, :migration_hold, _message} ->
         maybe_update_progress(job_id, %{progress_status: "Database migration in progress, retrying later"})
@@ -375,9 +383,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:error, :first_artifact_needs_recovery}
   end
 
-  defp finish_first_download_postprocessing(old_item, downloaded_item, is_quality_upgrade) do
+  defp finish_first_download_postprocessing(old_item, downloaded_item, is_quality_upgrade, should_force \\ false) do
     # Only a successful application postprocessing run completes the artifact.
     first? = is_nil(old_item.media_downloaded_at) and downloaded_item.watch_postprocessing_pending
+    redownload? = is_quality_upgrade or (should_force and not is_nil(old_item.media_downloaded_at))
     :ok = FileSyncing.delete_outdated_files(old_item, downloaded_item)
 
     script_result =
@@ -392,7 +401,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     if first? and not script_succeeded?(script_result) do
       {:error, :postprocessing_failed}
     else
-      complete_download_postprocessing(downloaded_item, is_quality_upgrade, first?)
+      complete_download_postprocessing(downloaded_item, redownload?, first?)
     end
   rescue
     error in [Exqlite.Error, Postgrex.Error, DBConnection.ConnectionError] ->
@@ -405,10 +414,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   defp script_succeeded?({:ok, _, 0}), do: true
   defp script_succeeded?(_), do: false
 
-  defp complete_download_postprocessing(downloaded_item, is_quality_upgrade, first?) do
+  defp complete_download_postprocessing(downloaded_item, redownload?, first?) do
     attrs = %{
       media_size_bytes: compute_media_filesize(downloaded_item),
-      media_redownloaded_at: get_redownloaded_at(is_quality_upgrade)
+      media_redownloaded_at: get_redownloaded_at(redownload?, downloaded_item.media_redownloaded_at)
     }
 
     attrs =
@@ -444,6 +453,18 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
+  # Adds the new download to its source's playlist files. A failure is logged
+  # by PlaylistFiles and never fails the download.
+  defp maybe_sync_playlist_files(media_item) do
+    case Repo.preload(media_item, :source).source do
+      %Source{collection_type: type, playlist_files: true} = source when type in [:channel, :playlist] ->
+        PlaylistFiles.sync(source)
+
+      _source ->
+        :ok
+    end
+  end
+
   defp finalize_download_postprocessing(downloaded_item, first?, attrs) do
     result =
       if first? do
@@ -476,6 +497,8 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
 
     case result do
       {:ok, updated} ->
+        maybe_sync_playlist_files(updated)
+
         if first? do
           finish_pending_download(updated)
         else
@@ -591,7 +614,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       media_profile.livestream_behaviour == :only && !media_item.livestream ->
         :format_or_profile_mismatch
 
-      is_binary(source.title_filter_regex) ->
+      is_binary(source.title_filter_regex) or is_binary(source.description_filter_regex) ->
         :format_or_profile_mismatch
 
       true ->
@@ -600,10 +623,13 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   end
 
   defp before_cutoff?(media_item, source) when not is_nil(media_item.uploaded_at) do
-    case Source.effective_download_cutoff_date(source) do
-      %Date{} = cutoff_date -> Date.compare(DateTime.to_date(media_item.uploaded_at), cutoff_date) == :lt
-      nil -> false
-    end
+    before_download_cutoff? =
+      case Source.effective_download_cutoff_date(source) do
+        %Date{} = cutoff_date -> Date.compare(DateTime.to_date(media_item.uploaded_at), cutoff_date) == :lt
+        nil -> false
+      end
+
+    before_download_cutoff? or Source.before_index_cutoff?(source, media_item.uploaded_at)
   end
 
   defp before_cutoff?(_media_item, _source), do: false
@@ -684,8 +710,8 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
-  defp get_redownloaded_at(true), do: DateTime.utc_now()
-  defp get_redownloaded_at(_), do: nil
+  defp get_redownloaded_at(true, _existing), do: DateTime.utc_now() |> DateTime.truncate(:second)
+  defp get_redownloaded_at(_, existing), do: existing
 
   defp action_on_error(media_item, job_id, message, should_force) do
     case DownloadError.classify(message) do

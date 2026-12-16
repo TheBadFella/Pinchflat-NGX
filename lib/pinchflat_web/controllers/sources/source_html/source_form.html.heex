@@ -27,7 +27,7 @@
         const policy = days === 0 ? 'No age-based cleanup' : days + (days === 1 ? ' day' : ' days');
         return policy + ' (' + origin + ')';
       },
-      sourceUrl: '',
+      sourceUrl: #{Jason.encode!(f[:original_url].value || "")},
       sourceType: '#{Ecto.Changeset.get_field(@changeset, :source_type, :automatic)}',
       isNewSource: #{@new_source == true},
       collectionType: '#{Ecto.Changeset.get_field(@changeset, :collection_type)}',
@@ -102,16 +102,25 @@
         placeholder="cutoff, cookies, folder"
         desktop_nav_surface={:surface_2}
         bleed="-mx-4 bg-theme-surface-2 px-4 md:-mx-6 md:px-6"
-        sections={[
-          {"source-general", "General"},
-          {"source-metadata", "Name and description"},
-          {"source-indexing", "Indexing", "!isVideoSource"},
-          {"source-downloading", "Downloading"},
-          {"source-cleanup", "Cutoff and retention"},
-          {"source-sponsorblock", "SponsorBlock"},
-          {"source-advanced", "Advanced"}
-        ]}
-      />
+        sections={
+          [
+            {"source-general", "General"},
+            {"source-metadata", "Name and description"},
+            @poster != [] && {"source-poster", "Poster"},
+            {"source-indexing", "Indexing", "!isVideoSource"},
+            {"source-downloading", "Downloading"},
+            {"source-cleanup", "Cutoff and retention"},
+            {"source-sponsorblock", "SponsorBlock"},
+            {"source-advanced", "Advanced"}
+          ]
+          |> Enum.filter(& &1)
+        }
+        retry={@changeset.action != nil}
+      >
+        <:save>
+          <.button class="w-full" rounding="rounded-m3-sm">Save source</.button>
+        </:save>
+      </.settings_nav>
 
       <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
         <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />
@@ -307,6 +316,14 @@
           </.metadata_field_lock>
         </section>
         <section
+          :if={@poster != []}
+          id="source-poster"
+          data-setting-group
+          class="theme-surface-raised px-5 py-5 sm:px-7.5 scroll-mt-36 lg:scroll-mt-24"
+        >
+          {render_slot(@poster)}
+        </section>
+        <section
           id="source-indexing"
           data-setting-group
           x-cloak
@@ -330,15 +347,13 @@
             x-bind:disabled="isVideoSource"
             class="min-w-0 border-0 p-0 m-0"
           >
-            <section x-data={"{ fastIndexingEnabled: #{Ecto.Changeset.get_field(@changeset, :fast_index, false)} }"}>
+            <section>
               <.input
                 field={f[:index_frequency_minutes]}
                 options={friendly_index_frequencies()}
                 type="select"
-                label="Index Frequency"
-                x-bind:disabled="isVideoSource || fastIndexingEnabled == true"
-                x-init="$watch('fastIndexingEnabled', v => v && ($el.value = 30 * 24 * 60, $el.dispatchEvent(new Event('change', { bubbles: true }))))"
-                help="Indexing is the process of checking for media to download. For best results, set this to the longest delay you can tolerate for this source"
+                label="Full Index Frequency"
+                help="Fast Indexing has its own schedule. Choose a longer interval for full scans, or run a full scan only when the source is created."
               />
               <div phx-click={show_modal("upgrade-modal")}>
                 <.input
@@ -346,8 +361,7 @@
                   type="toggle"
                   label="Use Fast Indexing"
                   label_suffix="(pro)"
-                  help="Not recommended for playlists. Single video sources always disable this option. Overrides 'Index Frequency'. Read 'What is fast indexing?' below before turning this on."
-                  x-model="fastIndexingEnabled"
+                  help="Checks for new channel uploads every 10 minutes. Read 'What is fast indexing?' below before turning this on."
                 />
               </div>
               <.form_disclosure title="What is fast indexing?" data-setting>
@@ -368,12 +382,12 @@
               />
               <.error :for={error <- f[:index_cutoff_date].errors}>{translate_error(error)}</.error>
               <.help>
-                Stop indexing a channel once it reaches videos uploaded before this date. This saves a lot of time on
-                channels with a large back catalog. Set it a few days <em>before</em>
-                the Download Cutoff Date for safety. It only applies to YouTube channels and is ignored for playlists. A few
-                videos from before this date may still be indexed (but not downloaded), especially on channels with few
-                videos or when Fast Indexing is enabled, since those checks look at the most recent videos regardless of
-                date. Leave blank to index everything.
+                Stop indexing a channel when it reaches videos whose publication date is before this date, and don't
+                download videos published before it automatically, including ones already in the list. This saves time
+                on channels with a large back catalog. Unlike the Download Cutoff Date, it never deletes files you
+                already have. A video published before this date shows under Excluded as Indexing cutoff; use
+                <strong>Force Download</strong> on it to download it anyway. It only applies to YouTube channels and
+                is ignored for playlists. Leave blank to index everything.
               </.help>
             </div>
             <p x-cloak x-show="looksLikePlaylist" class="mt-1 text-sm text-theme-warning">
@@ -682,7 +696,171 @@
               help="Videos the owner added from other channels are still listed but not downloaded. Videos already downloaded are kept. Has no effect on playlists without an owner channel, such as mixes."
             />
           </section>
+
+          <section
+            x-cloak
+            x-show="collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)"
+            data-setting
+            data-setting-keywords="playlist subfolder folder organize sort channel"
+          >
+            <.input
+              field={f[:playlist_subfolders]}
+              type="toggle"
+              label="Sort new downloads into playlist subfolders"
+              help="Channel sources only. Each index reads the channel's playlists, and a new download goes into a subfolder named after the first playlist that contains it. Videos in no playlist use the usual folder. Files already downloaded are not moved."
+            />
+          </section>
+
+          <section
+            x-cloak
+            x-show="!isVideoSource"
+            x-bind:data-setting-inapplicable="isVideoSource ? 'true' : false"
+            x-effect="isVideoSource; $nextTick(() => filterSettings && filterSettings())"
+            data-setting
+            data-setting-keywords="playlist files m3u export channel"
+          >
+            <.input
+              field={f[:playlist_files]}
+              type="toggle"
+              label="Write playlist files"
+              help="Channel sources: one file per playlist on the channel. Playlist sources: one file for this playlist. Writes .m3u files in the folder that holds this source's downloads, listing downloaded videos in playlist order. Files are updated after each index, download, and deletion, and removed when this is turned off."
+            />
+          </section>
+
+          <section
+            id="source-playlist-exclusions"
+            class="mt-5"
+            x-cloak
+            x-show="collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)"
+            x-bind:data-setting-inapplicable="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist)) ? 'true' : false"
+            data-setting
+            data-setting-keywords="exclude skip include only channel playlists"
+            x-effect="resetPlaylists(sourceUrl.trim())"
+            x-data={"""
+            {
+              playlistFilterMode: #{Phoenix.json_library().encode!(playlist_filter_mode_value(f))},
+              selectedPlaylists: #{Phoenix.json_library().encode!(Enum.reject(f[:excluded_playlist_ids].value || [], &(&1 in [nil, ""])))},
+              channelPlaylists: [],
+              playlistUrl: #{Phoenix.json_library().encode!(f[:original_url].value || "")},
+              playlistMessage: '',
+              loadingPlaylists: false,
+              async loadChannelPlaylists() {
+                const url = this.sourceUrl.trim()
+                this.loadingPlaylists = true
+                this.playlistMessage = ''
+                try {
+                  const response = await fetch('#{~p"/sources/channel_playlists"}', {
+                    method: 'POST',
+                    headers: {
+                      'content-type': 'application/json',
+                      'x-csrf-token': document.querySelector('meta[name=csrf-token]').content
+                    },
+                    body: JSON.stringify({
+                      url,
+                      cookies: this.$el.closest('form')?.elements.namedItem('source[cookie_behaviour]')?.value
+                    })
+                  })
+                  const body = await response.json()
+                  if (url !== this.sourceUrl.trim()) return
+                  if (!response.ok) throw new Error(body.error)
+                  this.channelPlaylists = body.playlists
+                  if (body.playlists.length === 0) this.playlistMessage = 'No playlists found.'
+                } catch (error) {
+                  if (url === this.sourceUrl.trim()) this.playlistMessage = error.message || 'Could not list playlists.'
+                } finally {
+                  this.loadingPlaylists = false
+                }
+              },
+              resetPlaylists(url) {
+                if (url === this.playlistUrl.trim()) return
+                this.playlistUrl = url
+                this.selectedPlaylists = []
+                this.channelPlaylists = []
+                this.playlistMessage = ''
+              },
+              playlistChoices() {
+                const available = new Set(this.channelPlaylists.map(playlist => playlist.id))
+                const saved = this.selectedPlaylists.filter(id => !available.has(id)).map(id => ({id, title: id}))
+                return [...saved, ...this.channelPlaylists]
+              },
+              togglePlaylist(id, checked) {
+                this.selectedPlaylists = checked
+                  ? [...new Set([...this.selectedPlaylists, id])]
+                  : this.selectedPlaylists.filter(selected => selected !== id)
+              }
+            }
+            """}
+          >
+            <p class="text-sm font-medium text-theme-on-surface">Channel playlists</p>
+
+            <div class="mt-2">
+              <input
+                type="hidden"
+                name={f[:playlist_filter_mode].name}
+                value={playlist_filter_mode_value(f)}
+                x-bind:value="playlistFilterMode"
+                x-bind:disabled="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist))"
+              />
+              <.segmented_control
+                model="playlistFilterMode"
+                aria_label="Channel playlists mode"
+                options={[
+                  {"Skip selected playlists", "'exclude'"},
+                  {"Download only selected playlists", "'include'"}
+                ]}
+              />
+            </div>
+
+            <p class="my-2 text-sm text-theme-on-surface-muted">
+              <span x-text="playlistFilterMode === 'include' ? 'Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists. Leaving every playlist unticked downloads everything.' : 'Videos in these playlists stay indexed but do not download automatically.'">
+                {if playlist_filter_mode_value(f) == "include",
+                  do:
+                    "Only videos in at least one of these playlists download automatically. Videos in no playlist are skipped, and new videos wait until a full index records their playlists. Leaving every playlist unticked downloads everything.",
+                  else: "Videos in these playlists stay indexed but do not download automatically."}
+              </span>
+              Membership updates on a full index.
+              <span x-show="playlistFilterMode !== 'include'">
+                Fast indexing can download a new video before it appears in a playlist.
+              </span>
+              Existing files are kept.
+            </p>
+
+            <.button
+              type="button"
+              variant="secondary"
+              x-on:click="loadChannelPlaylists()"
+              x-bind:disabled="loadingPlaylists || !sourceUrl.trim()"
+            >
+              <span x-text="loadingPlaylists ? 'Loading playlists…' : 'Load channel playlists'"></span>
+            </.button>
+
+            <p class="mt-2 text-sm text-theme-on-surface-muted" role="status" x-text="playlistMessage"></p>
+
+            <fieldset
+              aria-label="Channel playlists"
+              x-bind:disabled="!(collectionType === 'channel' || (isNewSource && ['automatic', 'channel'].includes(sourceType) && !looksLikePlaylist))"
+              class="mt-2 max-h-72 min-w-0 overflow-y-auto"
+            >
+              <input type="hidden" name={f[:excluded_playlist_ids].name <> "[]"} value="" />
+              <template x-for="playlist in playlistChoices()" x-bind:key="playlist.id">
+                <label class="flex min-h-11 items-center gap-2 py-1 text-sm">
+                  <input
+                    type="checkbox"
+                    class="h-4 w-4 shrink-0 accent-theme-primary"
+                    name={f[:excluded_playlist_ids].name <> "[]"}
+                    x-bind:value="playlist.id"
+                    x-bind:checked="selectedPlaylists.includes(playlist.id)"
+                    x-on:change="togglePlaylist(playlist.id, $event.target.checked)"
+                  /> <span class="min-w-0 [overflow-wrap:anywhere]" x-text="playlist.title"></span>
+                </label>
+              </template>
+            </fieldset>
+
+            <.error :for={error <- f[:playlist_filter_mode].errors}>{translate_error(error)}</.error>
+            <.error :for={error <- f[:excluded_playlist_ids].errors}>{translate_error(error)}</.error>
+          </section>
         </section>
+
         <section
           id="source-cleanup"
           data-setting-group
@@ -963,25 +1141,41 @@
             class="min-w-0 border-0 p-0 m-0"
           >
             <.form_disclosure
-              title="Title filter"
-              open={Keyword.has_key?(@changeset.errors, :title_filter_regex)}
+              title="Title & Description Filter"
+              open={
+                Enum.any?(
+                  [:title_filter_regex, :description_filter_regex, :text_filter_operator],
+                  &Keyword.has_key?(@changeset.errors, &1)
+                )
+              }
               data-setting-group
               x-data={
               """
-              Object.assign(window.pinchflatTitleFilterBuilder(#{title_filter_regex_json(f)}), {
+              Object.assign(window.pinchflatTitleFilterBuilder(#{title_filter_builder_args(f)}), {
                 titles: '',
+                videoTitle: '',
+                videoDescription: '',
                 sourceId: #{Phoenix.json_library().encode!(@changeset.data.id)},
                 busy: false,
                 tested: false,
                 error: '',
                 samples: [],
+                videos: [],
                 indexed: [],
                 matched(results) { return results.filter(result => result.match).length },
                 async test() {
                   this.busy = true;
                   this.error = '';
                   try {
-                    const body = new URLSearchParams({ regex: this.regex, titles: this.titles, source_id: this.sourceId ?? '' });
+                    const body = new URLSearchParams({
+                      regex: this.regexes.title,
+                      description_regex: this.regexes.description,
+                      operator: this.operator,
+                      titles: this.titles,
+                      video_title: this.videoTitle,
+                      video_description: this.videoDescription,
+                      source_id: this.sourceId ?? ''
+                    });
                     const response = await fetch('/sources/title_filter/test', {
                       method: 'POST',
                       headers: { 'x-csrf-token': document.querySelector('meta[name=csrf-token]').content },
@@ -990,6 +1184,7 @@
                     const data = await response.json();
                     this.error = response.ok ? '' : data.error;
                     this.samples = response.ok ? data.samples : [];
+                    this.videos = response.ok ? data.videos : [];
                     this.indexed = response.ok ? data.indexed : [];
                   } catch (_error) {
                     this.error = 'The test could not reach Pinchflat-ngx. Check the connection and try again.';
@@ -1002,11 +1197,17 @@
             }
             >
               <:status>
-                <span x-text="regex.trim() ? 'Enabled' : 'None'">
-                  {if f[:title_filter_regex].value in [nil, ""], do: "None", else: "Enabled"}
+                <span x-text="hasFilter() ? 'Enabled' : 'None'">
+                  {if Enum.all?([f[:title_filter_regex].value, f[:description_filter_regex].value], &(&1 in [nil, ""])),
+                    do: "None",
+                    else: "Enabled"}
                 </span>
               </:status>
-              <div data-setting x-data="window.pinchflatSavedTitleFilters()">
+              <div
+                data-setting
+                data-setting-keywords="title description filter regex pattern"
+                x-data="window.pinchflatSavedTitleFilters()"
+              >
                 <section
                   class="border-b border-theme-outline/35 pb-5 pt-4"
                   aria-labelledby="title-filter-stored-heading"
@@ -1029,7 +1230,7 @@
                         x-bind:class="filter.id === loadedId && 'theme-list-item-selected'"
                         x-bind:aria-current="filter.id === loadedId ? 'true' : null"
                       >
-                        <div class="min-w-0 flex-1">
+                        <div class="min-w-full flex-1 sm:min-w-0">
                           <p class="flex flex-wrap items-center gap-2 text-sm font-medium text-theme-on-surface">
                             <span class="[overflow-wrap:anywhere]" x-text="filter.name"></span>
                             <span
@@ -1052,8 +1253,9 @@
                             type="button"
                             variant="secondary"
                             size="compact"
-                            x-on:click="loadFilter(filter)"
+                            x-on:click="requestLoad(filter)"
                             x-bind:disabled="savedBusy"
+                            x-bind:aria-expanded="choosingId === filter.id"
                             x-bind:aria-label="'Load stored filter ' + filter.name"
                           >
                             Load
@@ -1069,6 +1271,35 @@
                             <span x-text="confirmDeleteId === filter.id ? 'Confirm delete' : 'Delete'">Delete</span>
                           </.button>
                         </div>
+                        <template x-if="choosingId === filter.id">
+                          <div
+                            class="flex w-full flex-wrap items-center gap-2"
+                            role="group"
+                            x-bind:aria-label="'Choose where to load ' + filter.name"
+                            data-load-choice
+                            x-init="$nextTick(() => $el.querySelector('button').focus())"
+                            x-on:keydown.escape.stop="$el.closest('li').querySelector('button').focus(); choosingId = null"
+                          >
+                            <span class="w-full text-sm text-theme-on-surface-muted sm:w-auto">Load into</span>
+                            <.button
+                              :for={{label, target} <- [{"Title", "title"}, {"Description", "description"}]}
+                              type="button"
+                              variant="secondary"
+                              size="compact"
+                              x-on:click={"$el.closest('li').querySelector('button').focus(); loadFilter(filter, '#{target}')"}
+                            >
+                              {label}
+                            </.button>
+                            <.button
+                              type="button"
+                              variant="outline"
+                              size="compact"
+                              x-on:click="$el.closest('li').querySelector('button').focus(); choosingId = null"
+                            >
+                              Cancel
+                            </.button>
+                          </div>
+                        </template>
                       </li>
                     </template>
                   </ul>
@@ -1083,11 +1314,58 @@
                   </div>
                 </section>
                 <div data-title-filter-builder>
+                  <input
+                    type="hidden"
+                    name={f[:text_filter_operator].name}
+                    value={text_filter_operator_value(f)}
+                    x-bind:value="operator"
+                  />
+                  <div class="pt-5">
+                    <div
+                      role="group"
+                      aria-label="Filter to build"
+                      class="grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 rounded-md border border-theme-outline p-0.5 sm:inline-grid sm:w-auto"
+                    >
+                      <button
+                        type="button"
+                        class="theme-filter-button rounded-m3-xs leading-tight max-sm:px-1.5 max-sm:text-xs"
+                        x-on:click="target = 'title'"
+                        x-bind:class="target === 'title' ? 'bg-theme-surface-4 text-theme-on-surface' : 'text-theme-on-surface-muted hover:text-theme-on-surface'"
+                        x-bind:aria-pressed="target === 'title'"
+                      >
+                        Title
+                      </button>
+                      <.tooltip
+                        tooltip="AND downloads a video only when it matches both filters, and a filter left empty lets everything through. OR downloads a video that matches either filter. Click to switch."
+                        tooltip_class="w-72"
+                      >
+                        <button
+                          type="button"
+                          class="theme-filter-button rounded-full border border-theme-primary/60 bg-theme-primary-container px-2 text-xs tracking-wide text-theme-on-surface"
+                          x-on:click="operator = operator === 'and' ? 'or' : 'and'"
+                          x-bind:aria-label="operator === 'and' ? 'AND: media has to match both filters. Switch to OR' : 'OR: media has to match either filter. Switch to AND'"
+                          x-text="operator === 'and' ? 'AND' : 'OR'"
+                        >
+                          {String.upcase(text_filter_operator_value(f))}
+                        </button>
+                      </.tooltip>
+                      <button
+                        type="button"
+                        class="theme-filter-button rounded-m3-xs leading-tight max-sm:px-1.5 max-sm:text-xs"
+                        x-on:click="target = 'description'"
+                        x-bind:class="target === 'description' ? 'bg-theme-surface-4 text-theme-on-surface' : 'text-theme-on-surface-muted hover:text-theme-on-surface'"
+                        x-bind:aria-pressed="target === 'description'"
+                      >
+                        Description
+                      </button>
+                    </div>
+                  </div>
+
                   <p class="mt-3 text-sm leading-5 text-theme-on-surface-muted">
                     Type a word and press Enter. Use * as a wildcard and "quotes" for phrases that contain commas.
                   </p>
                   <p x-cloak x-show="custom" class="mt-2 text-sm text-theme-warning">
-                    This source already has a regex the builder cannot read. Adding anything below replaces it.
+                    This field has a regex the builder cannot read. Adding anything below replaces it.
                   </p>
 
                   <%!-- Each list's switches are centred on its word box and may rise beside its heading --%>
@@ -1097,8 +1375,12 @@
                     data-title-filter-list={group.key}
                   >
                     <div class="flex items-center gap-1 text-sm font-medium text-theme-on-surface sm:col-start-1 sm:row-start-1">
-                      {group.label}
-                      <.info_tip id={"title-filter-#{group.key}-tip"} label={"About #{group.label}"} text={group.help} />
+                      <span x-text={"subject() + ' contains #{group.label}'"}>Title contains {group.label}</span>
+                      <.info_tip
+                        id={"title-filter-#{group.key}-tip"}
+                        label={"About contains #{group.label}"}
+                        text={group.help}
+                      />
                     </div>
                     <div
                       class="theme-chip-field sm:col-start-1 sm:row-start-2"
@@ -1127,7 +1409,7 @@
                         class="theme-chip-field-input"
                         placeholder={group.placeholder}
                         x-bind:placeholder={"terms.#{group.key}.length ? '' : '#{group.placeholder}'"}
-                        aria-label={group.label}
+                        x-bind:aria-label={"subject() + ' contains #{group.label}'"}
                         x-on:keydown={"termKeydown('#{group.key}', $event)"}
                         x-on:blur={"termBlur('#{group.key}', $event)"}
                         x-on:paste={"termPaste('#{group.key}', $event)"}
@@ -1185,30 +1467,58 @@
                     </div>
                   </div>
 
-                  <.input
-                    field={f[:title_filter_regex]}
-                    type="text"
-                    inputclass="font-mono"
-                    label="Title Filter Regex"
-                    placeholder="(?i)^How to Bike$"
-                    help={title_filter_regex_help()}
-                    html_help={true}
-                    x-model.fill="regex"
-                    x-ref="regexInput"
-                  >
-                    <:input_action>
-                      <button
-                        type="button"
-                        class="theme-field-action hover:bg-transparent"
-                        x-cloak
-                        x-show="regex.trim() !== ''"
-                        x-on:click="clearFilter(); $refs.regexInput.focus()"
-                        aria-label="Clear title filter"
-                      >
-                        <.icon name="hero-x-mark" class="h-5 w-5" />
-                      </button>
-                    </:input_action>
-                  </.input>
+                  <div>
+                    <.input
+                      field={f[:title_filter_regex]}
+                      type="text"
+                      label="Title Filter Regex"
+                      inputclass="font-mono"
+                      placeholder="(?i)^How to Bike$"
+                      help={title_filter_regex_help()}
+                      html_help={true}
+                      x-model.fill="regexes.title"
+                      x-ref="regexInput"
+                      x-on:focus="target = 'title'"
+                    >
+                      <:input_action>
+                        <button
+                          type="button"
+                          class="theme-field-action hover:bg-transparent"
+                          x-cloak
+                          x-show="regexes.title.trim() !== ''"
+                          x-on:click="target = 'title'; clearFilter(); $refs.regexInput.focus()"
+                          aria-label="Clear title filter"
+                        >
+                          <.icon name="hero-x-mark" class="h-5 w-5" />
+                        </button>
+                      </:input_action>
+                    </.input>
+                  </div>
+                  <div>
+                    <.input
+                      field={f[:description_filter_regex]}
+                      type="text"
+                      inputclass="font-mono"
+                      label="Description Filter Regex"
+                      help="Matches the full video description, including line breaks."
+                      x-model.fill="regexes.description"
+                      x-on:focus="target = 'description'"
+                      x-ref="descriptionRegexInput"
+                    >
+                      <:input_action>
+                        <button
+                          type="button"
+                          class="theme-field-action hover:bg-transparent"
+                          x-cloak
+                          x-show="regexes.description.trim() !== ''"
+                          x-on:click="target = 'description'; clearFilter(); $refs.descriptionRegexInput.focus()"
+                          aria-label="Clear description filter"
+                        >
+                          <.icon name="hero-x-mark" class="h-5 w-5" />
+                        </button>
+                      </:input_action>
+                    </.input>
+                  </div>
 
                   <div aria-live="polite">
                     <div
@@ -1233,22 +1543,46 @@
                 </div>
                 <.form_disclosure title="Test this filter">
                   <p :if={@changeset.data.id} class="mt-3 text-sm text-theme-on-surface-muted">
-                    The 50 most recently published indexed titles of this source are checked too.
+                    The 50 most recently published indexed videos of this source are checked too.
                   </p>
-                  <.input
-                    type="textarea"
-                    name="title_filter_samples"
-                    id="title-filter-samples"
-                    value=""
-                    label="Sample titles, one per line"
-                    x-model="titles"
-                  />
+                  <div>
+                    <.input
+                      type="textarea"
+                      name="title_filter_samples"
+                      id="title-filter-samples"
+                      value=""
+                      label="Sample titles, one per line"
+                      x-model="titles"
+                    />
+                  </div>
+                  <fieldset class="mt-4">
+                    <legend class="text-sm font-medium text-theme-on-surface">Sample video</legend>
+                    <p class="mt-1 text-sm text-theme-on-surface-muted">
+                      Checked with both filters, combined with AND or OR as set above.
+                    </p>
+                    <.input
+                      type="text"
+                      name="title_filter_video_title"
+                      id="title-filter-video-title"
+                      value=""
+                      label="Title"
+                      x-model="videoTitle"
+                    />
+                    <.input
+                      type="textarea"
+                      name="title_filter_video_description"
+                      id="title-filter-video-description"
+                      value=""
+                      label="Description"
+                      x-model="videoDescription"
+                    />
+                  </fieldset>
                   <div class="mt-3">
                     <.button
                       type="button"
                       variant="secondary"
                       x-on:click="test()"
-                      x-bind:disabled="busy || regex.trim() === ''"
+                      x-bind:disabled="busy || !hasFilter()"
                     >
                       Test filter
                     </.button>
@@ -1263,11 +1597,11 @@
                     >
                     </p>
 
-                    <template x-for="group in [{ label: 'Sample titles', results: samples }, { label: 'Recent indexed titles', results: indexed }]">
+                    <template x-for="group in [{ label: 'Sample titles', results: samples }, { label: 'Sample video', results: videos }, { label: 'Recent indexed videos', results: indexed }]">
                       <div x-show="tested && !error && group.results.length > 0" class="mt-4">
                         <p class="text-sm font-medium text-theme-on-surface">
                           <span x-text="group.label"></span>:
-                          <span x-text="matched(group.results) + ' of ' + group.results.length + ' would download'"></span>
+                          <span x-text="matched(group.results) + ' of ' + group.results.length + ' match'"></span>
                         </p>
                         <ul class="mt-2 space-y-1 text-sm">
                           <template x-for="result in group.results">
@@ -1286,10 +1620,10 @@
 
                     <p
                       x-cloak
-                      x-show="tested && !error && samples.length === 0 && indexed.length === 0"
+                      x-show="tested && !error && samples.length === 0 && videos.length === 0 && indexed.length === 0"
                       class="mt-3 text-sm text-theme-on-surface-muted"
                     >
-                      The regex is valid. Add sample titles above to see which ones it matches.
+                      The regex is valid. Add samples above to see which ones it matches.
                     </p>
                   </div>
                 </.form_disclosure>
@@ -1299,7 +1633,7 @@
                   x-show="showSaveBar()"
                   class="theme-save-bar mt-4"
                   role="region"
-                  aria-label="Store this title filter"
+                  aria-label="Store this filter"
                   data-title-filter-save-bar
                 >
                   <div class="flex flex-wrap items-center gap-3">
@@ -1411,48 +1745,82 @@
               title="Output path template overrides"
               open={
                 Enum.any?(
-                  [:output_path_template_override, :output_path_template_shorts_override],
+                  [
+                    :output_path_template_override,
+                    :output_path_template_shorts_override,
+                    :episode_number_regex,
+                    :episode_season_block_size
+                  ],
                   &Keyword.has_key?(@changeset.errors, &1)
-                )
+                ) || f[:episode_number_regex].value not in [nil, ""] ||
+                  f[:episode_season_block_size].value not in [nil, ""]
               }
               data-setting-group
             >
               <:status>
-                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value,
-                  do: "Customized for this source",
-                  else: "Using the media profile templates"}
+                {if f[:output_path_template_override].value || f[:output_path_template_shorts_override].value ||
+                      f[:episode_number_regex].value not in [nil, ""] ||
+                      f[:episode_season_block_size].value not in [nil, ""],
+                    do: "Customized for this source",
+                    else: "Using the media profile templates"}
               </:status>
-              <.input
-                field={f[:output_path_template_override]}
-                type="text"
-                inputclass="font-mono"
-                label="Output path template override"
-                help={output_path_template_override_help()}
-                html_help={true}
-                x-bind:placeholder="placeholders[mediaProfileId]"
-                x-model.fill="inputValue"
-              >
-                <:input_append>
-                  <button
-                    type="button"
-                    class="ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-3 py-3 text-sm font-medium text-theme-on-surface transition hover:bg-theme-surface-3 sm:px-4 md:ml-4"
-                    title="Start from the media profile template, then tweak only what you need for this source."
-                    aria-label="Insert media profile template. Start from the media profile template, then tweak only what you need for this source."
-                    x-on:click="inputValue = placeholders[mediaProfileId]"
-                  >
-                    <span class="sm:hidden"><.icon name="hero-document-duplicate" class="h-5 w-5" /></span>
-                    <span class="hidden sm:inline">Insert media profile template</span>
-                  </button>
-                </:input_append>
-              </.input>
+              <div x-data={template_picker_data()} {template_picker_events()}>
+                <.input
+                  field={f[:output_path_template_override]}
+                  type="text"
+                  inputclass="font-mono"
+                  label="Output path template override"
+                  help={output_path_template_override_help()}
+                  html_help={true}
+                  x-bind:placeholder="placeholders[mediaProfileId]"
+                  x-model.fill="inputValue"
+                  autocomplete="off"
+                  x-on:click="openTemplates()"
+                >
+                  <:input_action :if={@output_templates != []}>
+                    <.template_picker_toggle controls="output-template-options" />
+                  </:input_action>
+                  <:field_popover :if={@output_templates != []}>
+                    <%!-- On phones the insert button sits beside the field, so let the list run under it too. --%>
+                    <.template_picker_options
+                      id="output-template-options"
+                      templates={@output_templates}
+                      class="max-sm:-right-14"
+                    />
+                  </:field_popover>
+                  <:input_append>
+                    <button
+                      type="button"
+                      class="ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-3 py-3 text-sm font-medium text-theme-on-surface transition hover:bg-theme-surface-3 sm:px-4 md:ml-4"
+                      title="Start from the media profile template, then tweak only what you need for this source."
+                      aria-label="Insert media profile template. Start from the media profile template, then tweak only what you need for this source."
+                      x-on:click="inputValue = placeholders[mediaProfileId]"
+                    >
+                      <span class="sm:hidden"><.icon name="hero-document-duplicate" class="h-5 w-5" /></span>
+                      <span class="hidden sm:inline">Insert media profile template</span>
+                    </button>
+                  </:input_append>
+                </.input>
+              </div>
 
-              <.input
-                field={f[:output_path_template_shorts_override]}
-                type="text"
-                inputclass="font-mono"
-                label="Shorts output path template override (optional)"
-                help="Used for this source's YouTube Shorts. Leave blank to use the media profile's Shorts template, or the primary output path template if neither is set. Must end with .{{ ext }}. Saving leaves existing files in place; later re-downloads and quality upgrades use the new path."
-              />
+              <div x-data={template_picker_data()} {template_picker_events()}>
+                <.input
+                  field={f[:output_path_template_shorts_override]}
+                  type="text"
+                  inputclass="font-mono"
+                  label="Shorts output path template override (optional)"
+                  help="Used for this source's YouTube Shorts. Leave blank to use the media profile's Shorts template, or the primary output path template if neither is set. Must end with .{{ ext }}. Saving leaves existing files in place; later re-downloads and quality upgrades use the new path."
+                  autocomplete="off"
+                  x-on:click="openTemplates()"
+                >
+                  <:input_action :if={@output_templates != []}>
+                    <.template_picker_toggle controls="output-template-shorts-options" />
+                  </:input_action>
+                  <:field_popover :if={@output_templates != []}>
+                    <.template_picker_options id="output-template-shorts-options" templates={@output_templates} />
+                  </:field_popover>
+                </.input>
+              </div>
               <details class="mt-2 text-sm text-theme-on-surface-muted">
                 <summary class="cursor-pointer py-3 font-medium text-theme-on-surface">
                   How Shorts are identified
@@ -1462,6 +1830,24 @@
                   duration/aspect-ratio detection, which can misclassify short vertical videos.
                 </p>
               </details>
+
+              <.input
+                field={f[:episode_number_regex]}
+                type="text"
+                inputclass="font-mono"
+                label="Episode number regex (optional)"
+                placeholder={Pinchflat.Downloading.TitleEpisode.default_pattern()}
+                help="Custom PCRE pattern used by {{ title_episode }} and {{ title_episode_season }}. Leave blank for the default Ep/Episode pattern (for example, My Show - Episode 2301 -> Season 2300/S2300E2301). Uses a named episode group if present, or the first capture group."
+              />
+
+              <.input
+                field={f[:episode_season_block_size]}
+                type="number"
+                min="1"
+                max="100000"
+                label="Season block size (optional)"
+                help="Number of episodes per season block for {{ title_episode_season }}. Blank defaults to 100 (episodes 1-100 map to Season 0, 2301-2400 map to Season 2300)."
+              />
             </.form_disclosure>
           </section>
           <.yt_dlp_options_editor
@@ -1479,9 +1865,9 @@
           />
         </section>
 
-        <div class="theme-surface-raised sticky bottom-0 z-10 px-5 py-3 sm:px-7.5">
-          <.button class="w-full sm:w-auto" rounding="rounded-m3-sm">Save Source</.button>
-        </div>
+        <.form_save_bar retry={@changeset.action != nil}>
+          <.button class="shrink-0" rounding="rounded-m3-sm">Save source</.button>
+        </.form_save_bar>
       </div>
     </div>
   </section>

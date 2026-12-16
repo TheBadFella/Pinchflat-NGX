@@ -338,6 +338,26 @@
     }
   }
 
+  .theme-view-toggle {
+    @apply inline-flex items-center gap-1 rounded-m3-sm border border-theme-outline bg-theme-surface p-1;
+  }
+
+  .theme-view-toggle > button {
+    @apply inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-m3-xs px-3 py-2 text-sm font-medium text-theme-on-surface-muted transition hover:bg-theme-surface-2 hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 focus-visible:ring-offset-2 focus-visible:ring-offset-theme-bg;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true'] {
+    @apply bg-theme-primary text-theme-on-primary hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
+  .theme-view-toggle > button:disabled {
+    @apply cursor-not-allowed opacity-40 hover:bg-transparent hover:text-theme-on-surface-muted;
+  }
+
+  .theme-view-toggle > button[aria-pressed='true']:disabled {
+    @apply hover:bg-theme-primary hover:text-theme-on-primary;
+  }
+
   .theme-dropdown-option > a,
   .theme-dropdown-option > button,
   .theme-dropdown-option > form > button {
@@ -392,13 +412,35 @@
     @apply rounded-m3-md border border-theme-primary/35 bg-theme-surface-3 px-4 py-3;
   }
 
+  /* Text whose details open in a tooltip on hover, keyboard focus or tap */
+  .theme-tip-trigger {
+    @apply cursor-default rounded-m3-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70;
+  }
+
+  /* The first hidden line of collapsed text, fading out above its Show more bar */
+  .theme-fade-line {
+    @apply overflow-hidden whitespace-nowrap;
+    mask-image: linear-gradient(to bottom, rgb(0 0 0 / 0.6), transparent);
+  }
+
+  /* Full-width Show more / Show less bar with a rule either side of its label */
+  .theme-show-more {
+    @apply flex min-h-11 w-full items-center gap-2 text-sm font-medium text-theme-primary transition hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 sm:min-h-9;
+  }
+
+  .theme-show-more::before,
+  .theme-show-more::after {
+    @apply h-px flex-1 bg-theme-outline/70;
+    content: '';
+  }
+
   /* "i" button with a tip that opens on hover, keyboard focus or tap */
   .theme-info-button {
     @apply inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-theme-on-surface-muted transition hover:text-theme-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-theme-primary/70 max-sm:h-11 max-sm:w-11;
   }
 
   .theme-info-tip {
-    @apply pointer-events-none invisible absolute bottom-full z-50 mb-1 w-60 rounded-m3-sm bg-theme-surface-3 px-3 py-2 text-xs font-normal leading-5 text-theme-on-surface opacity-0 shadow-m3-2 transition;
+    @apply pointer-events-none invisible absolute bottom-full z-50 mb-1 w-60 max-w-[calc(100vw-1rem)] rounded-m3-sm bg-theme-surface-3 px-3 py-2 text-xs font-normal leading-5 text-theme-on-surface opacity-0 shadow-m3-2 transition-[opacity,visibility];
   }
 
   .theme-info:hover .theme-info-tip,
@@ -528,10 +570,15 @@
     @apply pointer-events-none fixed inset-x-4 bottom-4 z-50 flex flex-col items-end gap-3 sm:bottom-6 sm:left-auto sm:right-6 sm:w-96;
   }
 
-  [data-settings-dirty] > .theme-toast-stack {
+  /* Below lg, lift toasts above the floating Settings save card and the forms' save bar. */
+  [data-settings-dirty] > .theme-toast-stack,
+  body:has([data-save-bar]) .theme-toast-stack {
     bottom: calc(max(1rem, env(safe-area-inset-bottom)) + 4.75rem);
     @variant sm {
       bottom: 6.25rem;
+    }
+    @variant lg {
+      bottom: 1.5rem;
     }
   }
 

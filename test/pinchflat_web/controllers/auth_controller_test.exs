@@ -332,9 +332,9 @@ defmodule PinchflatWeb.AuthControllerTest do
     test "management API routes require credentials even when the browser uses SSO", %{conn: conn} do
       Application.put_env(:pinchflat, :oidc, @oidc_config)
 
-      conn = get(conn, ~p"/api/media/recent_downloads")
-
-      assert conn.status == 401
+      assert get(conn, ~p"/api/media/recent_downloads").status == 401
+      assert get(conn, ~p"/api/sources").status == 401
+      assert post(conn, ~p"/api/sources", %{source: %{}}).status == 401
     end
 
     test "the healthcheck stays reachable without an SSO session", %{conn: conn} do

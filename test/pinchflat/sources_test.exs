@@ -794,19 +794,19 @@ defmodule Pinchflat.SourcesTest do
       assert_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
     end
 
-    test "fast_index forces the index frequency to be a default value" do
+    test "fast indexing preserves the requested full-index interval" do
       expect(YtDlpRunnerMock, :run, &channel_mock/5)
 
       valid_attrs = %{
         media_profile_id: media_profile_fixture().id,
         original_url: "https://www.youtube.com/channel/abc123",
         fast_index: true,
-        index_frequency_minutes: 0
+        index_frequency_minutes: 360
       }
 
-      assert {:ok, %Source{} = source} = Sources.create_source(valid_attrs)
-
-      assert source.index_frequency_minutes == Source.index_frequency_when_fast_indexing()
+      assert {:ok, %Source{index_frequency_minutes: 360} = source} = Sources.create_source(valid_attrs)
+      assert_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
+      assert_enqueued(worker: FastIndexingWorker, args: %{"id" => source.id})
     end
 
     test "disabling fast index will not change the index frequency" do
@@ -1336,13 +1336,19 @@ defmodule Pinchflat.SourcesTest do
       refute_enqueued(worker: FastIndexingWorker)
     end
 
-    test "fast_index forces the index frequency to be a default value" do
-      source = source_fixture(%{fast_index: true})
-      update_attrs = %{index_frequency_minutes: 0}
+    test "fast indexing preserves the requested full-index interval" do
+      source = source_fixture(%{fast_index: true, index_frequency_minutes: 43_200})
+      {:ok, fast_job} = Oban.insert(FastIndexingWorker.new(%{"id" => source.id}))
+      task_fixture(source_id: source.id, job_id: fast_job.id)
+      {:ok, full_job} = Oban.insert(MediaCollectionIndexingWorker.new(%{"id" => source.id}))
+      task_fixture(source_id: source.id, job_id: full_job.id)
 
-      assert {:ok, source} = Sources.update_source(source, update_attrs)
+      assert {:ok, %{index_frequency_minutes: 360, fast_index: true}} =
+               Sources.update_source(source, %{index_frequency_minutes: 360})
 
-      assert source.index_frequency_minutes == Source.index_frequency_when_fast_indexing()
+      assert Oban.Job |> Repo.get!(fast_job.id) |> Map.fetch!(:state) == "available"
+      assert [replacement] = all_enqueued(worker: MediaCollectionIndexingWorker, args: %{"id" => source.id})
+      assert replacement.id != full_job.id
     end
 
     test "disabling fast index will not change the index frequency" do
@@ -1551,6 +1557,31 @@ defmodule Pinchflat.SourcesTest do
       assert {:ok, %Source{}} = Sources.delete_source(source, delete_files: true)
 
       refute File.exists?(media_item.media_filepath)
+    end
+
+    test "preserves media and channel artwork referenced by another acquisition" do
+      video_id = "QDaiASMR001"
+      nfo_path = FilesystemUtils.generate_metadata_tmpfile(:nfo)
+      File.write!(nfo_path, "shared channel metadata")
+
+      single = source_fixture(%{collection_type: :video, collection_id: video_id, nfo_filepath: nfo_path})
+      channel = source_fixture(%{nfo_filepath: nfo_path})
+
+      original = media_item_with_attachments(%{source_id: single.id, media_id: video_id})
+
+      subscribed =
+        media_item_fixture(%{source_id: channel.id, media_id: video_id, media_filepath: original.media_filepath})
+
+      bytes = File.read!(original.media_filepath)
+
+      assert {:ok, _} = Sources.delete_source(single, delete_files: true)
+      assert Repo.reload!(subscribed).media_filepath == original.media_filepath
+      assert File.read!(subscribed.media_filepath) == bytes
+      assert File.read!(nfo_path) == "shared channel metadata"
+
+      assert {:ok, _} = Sources.delete_source(channel, delete_files: true)
+      refute File.exists?(subscribed.media_filepath)
+      refute File.exists?(nfo_path)
     end
 
     test "deletes the source's non-metadata files" do
@@ -1929,6 +1960,29 @@ defmodule Pinchflat.SourcesTest do
     end
   end
 
+  describe "text filter settings" do
+    test "default to either filter being enough" do
+      assert source_fixture().text_filter_operator == :or
+    end
+
+    test "rejects an unknown or missing operator" do
+      source = source_fixture()
+      assert {:error, _} = Sources.update_source(source, %{text_filter_operator: "xor"})
+      assert {:error, _} = Sources.update_source(source, %{text_filter_operator: nil})
+    end
+
+    test "queues newly eligible media when the operator changes" do
+      source =
+        source_fixture(%{title_filter_regex: "bike", description_filter_regex: "repair", text_filter_operator: :and})
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "Bike repair"})
+
+      refute_enqueued(worker: MediaDownloadWorker)
+      assert {:ok, _} = Sources.update_source(source, %{text_filter_operator: :or})
+      assert_enqueued(worker: MediaDownloadWorker)
+    end
+  end
+
   describe "saved title filters" do
     test "create_saved_title_filter/1 stores a trimmed name and regex" do
       assert {:ok, filter} =
@@ -2020,6 +2074,35 @@ defmodule Pinchflat.SourcesTest do
 
       assert length(Sources.search_sources("limit source", limit: 2)) == 2
       assert Sources.search_sources(" ") == []
+    end
+  end
+
+  describe "set_selected_sources_cookie_behaviour/2" do
+    test "updates valid sources and skips incompatible player clients with the first reason" do
+      first = source_fixture(%{custom_name: "Alpha", cookie_behaviour: :disabled})
+      second = source_fixture(%{custom_name: "Bravo", cookie_behaviour: :when_needed})
+
+      incompatible =
+        source_fixture(%{custom_name: "Android Chan", player_client: :android, cookie_behaviour: :disabled})
+
+      ids = Enum.map([first, second, incompatible], &to_string(&1.id))
+
+      assert {:ok, %{updated: 2, skipped: 1, first_error: {^incompatible, changeset}}} =
+               Sources.set_selected_sources_cookie_behaviour(ids, :all_operations)
+
+      assert "does not support account cookies; set Cookie Behaviour to Disabled" in errors_on(changeset).player_client
+      assert Repo.reload!(first).cookie_behaviour == :all_operations
+      assert Repo.reload!(second).cookie_behaviour == :all_operations
+      assert Repo.reload!(incompatible).cookie_behaviour == :disabled
+    end
+
+    test "rejects invalid cookie behaviour or invalid source selections" do
+      source = source_fixture()
+
+      assert {:error, :invalid_cookie_behaviour} =
+               Sources.set_selected_sources_cookie_behaviour(["#{source.id}"], "bogus")
+
+      assert {:error, :invalid_selection} = Sources.set_selected_sources_cookie_behaviour([], :when_needed)
     end
   end
 end

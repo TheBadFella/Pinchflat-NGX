@@ -2,10 +2,10 @@
   x-data="settingsPage()"
   data-settings-retry={@changeset.action != nil}
   x-bind:data-settings-dirty="settingsDirty || $el.hasAttribute('data-settings-retry')"
-  x-bind:class="{ 'pb-24': settingsDirty || $el.hasAttribute('data-settings-retry') }"
+  x-bind:class="{ 'pb-24 lg:pb-0': settingsDirty || $el.hasAttribute('data-settings-retry') }"
 >
   <div :if={message = Phoenix.Flash.get(@conn.assigns.flash, :settings_saved)} class="theme-toast-stack">
-    <.flash id="settings-saved-toast" kind={:info} toast>{message}</.flash>
+    <.flash id="settings-saved-toast" kind={:info}>{message}</.flash>
   </div>
 
   <h2 class="mb-6 ml-4 text-title-md2 font-bold text-theme-on-surface">Settings</h2>
@@ -28,7 +28,12 @@
         {"settings-cookies", "Cookies"},
         {"api-access-settings", "API and access"}
       ]}
-    />
+      retry={@changeset.action != nil}
+    >
+      <:save>
+        <.button variant="primary" class="w-full" form="settings-form">Save changes</.button>
+      </:save>
+    </.settings_nav>
 
     <div data-settings class="mt-6 flex min-w-0 flex-col gap-6 lg:mt-0">
       <.settings_no_match class="theme-surface-raised px-5 py-8 text-center sm:px-7.5" />

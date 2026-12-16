@@ -9,14 +9,17 @@ defmodule Pinchflat.Sources do
 
   alias Pinchflat.Repo
   alias Pinchflat.Media
+  alias Pinchflat.DeletionHistory
   alias Pinchflat.MediaWatch
   alias Pinchflat.Tasks
   alias Pinchflat.Tasks.Task
-  alias Pinchflat.Sources.Source
-  alias Pinchflat.Sources.DirectoryMove
   alias Pinchflat.Sources.CustomPoster
+  alias Pinchflat.Sources.DirectoryMove
+  alias Pinchflat.Sources.PlaylistFiles
   alias Pinchflat.Sources.SavedTitleFilter
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.SourceDeletionWorker
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.YtDlp.MediaCollection
@@ -28,15 +31,32 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.SlowIndexing.SlowIndexingHelpers
   alias Pinchflat.FastIndexing.FastIndexingHelpers
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
+  alias Pinchflat.Settings
   alias Pinchflat.Settings.PendingMediaItemOptions
   alias Pinchflat.Settings.ScopedYtDlpOptions
 
   @selection_limit 500
+  @cookie_behaviours [:disabled, :when_needed, :all_operations]
 
   @automated_metadata_lock_fields %{
     custom_name: :custom_name_locked,
     description: :description_locked
   }
+
+  @playlist_file_sync_fields ~w(
+    playlist_files
+    excluded_playlist_ids
+    playlist_filter_mode
+    download_subdirectory
+    output_path_template_override
+    output_path_template_shorts_override
+    media_profile_id
+    custom_name
+    collection_name
+    collection_id
+    collection_type
+    playlist_subfolders
+  )a
 
   @doc """
   Pauses downloads for up to #{@selection_limit} available sources without disabling monitoring
@@ -162,19 +182,79 @@ defmodule Pinchflat.Sources do
   end
 
   @doc """
-  Sets how often up to #{@selection_limit} selected sources are indexed. Sources with fast
-  indexing, and single videos, keep their fixed schedule and are counted as skipped.
+  Sets the full-index interval for up to #{@selection_limit} selected sources.
+  Single video sources keep their fixed schedule and are counted as skipped.
 
   Returns {:ok, %{updated: integer(), skipped: integer()}} | {:error, term()}
   """
   def set_selected_sources_index_frequency(ids, minutes) when is_integer(minutes) do
+    update_selected_collection_indexing(ids, %{index_frequency_minutes: minutes})
+  end
+
+  @doc """
+  Turns fast indexing on or off for selected channels and playlists.
+  Single-video sources are skipped.
+
+  Returns {:ok, %{updated: integer(), skipped: integer()}} | {:error, term()}
+  """
+  def set_selected_sources_fast_index(ids, enabled) when is_boolean(enabled) do
+    update_selected_collection_indexing(ids, %{fast_index: enabled})
+  end
+
+  @doc """
+  Sets cookie behaviour for up to #{@selection_limit} selected sources through `update_source/2`.
+  Sources whose settings fail validation are skipped and counted, with the first error returned.
+
+  Returns {:ok, %{updated: integer(), skipped: integer(), first_error: {Source.t(), term()} | nil}} | {:error, term()}
+  """
+  def set_selected_sources_cookie_behaviour(ids, behaviour) do
+    case parse_cookie_behaviour(behaviour) do
+      {:ok, behaviour_atom} ->
+        Repo.transaction(fn ->
+          case get_selected_sources(ids, lock: true) do
+            {:ok, sources} ->
+              Enum.reduce(
+                sources,
+                %{updated: 0, skipped: 0, first_error: nil},
+                &set_cookie_behaviour(&1, &2, behaviour_atom)
+              )
+
+            {:error, reason} ->
+              Repo.rollback(reason)
+          end
+        end)
+
+      :error ->
+        {:error, :invalid_cookie_behaviour}
+    end
+  end
+
+  defp set_cookie_behaviour(source, acc, behaviour) do
+    case update_source(source, %{cookie_behaviour: behaviour}) do
+      {:ok, _updated} -> %{acc | updated: acc.updated + 1}
+      {:error, reason} -> %{acc | skipped: acc.skipped + 1, first_error: acc.first_error || {source, reason}}
+    end
+  end
+
+  defp parse_cookie_behaviour(behaviour) when behaviour in @cookie_behaviours, do: {:ok, behaviour}
+
+  defp parse_cookie_behaviour(behaviour) when is_binary(behaviour) do
+    case Enum.find(@cookie_behaviours, &(Atom.to_string(&1) == behaviour)) do
+      nil -> :error
+      atom -> {:ok, atom}
+    end
+  end
+
+  defp parse_cookie_behaviour(_), do: :error
+
+  defp update_selected_collection_indexing(ids, attrs) do
     Repo.transaction(fn ->
       case get_selected_sources(ids, lock: true) do
         {:ok, sources} ->
-          {fixed, changeable} = Enum.split_with(sources, &(&1.fast_index or &1.collection_type == :video))
+          {fixed, changeable} = Enum.split_with(sources, &(&1.collection_type == :video))
 
           Enum.each(changeable, fn source ->
-            case update_source(source, %{index_frequency_minutes: minutes}) do
+            case update_source(source, attrs) do
               {:ok, _updated} -> :ok
               {:error, changeset} -> Repo.rollback(changeset)
             end
@@ -396,18 +476,81 @@ defmodule Pinchflat.Sources do
   end
 
   @doc """
-  Returns the titles of a source's most recently published indexed media.
+  Checks unsaved title and description filter settings against a source's most
+  recently published indexed media, with the matcher that decides which media
+  is downloaded.
 
-  Returns [binary()]
+  Returns {:ok, [%{title: binary(), match: boolean()}]} | {:error, binary()}
   """
-  def recent_media_titles(source_id, limit) do
-    from(mi in MediaItem,
-      where: mi.source_id == ^source_id and not is_nil(mi.title),
-      order_by: [desc: mi.uploaded_at, desc: mi.id],
-      limit: ^limit,
-      select: mi.title
-    )
-    |> Repo.all()
+  def test_text_filters(source_id, settings, limit) do
+    draft_source =
+      from(s in Source,
+        select: %{
+          id: s.id,
+          title_language: s.title_language,
+          title_filter_regex: type(^settings.title_filter_regex, :string),
+          description_filter_regex: type(^settings.description_filter_regex, :string),
+          text_filter_operator: type(^to_string(settings.text_filter_operator), :string)
+        }
+      )
+
+    results =
+      from(mi in MediaItem,
+        join: source in subquery(draft_source),
+        on: source.id == mi.source_id,
+        where: mi.source_id == ^source_id and not is_nil(mi.title),
+        order_by: [desc: mi.uploaded_at, desc: mi.id],
+        limit: ^limit,
+        select: ^%{title: dynamic([mi], mi.title), match: MediaQuery.matches_source_text_filters()}
+      )
+      |> Repo.all()
+
+    {:ok, Enum.map(results, &%{&1 | match: &1.match in [true, 1]})}
+  rescue
+    error in [Exqlite.Error, Postgrex.Error] -> {:error, Exception.message(error)}
+  end
+
+  @doc """
+  Checks one sample video's title and description against draft text filter
+  settings with the same database matcher that decides which media is
+  downloaded, so a filter that depends on the description can be tried before
+  anything is indexed.
+
+  Returns {:ok, boolean()} | {:error, binary()}
+  """
+  def test_text_filter_sample(settings, title, description) do
+    draft_source = [
+      %{
+        id: 0,
+        title_language: nil,
+        title_filter_regex: settings.title_filter_regex,
+        description_filter_regex: settings.description_filter_regex,
+        text_filter_operator: to_string(settings.text_filter_operator)
+      }
+    ]
+
+    draft_source_types = %{
+      id: :integer,
+      title_language: :string,
+      title_filter_regex: :string,
+      description_filter_regex: :string,
+      text_filter_operator: :string
+    }
+
+    sample = [%{source_id: 0, title: title, translated_title: nil, description: description}]
+    sample_types = %{source_id: :integer, title: :string, translated_title: :string, description: :string}
+
+    match =
+      from(mi in values(sample, sample_types),
+        join: source in values(draft_source, draft_source_types),
+        on: source.id == mi.source_id,
+        select: ^MediaQuery.matches_source_text_filters()
+      )
+      |> Repo.one!()
+
+    {:ok, match in [true, 1]}
+  rescue
+    error in [Exqlite.Error, Postgrex.Error] -> {:error, Exception.message(error)}
   end
 
   @doc """
@@ -481,12 +624,43 @@ defmodule Pinchflat.Sources do
 
   Returns boolean()
   """
+  def use_cookies?(%Source{cookie_site: site}, _operation) when is_binary(site) and site != "", do: false
+
   def use_cookies?(source, operation) when operation in [:indexing, :downloading, :metadata, :error_recovery] do
     case source.cookie_behaviour do
       :disabled -> false
       :all_operations -> true
       :when_needed -> operation in [:indexing, :error_recovery]
     end
+  end
+
+  @doc """
+  Resolves yt-dlp runner cookie options for `source` and `operation`, invoking
+  `fun` with those options merged into `:base_opts`.
+
+  When `source.cookie_site` is set, an isolated snapshot of that site's cookie
+  file is passed as `:cookies_filepath` with `use_cookies: false`. Otherwise
+  `use_cookies` is resolved from `use_cookies?/2`.
+  """
+  def with_cookie_options(source, operation, opts \\ [], fun)
+
+  def with_cookie_options(%Source{cookie_site: site}, _operation, opts, fun)
+      when is_binary(site) and site != "" and is_function(fun, 1) do
+    base_opts = Keyword.get(opts, :base_opts, [])
+
+    if Keyword.get(opts, :cookie_compatible?, true) do
+      Pinchflat.OtherSites.SiteCookies.with_runner_options(site, base_opts, fun)
+    else
+      fun.(Keyword.merge(base_opts, use_cookies: false))
+    end
+  end
+
+  def with_cookie_options(source, operation, opts, fun) when is_function(fun, 1) do
+    base_opts = Keyword.get(opts, :base_opts, [])
+    force_use_cookies = Keyword.get(opts, :force_use_cookies, false)
+    cookie_compatible? = Keyword.get(opts, :cookie_compatible?, true)
+    should_use = (force_use_cookies || use_cookies?(source, operation)) && cookie_compatible?
+    fun.(Keyword.merge(base_opts, use_cookies: should_use))
   end
 
   @doc """
@@ -929,11 +1103,13 @@ defmodule Pinchflat.Sources do
   Returns {:ok, %Source{}} | {:error, %Ecto.Changeset{}}
   """
   def create_source(attrs, opts \\ []) do
+    attrs = put_default_cookie_behaviour(attrs)
+
     case change_source(%Source{}, attrs, :initial) do
       %Ecto.Changeset{valid?: true} ->
         %Source{}
         |> maybe_change_source_from_url(attrs)
-        |> maybe_change_indexing_frequency()
+        |> maybe_disable_recurring_indexing_for_single_video()
         |> maybe_enable_manual_selection(opts)
         |> commit_and_handle_tasks(opts)
 
@@ -941,6 +1117,107 @@ defmodule Pinchflat.Sources do
         Repo.insert(changeset)
     end
   end
+
+  @doc """
+  Creates an archived YouTube channel without remote lookup or indexing jobs.
+  """
+  def create_archived_channel(attrs) do
+    attrs |> Source.archived_channel_changeset() |> Repo.insert()
+  end
+
+  @doc """
+  Archives an existing channel while preserving its files and source settings.
+  Refuses the conversion while jobs that can change the channel are running.
+  """
+  def archive_channel(%Source{id: id}) do
+    :global.trans({__MODULE__.DirectoryMove, self()}, fn ->
+      with_move_queues_paused(fn ->
+        source = get_source!(id)
+
+        cond do
+          source.collection_type != :channel or Source.other_site?(source) ->
+            {:error, :not_youtube_channel}
+
+          not is_nil(source.marked_for_deletion_at) ->
+            {:error, :source_being_deleted}
+
+          Source.archived?(source) ->
+            {:ok, source}
+
+          archive_jobs_running?(source) ->
+            {:error, :source_jobs_running}
+
+          true ->
+            source
+            |> Ecto.Changeset.change(archived_at: DateTime.utc_now(:second), enabled: false, download_media: false)
+            |> commit_and_handle_tasks(run_post_commit_tasks: false)
+        end
+      end)
+    end)
+  end
+
+  @doc """
+  Activates an archive if YouTube resolves the same channel.
+  Automatic downloading stays off until explicitly enabled.
+  """
+  def activate_archived_channel(%Source{archived_at: archived_at} = source) when not is_nil(archived_at) do
+    opts =
+      DownloadOptionBuilder.player_client_options(source.player_client) ++ Pinchflat.YtDlp.PoTokenProvider.options()
+
+    lookup = [source_type: :channel, use_cookies: source.cookie_behaviour == :all_operations, skip_sleep_interval: true]
+    channel_id = source.collection_id
+
+    with {:ok, %{channel_id: ^channel_id} = details} <-
+           MediaCollection.get_source_details(source.original_url, opts, lookup),
+         :channel <- detected_source_type(details) do
+      :global.trans({__MODULE__.DirectoryMove, self()}, fn ->
+        current = get_source!(source.id)
+
+        if current.archived_at == archived_at and is_nil(current.marked_for_deletion_at) do
+          current
+          |> Ecto.Changeset.change(
+            archived_at: nil,
+            enabled: true,
+            download_media: false,
+            removed_at: nil,
+            removed_reason: nil
+          )
+          |> commit_and_handle_tasks([])
+        else
+          {:error, :source_changed}
+        end
+      end)
+    else
+      _ -> {:error, :archived_channel_unavailable}
+    end
+  end
+
+  def activate_archived_channel(%Source{}), do: {:error, :not_archived}
+
+  defp archive_jobs_running?(source) do
+    active_source_jobs?(source) or
+      Repo.exists?(
+        from job in Oban.Job,
+          where: job.state == "executing",
+          where:
+            job.worker in [
+              "Pinchflat.Downloading.MediaRetentionWorker",
+              "Pinchflat.MediaWatch.ObservationWorker"
+            ]
+      )
+  end
+
+  defp put_default_cookie_behaviour(attrs) when is_map(attrs) do
+    if Map.get(attrs, :cookie_behaviour) in [nil, ""] and
+         Map.get(attrs, "cookie_behaviour") in [nil, ""] do
+      key = if Enum.any?(Map.keys(attrs), &is_binary/1), do: "cookie_behaviour", else: :cookie_behaviour
+      Map.put(attrs, key, Settings.default_cookie_behaviour())
+    else
+      attrs
+    end
+  end
+
+  defp put_default_cookie_behaviour(attrs), do: attrs
 
   @doc """
   Enriches attrs for the New Source form using metadata from `original_url`.
@@ -962,6 +1239,7 @@ defmodule Pinchflat.Sources do
     if is_binary(original_url) and should_enrich_new_source_from_url?(attrs) do
       cookie_behaviour = Keyword.get(opts, :cookie_behaviour, :disabled)
       source_type = enrichment_lookup_source_type(attrs)
+      original_url = Source.normalize_playlist_watch_url(original_url, source_type)
       should_use_cookies = cookie_behaviour == :all_operations and cookie_file_configured?()
       watch_later? = watch_later_source?(original_url, source_type)
 
@@ -1020,7 +1298,7 @@ defmodule Pinchflat.Sources do
       %Ecto.Changeset{valid?: true} ->
         source
         |> maybe_change_source_from_url(attrs)
-        |> maybe_change_indexing_frequency()
+        |> maybe_disable_recurring_indexing_for_single_video()
         |> maybe_change_source_directory_paths()
         |> commit_and_handle_tasks(opts)
 
@@ -1049,7 +1327,8 @@ defmodule Pinchflat.Sources do
 
   @doc """
   Deletes a source, its media items, and its associated tasks (of any state).
-  Can optionally delete the source's media files.
+  Can optionally delete the source's media files. The deletion is recorded in
+  the deletion history with `opts[:reason]` (default `:user`).
 
   Returns {:ok, %Source{}} | {:error, %Ecto.Changeset{}}
   """
@@ -1065,14 +1344,24 @@ defmodule Pinchflat.Sources do
     # keep-files delete must not strand a watched artifact without a tombstone.
     result =
       with false <- Enum.any?(items, &(MediaWatch.watched?(&1.id) or Media.pending_first_artifact?(&1))),
+           existing_paths = existing_media_paths(items, delete_files),
+           playlist_directory = if(delete_files, do: PlaylistFiles.directory_for(source, existing_paths)),
            :ok <- delete_source_items(items, delete_files) do
         Tasks.delete_tasks_for(source)
-        if delete_files, do: delete_source_files(source)
+        if delete_files, do: delete_source_files(source, playlist_directory)
         delete_internal_metadata_files(source)
 
         case Repo.delete(source) do
           {:ok, _deleted_source} = result ->
             CustomPoster.delete_owned_file(source)
+            removed_count = Enum.count(existing_paths, &(not File.exists?(&1)))
+
+            DeletionHistory.record_source_deletion(
+              source,
+              length(items),
+              Keyword.put(opts, :media_files_removed, removed_count)
+            )
+
             result
 
           error ->
@@ -1084,10 +1373,30 @@ defmodule Pinchflat.Sources do
       end
 
     if match?({:error, reason} when reason in [:watch_hold, :watch_tombstone_required], result) do
-      Repo.update_all(from(s in Source, where: s.id == ^source.id), set: [marked_for_deletion_at: nil])
+      clear_deletion_mark(source.id)
     end
 
     result
+  end
+
+  @doc """
+  Clears `marked_for_deletion_at` for a source so it becomes visible and
+  deletable again after a deletion failure.
+
+  Returns :ok
+  """
+  def clear_deletion_mark(source_id) do
+    Repo.update_all(from(s in Source, where: s.id == ^source_id), set: [marked_for_deletion_at: nil])
+    :ok
+  end
+
+  defp existing_media_paths(_items, false), do: []
+
+  defp existing_media_paths(items, true) do
+    items
+    |> Enum.map(& &1.media_filepath)
+    |> Enum.uniq()
+    |> Enum.filter(&(is_binary(&1) and File.regular?(&1)))
   end
 
   defp delete_source_items(items, delete_files) do
@@ -1206,13 +1515,16 @@ defmodule Pinchflat.Sources do
     end
   end
 
-  defp delete_source_files(source) do
+  defp delete_source_files(source, playlist_directory) do
     mapped_struct = Map.from_struct(source)
 
     Source.filepath_attributes()
     |> Enum.map(fn field -> mapped_struct[field] end)
     |> Enum.filter(&is_binary/1)
+    |> Enum.reject(&FileReferences.shared?(&1, source_id: source.id))
     |> Enum.each(&FilesystemUtils.delete_file_and_remove_empty_directories/1)
+
+    PlaylistFiles.delete_marked_files(source, playlist_directory)
   end
 
   defp delete_internal_metadata_files(source) do
@@ -1449,12 +1761,6 @@ defmodule Pinchflat.Sources do
   defp source_type_label(:playlist), do: "Playlist"
   defp source_type_label(:video), do: "Video"
 
-  defp maybe_change_indexing_frequency(changeset) do
-    changeset
-    |> maybe_disable_recurring_indexing_for_single_video()
-    |> maybe_change_fast_index_frequency()
-  end
-
   defp maybe_change_source_directory_paths(
          %{
            data: %{__meta__: %{state: :loaded}, series_directory: old_series_directory},
@@ -1574,20 +1880,6 @@ defmodule Pinchflat.Sources do
     end
   end
 
-  defp maybe_change_fast_index_frequency(changeset) do
-    fast_index = Ecto.Changeset.get_field(changeset, :fast_index)
-
-    if fast_index do
-      Ecto.Changeset.put_change(
-        changeset,
-        :index_frequency_minutes,
-        Source.index_frequency_when_fast_indexing()
-      )
-    else
-      changeset
-    end
-  end
-
   defp commit_and_handle_tasks(%{valid?: true} = changeset, opts) do
     case source_directory_move_plan(changeset) do
       nil -> commit_without_move(changeset, opts)
@@ -1686,9 +1978,10 @@ defmodule Pinchflat.Sources do
 
   defp schedule_after_commit(changeset, source, opts) do
     results = [
-      maybe_handle_media_tasks(changeset, source),
-      maybe_run_indexing_task(changeset, source),
-      maybe_run_metadata_storage_task(changeset, source)
+      unless(Source.archived?(source), do: maybe_handle_media_tasks(changeset, source)),
+      unless(Source.archived?(source), do: maybe_run_indexing_task(changeset, source)),
+      unless(Source.archived?(source), do: maybe_run_metadata_storage_task(changeset, source)),
+      maybe_sync_playlist_files(changeset, source)
     ]
 
     warnings =
@@ -1733,6 +2026,13 @@ defmodule Pinchflat.Sources do
       {:error, reason} ->
         ScopedYtDlpOptions.restore(:source, changeset.data.id, prior, payload)
         {:error, directory_move_error(changeset, reason)}
+
+      {:ok, %Source{} = source} ->
+        if Keyword.get(opts, :run_post_commit_tasks, true) do
+          maybe_sync_playlist_files(changeset, source)
+        end
+
+        {:ok, source}
 
       result ->
         result
@@ -2083,10 +2383,14 @@ defmodule Pinchflat.Sources do
         {%{enabled: false}, _} ->
           DownloadingHelpers.dequeue_pending_download_tasks(source)
 
+        {%{excluded_playlist_ids: []}, %{enabled: true, download_media: true}} ->
+          DownloadingHelpers.enqueue_pending_download_tasks(source)
+
         # A relaxed or cleared cutoff or filter can make indexed media eligible again.
         {changes, %{enabled: true, download_media: true}}
         when is_map_key(changes, :download_cutoff_date) or is_map_key(changes, :download_cutoff_days) or
-               is_map_key(changes, :title_filter_regex) or is_map_key(changes, :min_duration_seconds) or
+               is_map_key(changes, :title_filter_regex) or is_map_key(changes, :description_filter_regex) or
+               is_map_key(changes, :text_filter_operator) or is_map_key(changes, :min_duration_seconds) or
                is_map_key(changes, :max_duration_seconds) ->
           DownloadingHelpers.enqueue_pending_download_tasks(source)
 
@@ -2097,6 +2401,20 @@ defmodule Pinchflat.Sources do
 
     :ok
   end
+
+  defp maybe_sync_playlist_files(
+         %{data: %{__meta__: %{state: :loaded}}, changes: changes},
+         %Source{collection_type: type} = source
+       )
+       when type in [:channel, :playlist] do
+    if Enum.any?(@playlist_file_sync_fields, &Map.has_key?(changes, &1)) do
+      _ = PlaylistFiles.sync(source)
+    end
+
+    :ok
+  end
+
+  defp maybe_sync_playlist_files(_changeset, _source), do: :ok
 
   defp maybe_apply_automated_metadata_locks(source, attrs, opts) do
     if Keyword.get(opts, :automated_metadata_refresh, false) do
@@ -2176,6 +2494,12 @@ defmodule Pinchflat.Sources do
     applied_changes = Ecto.Changeset.apply_changes(changeset)
 
     case {current_changes, applied_changes} do
+      {%{playlist_exclusions_synced: false}, %{enabled: true}} ->
+        SlowIndexingHelpers.kickoff_indexing_task(source, %{force: true})
+
+      {%{enabled: true}, %{playlist_exclusions_synced: false}} ->
+        SlowIndexingHelpers.kickoff_indexing_task(source, %{force: true})
+
       # Widening the index cutoff further into the past means videos that were
       # previously out of range are now in range, so we need to re-crawl. This
       # must be a *forced* index: a normal scheduled index builds a

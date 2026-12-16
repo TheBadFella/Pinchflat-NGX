@@ -216,7 +216,7 @@ defmodule Pinchflat.YtDlp.Media do
       livestream: !!response["live_status"] && response["live_status"] != "not_live",
       duration_seconds: response["duration"] && round(response["duration"]),
       short_form_content: indexed_short_form_content(response, Keyword.get(opts, :content_type)),
-      uploaded_at: response["upload_date"] && parse_uploaded_at(response),
+      uploaded_at: (response["upload_date"] || response["timestamp"]) && parse_uploaded_at(response),
       playlist_index: response["playlist_index"] || 0,
       availability: normalize_availability(response["availability"]),
       channel_id: response["channel_id"],

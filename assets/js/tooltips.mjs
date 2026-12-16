@@ -104,7 +104,25 @@ function isControlIn(anchor, target) {
   return !!control && anchor.contains(control)
 }
 
+// An `info_tip` opens beside its button with CSS alone; slide it sideways when that would cross a
+// screen edge, as it does beside a button near the left of a phone screen.
+function fitInfoTip(target) {
+  const tip =
+    target instanceof Element && target.closest('.theme-info')?.querySelector('.theme-info-tip')
+  if (!tip) return
+
+  tip.style.translate = ''
+  const box = tip.getBoundingClientRect()
+  const viewportWidth = document.documentElement.clientWidth
+  const shift = Math.max(EDGE - box.left, 0) || Math.min(viewportWidth - EDGE - box.right, 0)
+  tip.style.translate = shift ? `${shift}px 0` : ''
+}
+
 export function installTooltips(root = document) {
+  ;['pointerover', 'focusin', 'pointerdown'].forEach((type) =>
+    root.addEventListener(type, (event) => fitInfoTip(event.target), true)
+  )
+
   root.addEventListener('pointerover', (event) => {
     if (event.pointerType !== 'mouse') return
     const anchor = anchorFrom(event.target)

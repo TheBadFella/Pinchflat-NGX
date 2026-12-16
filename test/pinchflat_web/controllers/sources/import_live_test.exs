@@ -89,4 +89,34 @@ defmodule PinchflatWeb.Sources.ImportLiveTest do
     assert html =~ "Import stopped for migration review"
     assert Repo.aggregate(Pinchflat.Sources.Source, :count) == 0
   end
+
+  test "imported sources use the configured default cookie behaviour", %{conn: conn, profile: profile} do
+    assert {:ok, "when_needed"} = Pinchflat.Settings.set(default_cookie_behaviour: "when_needed")
+
+    expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _output, _system_opts ->
+      {:ok,
+       Jason.encode!(%{
+         channel: "Imported Channel",
+         channel_id: "UC_imported_cookie",
+         playlist_id: "UC_imported_cookie",
+         playlist_title: "Imported Channel - videos"
+       })}
+    end)
+
+    {:ok, view, _} =
+      live_isolated(conn, ImportLive,
+        session: %{
+          "urls" => ["https://www.youtube.com/channel/UC_imported_cookie"],
+          "profile_id" => profile.id,
+          "duplicates" => 0
+        }
+      )
+
+    view |> element("#confirm-import") |> render_click()
+    html = render_async(view)
+    assert html =~ "1 added"
+
+    source = Repo.get_by!(Pinchflat.Sources.Source, collection_id: "UC_imported_cookie")
+    assert source.cookie_behaviour == :when_needed
+  end
 end

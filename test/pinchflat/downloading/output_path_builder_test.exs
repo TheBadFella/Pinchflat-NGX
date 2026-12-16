@@ -108,7 +108,9 @@ defmodule Pinchflat.Downloading.OutputPathBuilderTest do
             "{{ title }}.{{ ext }}",
             "{{ media_playlist_index:3 }} - {{ title }}.{{ ext }}",
             "{{ media_upload_date_index : 6 }}.%(ext)s",
-            "{{media_playlist_index:1}}.{{ ext }}"
+            "{{media_playlist_index:1}}.{{ ext }}",
+            "{{ title_episode:4 }}.{{ ext }}",
+            "{{ title_episode_season:4 }}.{{ ext }}"
           ] do
         assert :ok = OutputPathBuilder.validate_template(template)
       end
@@ -121,7 +123,8 @@ defmodule Pinchflat.Downloading.OutputPathBuilderTest do
       assert {:error, "sets media_playlist_index padding to 0" <> _} =
                OutputPathBuilder.validate_template("{{ media_playlist_index:0 }}.{{ ext }}")
 
-      assert {:error, "sets a padding width on title" <> _} =
+      assert {:error,
+              "sets a padding width on title; only media_playlist_index, media_upload_date_index, title_episode, title_episode_season accept one"} =
                OutputPathBuilder.validate_template("{{ title:3 }}.{{ ext }}")
 
       assert {:error, "has a {{ }} variable that can't be read"} =
@@ -162,6 +165,32 @@ defmodule Pinchflat.Downloading.OutputPathBuilderTest do
       assert {:ok, res} = OutputPathBuilder.build("{{ season_episode_index_from_date }}.{{ ext }}", additional_options)
 
       assert res == "s%(upload_date>%Y)Se%(upload_date>%m%d)S99.%(ext)S"
+    end
+
+    test "compiles channel and channel_id with playlist fallbacks" do
+      assert {:ok, res} =
+               OutputPathBuilder.build(
+                 "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ title }}.{{ ext }}"
+               )
+
+      assert res ==
+               "/youtube/%(channel,playlist_channel)S [%(channel_id,playlist_channel_id)S]/Season %(upload_date>%Y)S/%(title)S.%(ext)S"
+    end
+  end
+
+  describe "series_directory_has_na_field?/2" do
+    test "detects NA rendered from a template field while ignoring static NA text" do
+      {:ok, template} =
+        OutputPathBuilder.build(
+          "/youtube/{{ channel }} [{{ channel_id }}]/Season {{ upload_year }}/{{ title }}.{{ ext }}"
+        )
+
+      assert OutputPathBuilder.series_directory_has_na_field?("/youtube/Channel Name [NA]", template)
+      assert OutputPathBuilder.series_directory_has_na_field?("/youtube/NA [UC123]", template)
+      refute OutputPathBuilder.series_directory_has_na_field?("/youtube/Channel Name [UC123]", template)
+
+      {:ok, static_na_template} = OutputPathBuilder.build("/NA/{{ channel }} [{{ channel_id }}]/{{ title }}.{{ ext }}")
+      refute OutputPathBuilder.series_directory_has_na_field?("/NA/Channel Name [UC123]", static_na_template)
     end
   end
 end

@@ -39,13 +39,17 @@ defmodule PinchflatWeb.Settings.CookieFileLiveTest do
       assert html =~ "Enable Automatic Periodic Health Monitoring"
     end
 
-    test "shows the Populated badge, download and clear when cookies exist", %{conn: conn} do
-      File.write!(CookieFile.filepath(), "some-cookies")
-      {:ok, _view, html} = live_isolated(conn, CookieFileLive)
+    test "shows an existing shared cookies file as unchecked until a health check runs", %{conn: conn} do
+      assert Settings.record().cookie_health_status == "not_configured"
+      File.write!(CookieFile.filepath(), ".youtube.com\tTRUE\t/\tTRUE\t9999999999\tNAME\tvalue")
+      {:ok, view, html} = live_isolated(conn, CookieFileLive)
 
       assert html =~ "Populated"
       assert html =~ "Download"
       assert html =~ "Clear"
+      assert html =~ "Not Yet Checked"
+      refute html =~ "No cookies file uploaded."
+      assert has_element?(view, "button[phx-click=test_cookie_health]:not([disabled])")
     end
   end
 

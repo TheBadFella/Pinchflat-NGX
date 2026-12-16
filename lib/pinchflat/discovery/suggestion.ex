@@ -20,6 +20,7 @@ defmodule Pinchflat.Discovery.Suggestion do
     field :generators, :string, default: ""
     field :score, :integer, default: 0
     field :validated_at, :utc_datetime
+    field :featured_explored_at, :utc_datetime
     field :state, Ecto.Enum, values: @states, default: :validated
 
     timestamps(type: :utc_datetime)

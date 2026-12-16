@@ -144,7 +144,7 @@ defmodule PinchflatWeb.BulkSourcePauseTest do
     {:ok, view, _html} = live_isolated(conn, IndexTableLive, session: session)
     assert has_element?(view, ~s(#selected-source-actions[data-selected-count="0"]))
     assert has_element?(view, "#source-selection-toggle[phx-click='toggle_selection']", "Selected: 0")
-    view |> element("#source-select-mobile-#{source.id}") |> render_click()
+    view |> element("#source-select-table-#{source.id}") |> render_click()
 
     assert has_element?(view, ~s(#source-selection-toggle[aria-pressed="true"]))
 
@@ -167,8 +167,8 @@ defmodule PinchflatWeb.BulkSourcePauseTest do
     render_click(view, "clear_selection")
     assert has_element?(view, ~s(#selected-source-actions[data-selected-count="0"]))
     assert has_element?(view, ~s(#source-selection-toggle[aria-pressed="false"]))
-    view |> element("#source-select-mobile-#{source.id}") |> render_click()
-    view |> element("#source-select-mobile-#{source.id}") |> render_click()
+    view |> element("#source-select-table-#{source.id}") |> render_click()
+    view |> element("#source-select-table-#{source.id}") |> render_click()
     assert has_element?(view, ~s(#selected-source-actions[data-selected-count="0"]))
   end
 end

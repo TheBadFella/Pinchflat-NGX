@@ -11,8 +11,11 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.DownloadStaging
+  alias Pinchflat.Downloading.WaybackRecovery
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media
   alias Pinchflat.Media.DownloadState
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.Metadata.MetadataFileHelpers
@@ -101,9 +104,10 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   # - If we retry using cookies, all of the above return values apply. The cookie retry
   #   logic is handled transparently as far as the caller is concerned
   defp attempt_download_and_update_for_media_item(media_item, override_opts) do
-    with :ok <- codec_plugin_preflight() do
+    media_with_preloads = Repo.preload(media_item, [:metadata, source: :media_profile])
+
+    with :ok <- codec_plugin_preflight(media_with_preloads) do
       output_filepath = FilesystemUtils.generate_metadata_tmpfile(:json)
-      media_with_preloads = Repo.preload(media_item, [:metadata, source: :media_profile])
       staging_opts = replacement_staging_options(media_with_preloads, override_opts)
 
       case DownloadStaging.prepare(media_with_preloads.id, staging_opts) do
@@ -111,13 +115,21 @@ defmodule Pinchflat.Downloading.MediaDownloader do
           try do
             download_override_opts = maybe_add_staging_directory(override_opts, staging_directory)
 
-            case download_with_client_fallback_chain(
-                   media_item.original_url,
-                   media_with_preloads,
-                   output_filepath,
-                   download_override_opts
-                 ) do
+            result =
+              download_with_client_fallback_chain(
+                media_item.original_url,
+                media_with_preloads,
+                output_filepath,
+                download_override_opts
+              )
+
+            case maybe_recover_from_wayback(result, media_with_preloads, download_override_opts) do
               {:ok, parsed_json} ->
+                staging_opts =
+                  if Map.has_key?(parsed_json, "pinchflat_wayback_url"),
+                    do: Keyword.put(staging_opts, :require_new_destination, true),
+                    else: staging_opts
+
                 case MediaWatch.prepare_replacement(media_with_preloads) do
                   {:ok, replacement_lease} ->
                     result =
@@ -203,12 +215,44 @@ defmodule Pinchflat.Downloading.MediaDownloader do
       not is_nil(media_item.watch_download_started_at) and is_nil(media_item.media_downloaded_at) and
         MediaWatch.effective_watch_window_days(media_item.source) > 0
 
-    if watched? or overwriting? or first_watched_artifact? do
-      # A watched original must never be replaced from an in-place download.
+    if watched? or overwriting? or first_watched_artifact? or WaybackRecovery.eligible?(media_item) or
+         Youtube.downloaded_by_another_acquisition?(media_item) do
+      # yt-dlp can write sidecars directly even when it preserves an existing video.
       [root: DownloadStaging.configured_directory() || DownloadStaging.replacement_directory()]
     else
       []
     end
+  end
+
+  defp maybe_recover_from_wayback({:error, message, _} = failure, item, opts) do
+    if WaybackRecovery.eligible?(item) and WaybackRecovery.removed?(message) and
+         item.source.media_profile.preferred_resolution != :audio and
+         MediaWatch.effective_watch_window_days(item.source) == 0 do
+      with :ok <- check_fallback_guards(item, opts) do
+        maybe_report_progress(opts, %{progress_status: "Looking for a saved copy in the Internet Archive"})
+
+        item |> WaybackRecovery.download(opts) |> wayback_result(failure, item.id)
+      end
+    else
+      failure
+    end
+  end
+
+  defp maybe_recover_from_wayback(result, _item, _opts), do: result
+
+  defp wayback_result({:ok, _} = result, _original_failure, _item_id), do: result
+
+  defp wayback_result({:error, message, code} = error, original_failure, item_id) do
+    Logger.info("Internet Archive did not supply a usable copy of item ##{item_id}: #{inspect(error)}")
+
+    if WaybackRecovery.temporarily_unavailable?(message),
+      do: {:error, "Internet Archive: #{message}", code},
+      else: original_failure
+  end
+
+  defp wayback_result(error, original_failure, item_id) do
+    Logger.info("Internet Archive did not supply a usable copy of item ##{item_id}: #{inspect(error)}")
+    original_failure
   end
 
   defp transfer_and_update(parsed_json, staging_directory, staging_opts, media_with_preloads, :unwatched, _opts) do
@@ -217,7 +261,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
         is_nil(media_with_preloads.media_downloaded_at) and
         MediaWatch.effective_watch_window_days(media_with_preloads.source) > 0
 
-    with :ok <- prepare_first_artifact(first?, media_with_preloads, parsed_json, staging_directory),
+    with :ok <- check_staged_destinations(parsed_json, staging_directory, staging_opts, media_with_preloads.id),
+         :ok <- prepare_first_artifact(first?, media_with_preloads, parsed_json, staging_directory),
          {:ok, transferred_json} <-
            DownloadStaging.transfer(
              parsed_json,
@@ -227,6 +272,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
          :ok <- complete_first_transfer(first?, media_with_preloads, transferred_json) do
       update_media_item_from_parsed_json(media_with_preloads, transferred_json, first_artifact: true)
     else
+      {:error, :shared_download_path} ->
+        shared_download_path_error()
+
       {:error, reason} ->
         if first? do
           Logger.error("first artifact staging/transfer failed for item ##{media_with_preloads.id}: #{inspect(reason)}")
@@ -271,10 +319,26 @@ defmodule Pinchflat.Downloading.MediaDownloader do
            ) do
       {:ok, updated}
     else
+      {:error, :shared_download_path} ->
+        shared_download_path_error()
+
       {:error, reason} ->
         Logger.error("watched replacement refused for item ##{media_with_preloads.id}: #{inspect(reason)}")
         {:error, :watch_hold, watch_replacement_message(reason)}
     end
+  end
+
+  defp check_staged_destinations(_parsed_json, nil, _opts, _item_id), do: :ok
+
+  defp check_staged_destinations(parsed_json, staging_directory, opts, item_id) do
+    with {:ok, %{source_map: paths}} <- DownloadStaging.transfer_plan(parsed_json, staging_directory, opts) do
+      FileReferences.ensure_unshared_paths(Map.values(paths), item_id)
+    end
+  end
+
+  defp shared_download_path_error do
+    {:error, :shared_download_path,
+     "Another library record uses a destination for this download. Set a different output path before retrying."}
   end
 
   defp prepare_first_artifact(false, _item, _parsed_json, _stage), do: :ok
@@ -346,7 +410,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
           # could fail and I want to handle that in isolation
           metadata_filepath:
             MetadataFileHelpers.compress_and_store_metadata_for(media_with_preloads, parsed_json, opts),
-          thumbnail_filepath: MetadataFileHelpers.download_and_store_thumbnail_for(media_with_preloads, opts)
+          thumbnail_filepath:
+            parsed_json["pinchflat_wayback_thumbnail"] ||
+              MetadataFileHelpers.download_and_store_thumbnail_for(media_with_preloads, opts)
         }
       })
 
@@ -395,7 +461,12 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     if media_item.source.media_profile.download_nfo do
       filepath = Path.rootname(parsed_json["filepath"]) <> ".nfo"
 
-      NfoBuilder.build_and_store_for_media_item(filepath, parsed_json, opts)
+      if FileReferences.shared?(filepath, media_item_id: media_item.id) or
+           (Map.has_key?(parsed_json, "pinchflat_wayback_url") and File.exists?(filepath)) do
+        nil
+      else
+        NfoBuilder.build_and_store_for_media_item(filepath, parsed_json, opts)
+      end
     else
       nil
     end
@@ -405,7 +476,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     emit_progress = Keyword.has_key?(override_opts, :progress_handler)
     build_opts = Keyword.put(override_opts, :emit_progress, emit_progress)
 
-    with :ok <- codec_plugin_preflight(),
+    with :ok <- codec_plugin_preflight(item_with_preloads),
          {:ok, options} <- DownloadOptionBuilder.build(item_with_preloads, build_opts) do
       do_download_with_options(url, item_with_preloads, output_filepath, override_opts, options, emit_progress)
     else
@@ -420,55 +491,29 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   # Ordered codec preferences depend on the bundled yt-dlp plugin. Check it before
   # any work starts so an operator gets one actionable message instead of yt-dlp's
   # raw KeyError traceback, and so nothing is staged or downloaded first.
-  defp codec_plugin_preflight do
-    case Pinchflat.Downloading.QualityOptionBuilder.preflight() do
+  defp codec_plugin_preflight(media_item) do
+    case Pinchflat.Downloading.QualityOptionBuilder.preflight(media_item.source.media_profile) do
       :ok -> :ok
       {:error, message} -> {:error, :codec_plugin_unavailable, message}
     end
   end
 
   defp do_download_with_options(url, item_with_preloads, output_filepath, override_opts, options, emit_progress) do
-    client = Keyword.get(override_opts, :player_client, item_with_preloads.source.player_client)
+    source = item_with_preloads.source
+    client = Keyword.get(override_opts, :player_client, source.player_client)
     force_use_cookies = Keyword.get(override_opts, :force_use_cookies, false)
-    source_uses_cookies = Sources.use_cookies?(item_with_preloads.source, :downloading)
+    source_uses_cookies = Sources.use_cookies?(source, :downloading)
     cookie_compatible? = client not in Source.cookie_incompatible_player_clients()
     should_use_cookies = (force_use_cookies || source_uses_cookies) && cookie_compatible?
+    progress_opts = if emit_progress, do: [progress_handler: Keyword.fetch!(override_opts, :progress_handler)], else: []
+    cookie_context = [cookie_compatible?: cookie_compatible?, force_use_cookies: force_use_cookies]
 
-    runner_opts =
-      [
-        output_filepath: output_filepath,
-        use_cookies: should_use_cookies
-      ] ++ if emit_progress, do: [progress_handler: Keyword.fetch!(override_opts, :progress_handler)], else: []
-
-    if Keyword.get(override_opts, :skip_download_precheck, false) do
-      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Waiting for transfer to start"})
-
-      download_or_retry_with_cookies(
-        url,
-        item_with_preloads,
-        output_filepath,
-        override_opts,
-        options,
-        runner_opts,
-        should_use_cookies
-      )
-    else
-      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Prechecking media"})
-
-      case {
-        YtDlpMedia.get_downloadable_status(
-          url,
-          DownloadOptionBuilder.build_youtube_options_for(item_with_preloads, client),
-          use_cookies: should_use_cookies
-        ),
-        should_use_cookies
-      } do
-        {{:ok, :downloadable}, _} ->
-          maybe_report_progress(override_opts, %{
-            progress_percent: 0.0,
-            progress_status: "Waiting for transfer to start"
-          })
-
+    run_download = fn ->
+      Sources.with_cookie_options(
+        source,
+        :downloading,
+        Keyword.put(cookie_context, :base_opts, [output_filepath: output_filepath] ++ progress_opts),
+        fn runner_opts ->
           download_or_retry_with_cookies(
             url,
             item_with_preloads,
@@ -478,6 +523,34 @@ defmodule Pinchflat.Downloading.MediaDownloader do
             runner_opts,
             should_use_cookies
           )
+        end
+      )
+    end
+
+    if Keyword.get(override_opts, :skip_download_precheck, false) do
+      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Waiting for transfer to start"})
+
+      run_download.()
+    else
+      maybe_report_progress(override_opts, %{progress_percent: 0.0, progress_status: "Prechecking media"})
+
+      precheck_result =
+        Sources.with_cookie_options(source, :downloading, cookie_context, fn precheck_opts ->
+          YtDlpMedia.get_downloadable_status(
+            url,
+            DownloadOptionBuilder.build_youtube_options_for(item_with_preloads, client),
+            precheck_opts
+          )
+        end)
+
+      case {precheck_result, should_use_cookies} do
+        {{:ok, :downloadable}, _} ->
+          maybe_report_progress(override_opts, %{
+            progress_percent: 0.0,
+            progress_status: "Waiting for transfer to start"
+          })
+
+          run_download.()
 
         {{:ok, :ignorable}, _} ->
           {:error, :unsuitable_for_download}

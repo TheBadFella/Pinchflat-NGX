@@ -9,6 +9,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.Media
   alias Pinchflat.Repo
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Tasks
   alias Pinchflat.Tasks.Task
   alias Pinchflat.Utils.NumberUtils
@@ -20,7 +21,8 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   @sort_fields %{
     "uploaded_at" => :uploaded_at,
     "inserted_at" => :inserted_at,
-    "media_downloaded_at" => :media_downloaded_at
+    "media_downloaded_at" => :media_downloaded_at,
+    "exclusion_reason" => :exclusion_reason
   }
   # The list view sorts by its column headers; grids and phone cards have no headers, so they use this menu.
   @sort_choices [
@@ -35,6 +37,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
   def render(%{records: []} = assigns) do
     ~H"""
+    <.layout_listener media_state={@media_state} />
     <.action_feedback feedback={@action_feedback} />
     <.latest_controls
       :if={@media_state == "latest"}
@@ -66,6 +69,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   def render(assigns) do
     ~H"""
     <div>
+      <.layout_listener media_state={@media_state} />
       <.action_feedback feedback={@action_feedback} />
       <.latest_controls
         :if={@media_state == "latest"}
@@ -76,9 +80,8 @@ defmodule Pinchflat.Pages.HistoryTableLive do
         time_range={@time_range}
       />
       <p :if={@media_state == "excluded"} id="excluded-explanation" class="mb-4 text-sm text-theme-on-surface-muted">
-        These items are not downloaded because their source's rules skip them: the media profile's shorts or
-        livestream setting, its title filter or duration limits, a publication date before the source's download
-        cutoff, or availability. They stay indexed. To get one, download it manually or change those rules.
+        Excluded items stay indexed. The reason shows the first rule that blocks an automatic download.
+        Change the source or profile settings, or try downloading the item manually.
       </p>
       <span class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <span class="flex items-center">
@@ -87,6 +90,19 @@ defmodule Pinchflat.Pages.HistoryTableLive do
             Showing <.localized_number number={length(@records)} /> of <.localized_number number={@total_record_count} />
           </span>
         </span>
+
+        <.button
+          :if={@media_state == "excluded"}
+          id="sort-exclusion-reason"
+          type="button"
+          variant="secondary"
+          phx-click="sort_update"
+          phx-value-sort_key="exclusion_reason"
+          class={@view_mode == "list" && "md:hidden"}
+          aria-pressed={to_string(@sort_key == :exclusion_reason)}
+        >
+          {exclusion_sort_label(@sort_key, @sort_direction)}
+        </.button>
 
         <div :if={@media_state == "failed"} class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
           <.failed_retry_controls
@@ -138,6 +154,15 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   end
 
   defp sort_choices, do: @sort_choices
+
+  attr :media_state, :string, required: true
+
+  # The home page's List/Grid switch sits outside this LiveView, beside the tabs, and announces its choice here.
+  defp layout_listener(assigns) do
+    ~H"""
+    <div id={"history-layout-#{@media_state}"} phx-hook="LayoutListener" data-event="history-layout" hidden></div>
+    """
+  end
 
   defp sort_value(sort_key, sort_direction), do: "#{sort_key}:#{sort_direction}"
 
@@ -198,7 +223,10 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
     ~H"""
     <div class={
-      if @view_mode == "grid", do: "grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3", else: "space-y-4 md:hidden"
+      cond do
+        @view_mode == "grid" -> "grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+        true -> "space-y-4 md:hidden"
+      end
     }>
       <article :for={media_item <- @records} class="theme-surface-accent space-y-4 rounded-m3-lg p-4">
         <.media_thumbnail media_item={media_item} size="card" />
@@ -219,7 +247,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
             <.subtle_link href={~p"/sources/#{media_item.source_id}"}>
               <span class="text-sm text-theme-on-surface-muted">{media_item.source.custom_name}</span>
             </.subtle_link>
-
+            <.exclusion_reason :if={@media_state == "excluded"} item={media_item} labelled />
             <.media_status
               :if={@media_state == "latest"}
               media_item={media_item}
@@ -292,7 +320,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
             <dd class="min-w-0 break-words text-right text-theme-on-surface">{DateTime.to_date(media_item.uploaded_at)}</dd>
           </div>
 
-          <div class="flex items-start justify-between gap-3">
+          <div :if={@media_state != "excluded"} class="flex items-start justify-between gap-3">
             <dt class="text-theme-on-surface-muted">Size / Progress</dt>
 
             <dd class="min-w-0 max-w-[65%] break-words text-right text-theme-on-surface">
@@ -366,9 +394,17 @@ defmodule Pinchflat.Pages.HistoryTableLive do
                       tooltip="Force Retry"
                       tooltip_position="bottom-left"
                     />
-                    <.subtle_link href={~p"/sources/#{media_item.source_id}/media/#{media_item.id}"}>
-                      <span class="block whitespace-normal break-words">{media_item.title}</span>
-                    </.subtle_link>
+                    <div class="min-w-0">
+                      <.subtle_link href={~p"/sources/#{media_item.source_id}/media/#{media_item.id}"}>
+                        <span class="block whitespace-normal break-words">{media_item.title}</span>
+                      </.subtle_link>
+
+                      <.subtle_link :if={@media_state == "excluded"} href={~p"/sources/#{media_item.source_id}"}>
+                        <span class="block break-words text-sm text-theme-on-surface-muted">
+                          {media_item.source.custom_name}
+                        </span>
+                      </.subtle_link>
+                    </div>
                   </div>
 
                   <.download_failure
@@ -384,11 +420,21 @@ defmodule Pinchflat.Pages.HistoryTableLive do
               <.media_status media_item={media_item} task={Map.get(@tasks_by_media_item_id, media_item.id)} />
             </:col>
 
+            <:col
+              :let={media_item}
+              :if={@media_state == "excluded"}
+              label="Exclusion Reason"
+              sort_key="exclusion_reason"
+              class="min-w-48 max-w-xs"
+            >
+              <.exclusion_reason item={media_item} />
+            </:col>
+
             <:col :let={media_item} label="Upload Date" sort_key="uploaded_at">
               {DateTime.to_date(media_item.uploaded_at)}
             </:col>
 
-            <:col :let={media_item} label="Size / Progress">
+            <:col :let={media_item} :if={@media_state != "excluded"} label="Size / Progress">
               <.progress_details media_item={media_item} task={Map.get(@tasks_by_media_item_id, media_item.id)} />
             </:col>
 
@@ -396,11 +442,11 @@ defmodule Pinchflat.Pages.HistoryTableLive do
               {format_datetime(media_item.inserted_at)}
             </:col>
 
-            <:col :let={media_item} label="Downloaded At" sort_key="media_downloaded_at">
+            <:col :let={media_item} :if={@media_state != "excluded"} label="Downloaded At" sort_key="media_downloaded_at">
               {format_datetime(media_item.media_downloaded_at)}
             </:col>
 
-            <:col :let={media_item} label="Source" class="max-w-sm">
+            <:col :let={media_item} :if={@media_state != "excluded"} label="Source" class="max-w-sm">
               <.subtle_link href={~p"/sources/#{media_item.source_id}"}>
                 <span class="block whitespace-normal break-words">{media_item.source.custom_name}</span>
               </.subtle_link>
@@ -477,26 +523,15 @@ defmodule Pinchflat.Pages.HistoryTableLive do
           </div>
         </form>
 
-        <div class="flex items-center justify-between gap-2">
-          <.button
-            type="button"
-            variant="outline"
-            aria-haspopup="dialog"
-            aria-controls="latest-filter-sheet"
-            phx-click={JS.dispatch("open-dialog", to: "#latest-filter-sheet")}
-          >
-            <.icon name="hero-adjustments-horizontal" class="mr-2 h-4 w-4" /> Filters
-          </.button>
-
-          <.view_choices
-            label="Latest layout"
-            event="view_change"
-            value_name="view"
-            selected={@view_mode}
-            choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-            icons_only
-          />
-        </div>
+        <.button
+          type="button"
+          variant="outline"
+          aria-haspopup="dialog"
+          aria-controls="latest-filter-sheet"
+          phx-click={JS.dispatch("open-dialog", to: "#latest-filter-sheet")}
+        >
+          <.icon name="hero-adjustments-horizontal" class="mr-2 h-4 w-4" /> Filters
+        </.button>
 
         <p id="latest-mobile-summary" class="text-xs text-theme-on-surface-muted" aria-live="polite">
           {if @grouping == "source", do: "By source", else: "Latest first"} · {sort_label(@sort_key, @sort_direction)}
@@ -511,22 +546,13 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
       <div id="latest-desktop-controls" class="hidden sm:block mb-4 space-y-3 border-b border-theme-outline/70 pb-4">
         <div class="flex flex-wrap items-end gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <.view_choices
-              label="Latest grouping"
-              event="grouping_change"
-              value_name="grouping"
-              selected={@grouping}
-              choices={[{"latest", "Latest", "hero-clock"}, {"source", "By source", "hero-rectangle-stack"}]}
-            />
-            <.view_choices
-              label="Latest layout"
-              event="view_change"
-              value_name="view"
-              selected={@view_mode}
-              choices={[{"list", "List", "hero-list-bullet"}, {"grid", "Grid", "hero-squares-2x2"}]}
-            />
-          </div>
+          <.view_choices
+            label="Latest grouping"
+            event="grouping_change"
+            value_name="grouping"
+            selected={@grouping}
+            choices={[{"latest", "Latest", "hero-clock"}, {"source", "By source", "hero-rectangle-stack"}]}
+          />
 
           <form action={~p"/"} method="get" class="shrink-0">
             <input type="hidden" name="tab" value="latest" /> <input type="hidden" name="from" value={@time_range.from} />
@@ -714,8 +740,6 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   attr :selected, :string, required: true
   attr :choices, :list, required: true
 
-  attr :icons_only, :boolean, default: false
-
   defp view_choices(assigns) do
     ~H"""
     <div
@@ -740,7 +764,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
         title={label}
       >
         <.icon name={icon} class="h-4 w-4" aria-hidden="true" />
-        <span class={if @icons_only, do: "sr-only", else: "lg:hidden 2xl:inline"}>{label}</span>
+        <span class="lg:hidden 2xl:inline">{label}</span>
       </button>
     </div>
     """
@@ -776,7 +800,7 @@ defmodule Pinchflat.Pages.HistoryTableLive do
          action_feedback: nil,
          media_state: media_state,
          grouping: "latest",
-         view_mode: "list",
+         view_mode: if(session["view_mode"] == "grid", do: "grid", else: "list"),
          time_range: time_range,
          error_type_filter: error_type_filter,
          sort_key: sort_key,
@@ -841,6 +865,10 @@ defmodule Pinchflat.Pages.HistoryTableLive do
 
     {:noreply, assign(socket, new_assigns)}
   end
+
+  def handle_event("sort_update", %{"sort_key" => "exclusion_reason"}, %{assigns: %{media_state: state}} = socket)
+      when state != "excluded",
+      do: {:noreply, socket}
 
   def handle_event("sort_update", %{"sort_key" => sort_key}, %{assigns: assigns} = socket) do
     case Map.fetch(@sort_fields, sort_key) do
@@ -1031,6 +1059,12 @@ defmodule Pinchflat.Pages.HistoryTableLive do
     total_pages = max(ceil(total_record_count / @limit), 1)
     page = NumberUtils.clamp(page, 1, total_pages)
     sorted_query = order_records(base_query, media_state, sort_key, sort_direction)
+
+    sorted_query =
+      if media_state == "excluded",
+        do: select_merge(sorted_query, ^%{exclusion_reason: MediaQuery.exclusion_reason()}),
+        else: sorted_query
+
     permanent_failure_count = permanent_failure_count(media_state)
     transient_failure_count = transient_failure_count(media_state)
 
@@ -1269,6 +1303,10 @@ defmodule Pinchflat.Pages.HistoryTableLive do
   defp order_records(base_query, "pending", nil, _sort_direction), do: order_pending_media(base_query)
   defp order_records(base_query, _media_state, nil, _sort_direction), do: order_by(base_query, desc: :id)
 
+  defp order_records(base_query, "excluded", :exclusion_reason, direction) do
+    order_by(base_query, ^[{direction, MediaQuery.exclusion_reason()}, asc: :id])
+  end
+
   defp order_records(base_query, _media_state, sort_key, sort_direction) do
     sort_field = Map.fetch!(@sort_fields, Atom.to_string(sort_key))
 
@@ -1280,6 +1318,29 @@ defmodule Pinchflat.Pages.HistoryTableLive do
     from(media_item in base_query,
       order_by: ^[{:asc, nulls_last_expression}, {sort_direction, sort_expression}, asc: :id]
     )
+  end
+
+  defp exclusion_sort_label(:exclusion_reason, :asc), do: "Exclusion reason A–Z"
+  defp exclusion_sort_label(:exclusion_reason, :desc), do: "Exclusion reason Z–A"
+  defp exclusion_sort_label(_key, _direction), do: "Sort by exclusion reason"
+
+  attr :item, :map, required: true
+  attr :labelled, :boolean, default: false, doc: "names the reason for cards, which have no column header"
+
+  defp exclusion_reason(assigns) do
+    ~H"""
+    <div class="min-w-0 whitespace-normal break-words text-sm text-theme-on-surface">
+      <span :if={@labelled} class="mr-1 text-theme-on-surface-muted">Exclusion Reason:</span>{@item.exclusion_reason}
+      <p :if={@item.exclusion_reason == "Download cutoff" && @item.uploaded_at} class="text-theme-on-surface-muted">
+        Publication date {DateTime.to_date(@item.uploaded_at)} falls before the download cutoff {Source.effective_download_cutoff_date(
+          @item.source
+        )}.
+      </p>
+      <p :if={@item.exclusion_reason == "Indexing cutoff" && @item.uploaded_at} class="text-theme-on-surface-muted">
+        Publication date {DateTime.to_date(@item.uploaded_at)} falls before the Indexing Cutoff Date {@item.source.index_cutoff_date}.
+      </p>
+    </div>
+    """
   end
 
   defp format_datetime(nil), do: ""

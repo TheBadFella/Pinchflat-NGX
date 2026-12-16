@@ -23,6 +23,35 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
     end
   end
 
+  test "lists sources under the management API", %{conn: conn} do
+    source = source_fixture()
+    response = conn |> get("/api/sources") |> json_response(200)
+    assert [%{"id" => id}] = response["data"]
+    assert id == source.id
+  end
+
+  test "creates a source from a JSON request without a browser session", %{conn: conn} do
+    profile = media_profile_fixture()
+    url = "https://www.youtube.com/playlist?list=PLtest"
+
+    expect(YtDlpRunnerMock, :run, fn ^url, :get_source_details, _opts, _template, _runner_opts ->
+      {:ok, source_details_return_fixture(%{playlist_id: "PLtest", playlist_title: "Test playlist"})}
+    end)
+
+    response =
+      conn
+      |> put_req_header("content-type", "application/json")
+      |> post("/api/sources", Jason.encode!(%{"source" => %{"original_url" => url, "media_profile_id" => profile.id}}))
+      |> json_response(201)
+
+    assert Sources.get_source!(response["id"]).original_url == url
+  end
+
+  test "validates malformed source creation requests", %{conn: conn} do
+    assert %{"errors" => %{"original_url" => _}} =
+             conn |> post("/api/sources", %{"source" => "invalid"}) |> json_response(422)
+  end
+
   describe "show/2 JSON API" do
     test "returns source details as JSON", %{conn: conn} do
       source = source_fixture() |> Repo.preload(:media_profile)
@@ -72,6 +101,49 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
 
       # Should return 201 Created for successful JSON creation
       assert conn.status == 201
+    end
+
+    test "uses default cookie behaviour when omitted and keeps explicit values over JSON API", %{conn: conn} do
+      assert {:ok, "when_needed"} = Pinchflat.Settings.set(default_cookie_behaviour: "when_needed")
+      media_profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, 2, fn url, :get_source_details, _opts, _ot, _addl ->
+        id = if String.contains?(url, "PLdefault"), do: "PLdefault", else: "PLexplicit"
+        {:ok, source_details_return_fixture(%{playlist_id: id, playlist_title: "Playlist #{id}"})}
+      end)
+
+      defaulted =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/api/sources",
+          Jason.encode!(%{
+            "source" => %{
+              "original_url" => "https://www.youtube.com/playlist?list=PLdefault",
+              "media_profile_id" => media_profile.id
+            }
+          })
+        )
+        |> json_response(201)
+
+      assert Sources.get_source!(defaulted["id"]).cookie_behaviour == :when_needed
+
+      explicit =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/api/sources",
+          Jason.encode!(%{
+            "source" => %{
+              "original_url" => "https://www.youtube.com/playlist?list=PLexplicit",
+              "media_profile_id" => media_profile.id,
+              "cookie_behaviour" => "disabled"
+            }
+          })
+        )
+        |> json_response(201)
+
+      assert Sources.get_source!(explicit["id"]).cookie_behaviour == :disabled
     end
   end
 
@@ -462,6 +534,127 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
     end
   end
 
+  describe "playlist_filter_mode over JSON API" do
+    test "creates a channel source in include mode and returns playlist_filter_mode", %{conn: conn} do
+      media_profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Channel",
+           channel_id: "UC_include_channel",
+           playlist_id: "UC_include_channel",
+           playlist_title: "Include Channel - videos"
+         })}
+      end)
+
+      attrs = %{
+        "source" => %{
+          "original_url" => "https://www.youtube.com/channel/UC_include_channel",
+          "media_profile_id" => media_profile.id,
+          "custom_name" => "Include Channel",
+          "playlist_filter_mode" => "include",
+          "excluded_playlist_ids" => ["PLone"]
+        },
+        "_format" => "json"
+      }
+
+      response = conn |> post("/sources", attrs) |> json_response(201)
+      assert response["playlist_filter_mode"] == "include"
+      assert response["excluded_playlist_ids"] == ["PLone"]
+
+      show = conn |> recycle() |> get("/sources/#{response["id"]}?_format=json") |> json_response(200)
+      assert show["playlist_filter_mode"] == "include"
+      assert show["excluded_playlist_ids"] == ["PLone"]
+    end
+
+    test "normalizes include mode without any selected playlist to exclude with an empty list", %{conn: conn} do
+      source = source_fixture()
+
+      response =
+        conn
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => []},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert response["playlist_filter_mode"] == "exclude"
+      assert response["excluded_playlist_ids"] == []
+      reloaded = Sources.get_source!(source.id)
+      assert reloaded.playlist_filter_mode == :exclude
+      assert reloaded.excluded_playlist_ids == []
+
+      included =
+        source_fixture(%{playlist_filter_mode: :include, excluded_playlist_ids: ["PLkeep"]})
+
+      cleared =
+        conn
+        |> recycle()
+        |> put("/sources/#{included.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => []},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert cleared["playlist_filter_mode"] == "exclude"
+      assert cleared["excluded_playlist_ids"] == []
+      reloaded_cleared = Sources.get_source!(included.id)
+      assert reloaded_cleared.playlist_filter_mode == :exclude
+      assert reloaded_cleared.excluded_playlist_ids == []
+    end
+
+    test "updates playlist_filter_mode between exclude and include", %{conn: conn} do
+      source = source_fixture()
+
+      updated =
+        conn
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "include", "excluded_playlist_ids" => ["PLkeep"]},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert updated["playlist_filter_mode"] == "include"
+      assert updated["excluded_playlist_ids"] == ["PLkeep"]
+
+      reverted =
+        conn
+        |> recycle()
+        |> put("/sources/#{source.id}", %{
+          "source" => %{"playlist_filter_mode" => "exclude", "excluded_playlist_ids" => ["PLkeep"]},
+          "_format" => "json"
+        })
+        |> json_response(200)
+
+      assert reverted["playlist_filter_mode"] == "exclude"
+      assert Sources.get_source!(source.id).playlist_filter_mode == :exclude
+    end
+
+    test "forces playlist sources to exclude mode with an empty list", %{conn: conn} do
+      media_profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok, source_details_return_fixture(%{playlist_id: "PLonly", playlist_title: "Only playlist"})}
+      end)
+
+      attrs = %{
+        "source" => %{
+          "original_url" => "https://www.youtube.com/playlist?list=PLonly",
+          "media_profile_id" => media_profile.id,
+          "custom_name" => "Playlist Source",
+          "playlist_filter_mode" => "include",
+          "excluded_playlist_ids" => ["PLonly"]
+        },
+        "_format" => "json"
+      }
+
+      response = conn |> post("/sources", attrs) |> json_response(201)
+      assert response["playlist_filter_mode"] == "exclude"
+      assert response["excluded_playlist_ids"] == []
+    end
+  end
+
   describe "delete/2 JSON API" do
     test "a protected source returns JSON conflict without scheduling deletion", %{conn: conn} do
       profile = media_profile_fixture() |> Ecto.Changeset.change(watch_window_days: 14) |> Repo.update!()
@@ -490,6 +683,36 @@ defmodule PinchflatWeb.Sources.SourceControllerApiTest do
       # Verify source is marked for deletion
       updated_source = Sources.get_source!(source.id)
       assert updated_source.marked_for_deletion_at != nil
+    end
+  end
+
+  describe "sources marked for deletion over JSON API" do
+    test "show, update, and delete return 404 like a missing source without re-queueing deletion", %{conn: conn} do
+      marked = source_fixture(%{marked_for_deletion_at: DateTime.utc_now()})
+      unmarked = source_fixture(%{custom_name: "Active API Source"})
+
+      assert_error_sent 404, fn ->
+        get(conn, "/sources/#{marked.id}?_format=json")
+      end
+
+      assert_error_sent 404, fn ->
+        conn |> put_req_header("accept", "application/json") |> get("/sources/#{marked.id}")
+      end
+
+      assert_error_sent 404, fn ->
+        put(conn, "/sources/#{marked.id}", %{"source" => %{"custom_name" => "Renamed"}, "_format" => "json"})
+      end
+
+      assert_error_sent 404, fn ->
+        delete(conn, "/sources/#{marked.id}?delete_files=true&_format=json")
+      end
+
+      refute_enqueued(worker: Pinchflat.Sources.SourceDeletionWorker)
+      assert Sources.get_source!(marked.id).custom_name != "Renamed"
+
+      response = conn |> get("/sources/#{unmarked.id}?_format=json") |> json_response(200)
+      assert response["id"] == unmarked.id
+      assert response["custom_name"] == "Active API Source"
     end
   end
 end

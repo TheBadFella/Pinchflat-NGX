@@ -6,9 +6,12 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   alias Pinchflat.Downloading.DownloadStaging
   alias Pinchflat.Downloading.OutputPathBuilder
   alias Pinchflat.Downloading.QualityOptionBuilder
+  alias Pinchflat.Downloading.TitleEpisode
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Settings
   alias Pinchflat.Sources
+  alias Pinchflat.Sources.PlaylistMemberships
   alias Pinchflat.Sources.Source
   alias Pinchflat.YtDlp.PoTokenProvider
 
@@ -33,12 +36,13 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
          {:ok, thumbnail_options} <- thumbnail_options(media_item_with_preloads, override_opts) do
       built_options =
         default_options(override_opts) ++
+          other_site_options(media_item_with_preloads.source) ++
           youtube_options ++
           subtitle_options(media_profile) ++
           thumbnail_options ++
           metadata_options(media_profile) ++
           quality_options(media_profile) ++
-          sponsorblock_options(media_item_with_preloads.source, media_profile) ++
+          site_sponsorblock_options(media_item_with_preloads.source, media_profile) ++
           output_options ++
           build_config_file_options_for(media_item_with_preloads)
 
@@ -72,7 +76,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
 
   def build_youtube_options_for(%Source{} = source, client_override) do
     client = if is_nil(client_override), do: source.player_client, else: client_override
-    player_client_options(client) ++ PoTokenProvider.options()
+    if Source.other_site?(source), do: [], else: player_client_options(client) ++ PoTokenProvider.options()
   end
 
   def build_youtube_options_for(%MediaItem{} = media_item, client_override) do
@@ -214,12 +218,38 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   # yt-dlp accepts both flags in one invocation, so each category can be
   # removed or marked as a chapter independently. The source inherits either
   # list from its media profile unless it overrides them.
+  defp site_sponsorblock_options(source, media_profile) do
+    if Source.other_site?(source), do: [], else: sponsorblock_options(source, media_profile)
+  end
+
+  defp other_site_options(source), do: if(Source.other_site?(source), do: [:no_playlist], else: [])
+
   defp sponsorblock_options(source, media_profile) do
-    [
-      sponsorblock_remove: Enum.join(Source.effective_sponsorblock_remove_categories(source, media_profile), ","),
-      sponsorblock_mark: Enum.join(Source.effective_sponsorblock_mark_categories(source, media_profile), ",")
-    ]
-    |> Enum.reject(fn {_flag, categories} -> categories == "" end)
+    remove = Source.effective_sponsorblock_remove_categories(source, media_profile)
+    mark = Source.effective_sponsorblock_mark_categories(source, media_profile)
+
+    options =
+      [
+        sponsorblock_remove: Enum.join(remove, ","),
+        sponsorblock_mark: Enum.join(mark, ",")
+      ]
+      |> Enum.reject(fn {_flag, categories} -> categories == "" end)
+
+    if media_profile.sponsorblock_accurate_cuts and remove != [] do
+      # Concat's input seeks can emit packets from before the cut. Filter decoded
+      # frames against each segment's boundaries before encoding the output.
+      options ++
+        [
+          :no_force_keyframes_at_cuts,
+          {:postprocessor_args, "ModifyChapters+ffmpeg_i:-copyts -segment_time_metadata 1"},
+          {:postprocessor_args,
+           "ModifyChapters+ffmpeg_o:-vf select=concatdec_select " <>
+             "-af aselect=concatdec_select,aresample=async=1:first_pts=0 " <>
+             "-fps_mode:v passthrough -c:v libx264 -c:a aac"}
+        ]
+    else
+      options
+    end
   end
 
   @doc """
@@ -322,11 +352,17 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   end
 
   defp build_relative_output_path(string, media_item_with_preloads, template_options) do
-    additional_options_map = Map.merge(output_options_map(media_item_with_preloads), template_options)
+    additional_options_map =
+      media_item_with_preloads
+      |> output_options_map()
+      |> put_stored_uploader(string, media_item_with_preloads)
+      |> Map.merge(template_options)
+
     {:ok, output_path} = OutputPathBuilder.build(string, additional_options_map)
 
     relative_output_path =
       output_path
+      |> maybe_add_playlist_subfolder(media_item_with_preloads)
       |> OutputPathBuilder.sanitize_literal_text(Settings.get!(:restrict_filenames))
       |> String.trim_leading("/")
       |> String.trim_leading("\\")
@@ -338,8 +374,40 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
     |> Path.join()
   end
 
+  defp put_stored_uploader(options, template, item) do
+    with true <- Regex.match?(~r/\{\{\s*channel_id\s*\}\}/, template),
+         id when is_binary(id) <- Youtube.uploader_id(item) do
+      Map.put(options, "channel_id", {:literal, id})
+    else
+      _ -> options
+    end
+  end
+
+  # Puts the file in a subfolder named after its channel playlist, directly above
+  # the filename. Videos in no playlist keep the template's path.
+  defp maybe_add_playlist_subfolder(output_path, %MediaItem{
+         media_id: media_id,
+         source: %Source{collection_type: :channel, playlist_subfolders: true, id: source_id}
+       }) do
+    case PlaylistMemberships.playlist_title_for(source_id, media_id) do
+      title when is_binary(title) ->
+        {:literal, folder} = OutputPathBuilder.literal_component(title)
+
+        case Path.dirname(output_path) do
+          "." -> Path.join(folder, output_path)
+          directory -> Path.join([directory, folder, Path.basename(output_path)])
+        end
+
+      nil ->
+        output_path
+    end
+  end
+
+  defp maybe_add_playlist_subfolder(output_path, _media_item), do: output_path
+
   defp output_options_map(media_item_with_preloads) do
     source = media_item_with_preloads.source
+    {title_episode, title_episode_season} = title_episode_options(media_item_with_preloads, source)
 
     %{
       "media_item_id" => to_string(media_item_with_preloads.id),
@@ -354,8 +422,29 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
           media_item_with_preloads.translated_title || media_item_with_preloads.title || ""
         ),
       "media_playlist_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.playlist_index),
-      "media_upload_date_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.upload_date_index)
+      "media_upload_date_index" => OutputPathBuilder.padded_integer(media_item_with_preloads.upload_date_index),
+      "title_episode" => title_episode,
+      "title_episode_season" => title_episode_season
     }
+  end
+
+  defp title_episode_options(media_item, source) do
+    pattern = source.episode_number_regex
+
+    case parse_title_episode(media_item, pattern) do
+      {:ok, episode} ->
+        season = TitleEpisode.season_for(episode, source.episode_season_block_size)
+        {OutputPathBuilder.padded_integer(episode), OutputPathBuilder.padded_integer(season)}
+
+      :error ->
+        {"%(upload_date>%m%d)S", "%(upload_date>%Y)S"}
+    end
+  end
+
+  defp parse_title_episode(media_item, pattern) do
+    with :error <- TitleEpisode.parse(media_item.title, pattern) do
+      TitleEpisode.parse(media_item.translated_title, pattern)
+    end
   end
 
   # The thumbnail must share the media file's basename (differing only in

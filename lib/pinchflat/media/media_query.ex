@@ -12,11 +12,15 @@ defmodule Pinchflat.Media.MediaQuery do
 
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Sources.AvailabilityPolicy
+  alias Pinchflat.Sources.PlaylistMembership
   alias Pinchflat.Tasks.Task
 
   # Mirrors DownloadingHelpers' active job states so the keep-newest cleanup
   # does not delete a file that a queued or running download will still write.
   @active_download_job_states [:available, :scheduled, :retryable, :executing, :suspended]
+
+  # Old videos downloaded long after publication already had their final formats.
+  @quality_check_freshness_days 2
 
   # This allows the module to be aliased and query methods to be used
   # all in one go
@@ -163,6 +167,29 @@ defmodule Pinchflat.Media.MediaQuery do
     end
   end
 
+  @doc """
+  Allows items on or after a channel source's Indexing Cutoff Date, and every item
+  on other sources or sources without one. Matches `Source.before_index_cutoff?/2`.
+
+  Used only for download eligibility. It must never feed cleanup or retention:
+  setting an Indexing Cutoff Date does not delete files.
+  """
+  def upload_date_after_index_cutoff do
+    if Pinchflat.Database.postgres?() do
+      dynamic(
+        [mi, source],
+        source.collection_type != :channel or is_nil(source.index_cutoff_date) or
+          fragment("?::date >= ?", mi.uploaded_at, source.index_cutoff_date)
+      )
+    else
+      dynamic(
+        [mi, source],
+        source.collection_type != :channel or is_nil(source.index_cutoff_date) or
+          fragment("date(?) >= ?", mi.uploaded_at, source.index_cutoff_date)
+      )
+    end
+  end
+
   def format_matching_profile_preference do
     dynamic(
       [mi, source, media_profile],
@@ -187,24 +214,123 @@ defmodule Pinchflat.Media.MediaQuery do
     )
   end
 
-  def matches_source_title_regex do
-    if Pinchflat.Database.postgres?() do
+  # A filter without a regex lets everything through. AND needs every filter with a regex to
+  # match, OR any of them.
+  def matches_source_text_filters do
+    title_filter_applies = dynamic([_, source], not is_nil(source.title_filter_regex))
+
+    description_filter_applies = dynamic([_, source], not is_nil(source.description_filter_regex))
+
+    title_passes = dynamic(not (^title_filter_applies) or ^matches_source_title_regex())
+    description_passes = dynamic(not (^description_filter_applies) or ^matches_source_description_regex())
+
+    any_passes =
       dynamic(
-        [mi, source],
-        is_nil(source.title_filter_regex) or
-          fragment("? ~ ?", mi.title, source.title_filter_regex) or
-          (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
-             fragment("? ~ ?", mi.translated_title, source.title_filter_regex))
+        (not (^title_filter_applies) and not (^description_filter_applies)) or
+          (^title_filter_applies and ^matches_source_title_regex()) or
+          (^description_filter_applies and ^matches_source_description_regex())
       )
+
+    dynamic(
+      [_, source],
+      (fragment("? = 'and'", source.text_filter_operator) and ^title_passes and ^description_passes) or
+        (fragment("? <> 'and'", source.text_filter_operator) and ^any_passes)
+    )
+  end
+
+  defp matches_source_description_regex do
+    matches_regex(
+      dynamic([mi], fragment("COALESCE(?, '')", mi.description)),
+      dynamic([_, source], source.description_filter_regex)
+    )
+  end
+
+  defp matches_source_title_regex do
+    regex = dynamic([_, source], source.title_filter_regex)
+    title_matches = matches_regex(dynamic([mi], mi.title), regex)
+    translated_title_matches = matches_regex(dynamic([mi], mi.translated_title), regex)
+
+    dynamic(
+      [mi, source],
+      ^title_matches or
+        (not is_nil(source.title_language) and not is_nil(mi.translated_title) and ^translated_title_matches)
+    )
+  end
+
+  # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason, and
+  # regexp_like raises on a NULL pattern. (?s) matches PostgreSQL's treatment of line breaks;
+  # it is left off a regex that starts with a PCRE directive such as (*UTF), which must come first.
+  defp matches_regex(text, regex) do
+    if Pinchflat.Database.postgres?() do
+      dynamic(fragment("? ~ ?", ^text, ^regex))
     else
       dynamic(
-        [mi, source],
-        is_nil(source.title_filter_regex) or
-          fragment("regexp_like(?, ?)", mi.title, source.title_filter_regex) or
-          (not is_nil(source.title_language) and not is_nil(mi.translated_title) and
-             fragment("regexp_like(?, ?)", mi.translated_title, source.title_filter_regex))
+        fragment(
+          """
+          CASE WHEN ? IS NOT NULL AND ? IS NOT NULL THEN
+            regexp_like(?, CASE WHEN substr(?, 1, 2) = '(*' THEN ? ELSE ? || ? END)
+          ELSE FALSE END
+          """,
+          ^regex,
+          ^text,
+          ^text,
+          ^regex,
+          ^regex,
+          type(^"(?s)", :string),
+          ^regex
+        )
       )
     end
+  end
+
+  def matches_playlist_filter do
+    dynamic(
+      [_, source],
+      (source.playlist_filter_mode == :exclude and ^outside_excluded_playlists()) or
+        (source.playlist_filter_mode == :include and ^in_included_playlists())
+    )
+  end
+
+  def outside_excluded_playlists do
+    membership = selected_playlist_membership()
+
+    dynamic(
+      [_, source],
+      source.playlist_exclusions_synced and
+        (source.excluded_playlist_ids == ^[] or not exists(subquery(membership)))
+    )
+  end
+
+  defp in_included_playlists do
+    membership = selected_playlist_membership()
+
+    dynamic(
+      [_, source],
+      source.playlist_exclusions_synced and exists(subquery(membership))
+    )
+  end
+
+  defp selected_playlist_membership do
+    matches_selection =
+      if Pinchflat.Database.postgres?() do
+        dynamic([m, source], fragment("? = ANY(?)", m.playlist_id, source.excluded_playlist_ids))
+      else
+        dynamic(
+          [m, source],
+          fragment(
+            "EXISTS (SELECT 1 FROM json_each(?) WHERE value = ?)",
+            source.excluded_playlist_ids,
+            m.playlist_id
+          )
+        )
+      end
+
+    from(m in PlaylistMembership,
+      join: source in assoc(m, :source),
+      where: m.source_id == parent_as(:media_item).source_id and m.media_id == parent_as(:media_item).media_id,
+      where: ^matches_selection,
+      select: 1
+    )
   end
 
   def meets_min_and_max_duration do
@@ -282,7 +408,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def cullable do
     dynamic(
       [mi, source],
-      ^downloaded() and
+      is_nil(source.archived_at) and
+        ^downloaded() and
         ^past_retention_period() and
         not (^culling_prevented()) and
         not (^watch_protected())
@@ -292,7 +419,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def deletable_based_on_source_cutoff(today \\ Date.utc_today()) do
     dynamic(
       [mi, source],
-      ^downloaded() and
+      is_nil(source.archived_at) and
+        ^downloaded() and
         not (^upload_date_after_source_cutoff(today)) and
         not (^culling_prevented()) and
         not (^watch_protected())
@@ -331,7 +459,8 @@ defmodule Pinchflat.Media.MediaQuery do
   def deletable_beyond_keep_newest_count do
     dynamic(
       [mi, source],
-      not is_nil(source.keep_newest_count) and
+      is_nil(source.archived_at) and
+        not is_nil(source.keep_newest_count) and
         ^downloaded() and
         not (^culling_prevented()) and
         not (^watch_protected()) and
@@ -372,10 +501,11 @@ defmodule Pinchflat.Media.MediaQuery do
         not (^download_prevented()) and
         ^AvailabilityPolicy.query_condition() and
         ^upload_date_after_source_cutoff(today) and
+        ^upload_date_after_index_cutoff() and
         ^format_matching_profile_preference() and
-        ^matches_source_title_regex() and
+        ^matches_source_text_filters() and
         ^meets_min_and_max_duration() and
-        ^uploaded_by_source_owner()
+        ^uploaded_by_source_owner() and ^matches_playlist_filter()
     )
   end
 
@@ -465,11 +595,63 @@ defmodule Pinchflat.Media.MediaQuery do
   # the owner lock for other channels' uploads), rather than prevented by the user or held back by a
   # failure. Requires the media_profile assoc.
   # CASE turns a NULL (e.g. from a NULL error_type) into "excluded" so this and its negation never both
-  # drop an item. It also keeps SQLite short-circuiting, so regexp_like never sees a NULL pattern.
+  # drop an item.
   def excluded do
     kept = dynamic(^pending() or ^download_prevented() or ^download_failed())
 
     dynamic([mi], not (^downloaded()) and fragment("(CASE WHEN ? THEN 0 ELSE 1 END) = 1", ^kept))
+  end
+
+  @doc """
+  Returns the first rule excluding an item, for display and sorting on the
+  Excluded tab. Uses the same predicates as download eligibility.
+  """
+  def exclusion_reason do
+    dynamic(
+      [mi, source],
+      fragment(
+        """
+        CASE
+          WHEN NOT COALESCE(?, FALSE) THEN 'Availability'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Download cutoff'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Indexing cutoff'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Shorts or livestream setting'
+          WHEN NOT COALESCE(?, FALSE) THEN
+            CASE
+              WHEN ? IS NULL THEN 'Title filter'
+              WHEN ? IS NULL THEN 'Description filter'
+              WHEN ? <> 'and' THEN 'Title or description filter'
+              WHEN NOT COALESCE(?, FALSE) THEN 'Title filter'
+              ELSE 'Description filter'
+            END
+          WHEN NOT COALESCE(?, FALSE) THEN 'Duration limit'
+          WHEN NOT COALESCE(?, FALSE) THEN 'Playlist owner'
+          WHEN NOT ? THEN
+            CASE WHEN ? = 'include' THEN 'Selected playlists awaiting full index' ELSE 'Playlist exclusions awaiting full index' END
+          WHEN NOT COALESCE(?, FALSE) THEN
+            CASE WHEN ? = 'include' THEN 'Not in selected playlists' ELSE 'Excluded playlist' END
+          WHEN NOT COALESCE(?, FALSE) THEN 'Keep newest limit'
+          ELSE 'Source rules'
+        END
+        """,
+        ^AvailabilityPolicy.query_condition(),
+        ^upload_date_after_source_cutoff(),
+        ^upload_date_after_index_cutoff(),
+        ^format_matching_profile_preference(),
+        ^matches_source_text_filters(),
+        source.description_filter_regex,
+        source.title_filter_regex,
+        source.text_filter_operator,
+        ^matches_source_title_regex(),
+        ^meets_min_and_max_duration(),
+        ^uploaded_by_source_owner(),
+        source.playlist_exclusions_synced,
+        source.playlist_filter_mode,
+        ^matches_playlist_filter(),
+        source.playlist_filter_mode,
+        ^within_keep_newest_count()
+      )
+    )
   end
 
   def download_failed do
@@ -491,6 +673,48 @@ defmodule Pinchflat.Media.MediaQuery do
         not (^cullable()) and
         not (^watch_replacement_blocked()) and
         ^past_redownload_delay()
+    )
+  end
+
+  def due_for_quality_check do
+    delay_and_freshness =
+      if Pinchflat.Database.postgres?() do
+        dynamic(
+          [mi, source, media_profile],
+          fragment(
+            "COALESCE(?, 0) > 0 AND ? <= NOW() - (? * INTERVAL '1 minute') AND ?::date <= ?::date + ?::integer",
+            media_profile.quality_check_delay_minutes,
+            mi.media_downloaded_at,
+            media_profile.quality_check_delay_minutes,
+            mi.media_downloaded_at,
+            mi.uploaded_at,
+            ^@quality_check_freshness_days
+          )
+        )
+      else
+        dynamic(
+          [mi, source, media_profile],
+          fragment(
+            "IFNULL(?, 0) > 0 AND DATETIME(?) <= DATETIME('now', '-' || ? || ' minute') AND DATE(?) <= DATE(?, '+' || ? || ' day')",
+            media_profile.quality_check_delay_minutes,
+            mi.media_downloaded_at,
+            media_profile.quality_check_delay_minutes,
+            mi.media_downloaded_at,
+            mi.uploaded_at,
+            ^@quality_check_freshness_days
+          )
+        )
+      end
+
+    dynamic(
+      [mi, source],
+      ^downloaded() and
+        not (^download_prevented()) and
+        not (^redownloaded()) and
+        not (^cullable()) and
+        not (^watch_replacement_blocked()) and
+        is_nil(mi.quality_checked_at) and
+        ^delay_and_freshness
     )
   end
 

@@ -8,6 +8,7 @@ defmodule Pinchflat.Metadata.MetadataParser do
   and not have it, ya know?
   """
 
+  alias Pinchflat.Downloading.FormatDetails
   alias Pinchflat.YtDlp.Media, as: YtDlpMedia
 
   @doc """
@@ -23,15 +24,13 @@ defmodule Pinchflat.Metadata.MetadataParser do
     |> Map.merge(parse_subtitle_metadata(metadata))
     |> Map.merge(parse_thumbnail_metadata(metadata))
     |> Map.merge(parse_infojson_metadata(metadata))
+    |> Map.merge(FormatDetails.from_info(metadata))
   end
 
   defp parse_media_metadata(metadata) do
-    Map.merge(
-      Map.from_struct(YtDlpMedia.response_to_struct(metadata)),
-      %{
-        media_filepath: metadata["filepath"]
-      }
-    )
+    attrs = metadata |> YtDlpMedia.response_to_struct() |> Map.from_struct()
+    attrs = if is_nil(attrs.uploaded_at), do: Map.delete(attrs, :uploaded_at), else: attrs
+    Map.put(attrs, :media_filepath, metadata["filepath"])
   end
 
   defp parse_subtitle_metadata(metadata) do

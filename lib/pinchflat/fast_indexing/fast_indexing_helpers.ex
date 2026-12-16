@@ -65,6 +65,9 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
             DownloadingHelpers.kickoff_download_if_pending(media_item, priority: 0)
             media_item
 
+          {:skipped, :before_index_cutoff} ->
+            nil
+
           {:error, message, _status} = err ->
             if TransientMedia.error?(message) do
               Logger.info("Skipping transient live event '#{media_id}': #{inspect(message)}")
@@ -114,8 +117,16 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
 
     case fetch_media_attributes(source, url, command_opts) do
       {:ok, media_attrs} ->
-        translated_title = MediaCollection.translated_title_for(media_attrs, translated_titles)
-        Media.create_media_item_from_backend_attrs(source, media_attrs, translated_title)
+        if Source.before_index_cutoff?(source, media_attrs.uploaded_at) do
+          Logger.info(
+            "Skipping media '#{media_id}' published at #{media_attrs.uploaded_at} before index cutoff #{source.index_cutoff_date}"
+          )
+
+          {:skipped, :before_index_cutoff}
+        else
+          translated_title = MediaCollection.translated_title_for(media_attrs, translated_titles)
+          Media.create_media_item_from_backend_attrs(source, media_attrs, translated_title)
+        end
 
       err ->
         err
@@ -125,7 +136,11 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
   defp fetch_media_attributes(source, url, command_opts) do
     # Fast indexing discovers IDs first; fetching each video's details is a metadata operation.
     use_cookies = Sources.use_cookies?(source, :metadata)
-    result = YtDlpMedia.get_media_attributes(url, command_opts, use_cookies: use_cookies, source: source)
+
+    result =
+      Sources.with_cookie_options(source, :metadata, [base_opts: [source: source]], fn addl_opts ->
+        YtDlpMedia.get_media_attributes(url, command_opts, addl_opts)
+      end)
 
     case result do
       {:error, message, _status} when not use_cookies ->

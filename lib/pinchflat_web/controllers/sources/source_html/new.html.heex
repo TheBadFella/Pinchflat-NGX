@@ -10,6 +10,10 @@
   <h2 class="ml-4 text-title-md2 font-bold text-theme-on-surface">New Source</h2>
 </div>
 
+<div class="mb-5">
+  <.button href={~p"/sources/archived/new"} variant="outline">Add Archived Channel</.button>
+</div>
+
 <.source_form
   changeset={@changeset}
   media_profiles={@media_profiles}
@@ -17,6 +21,7 @@
   method="post"
   current_path={@current_path}
   available_folders={@available_folders}
+  output_templates={@output_templates}
   cookie_file_path={@cookie_file_path}
   cookie_file_exists={@cookie_file_exists}
   cookie_file_configured={@cookie_file_configured}

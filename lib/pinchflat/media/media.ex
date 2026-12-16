@@ -7,12 +7,17 @@ defmodule Pinchflat.Media do
   require Logger
   use Pinchflat.Media.MediaQuery
 
+  alias Pinchflat.DeletionHistory
   alias Pinchflat.Downloading.FirstArtifact
+  alias Pinchflat.Library.Youtube
   alias Pinchflat.Repo
   alias Pinchflat.Tasks
-  alias Pinchflat.Sources.Source
   alias Pinchflat.Sources.AvailabilityPolicy
+  alias Pinchflat.Sources.PlaylistFiles
+  alias Pinchflat.Sources.Source
   alias Pinchflat.Media.DownloadState
+  alias Pinchflat.Database
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.Utils.FilesystemUtils
@@ -113,6 +118,31 @@ defmodule Pinchflat.Media do
     |> MediaQuery.require_assoc(:media_profile)
     |> where(^MediaQuery.upgradeable())
     |> Repo.all()
+  end
+
+  @doc """
+  Returns up to `limit` media items due for a one-time automatic quality check,
+  ordered oldest download first.
+  """
+  def list_quality_check_due_media_items(limit \\ 50) do
+    MediaQuery.new()
+    |> MediaQuery.require_assoc(:media_profile)
+    |> where(^MediaQuery.due_for_quality_check())
+    |> order_by([mi], asc: mi.media_downloaded_at)
+    |> limit(^limit)
+    |> Repo.all()
+  end
+
+  @doc """
+  Returns true if the given media item id is still due for a one-time automatic
+  quality check.
+  """
+  def quality_check_due?(media_item_id) do
+    MediaQuery.new()
+    |> MediaQuery.require_assoc(:media_profile)
+    |> where([mi], mi.id == ^media_item_id)
+    |> where(^MediaQuery.due_for_quality_check())
+    |> Repo.exists?()
   end
 
   @doc """
@@ -275,7 +305,7 @@ defmodule Pinchflat.Media do
   def create_media_item(attrs) do
     %MediaItem{}
     |> MediaItem.changeset(attrs)
-    |> Repo.insert()
+    |> Youtube.persist_acquisition()
   end
 
   @doc """
@@ -361,7 +391,7 @@ defmodule Pinchflat.Media do
 
     media_item
     |> MediaItem.changeset(update_attrs)
-    |> Repo.update()
+    |> Youtube.persist_acquisition()
   end
 
   @doc """
@@ -426,17 +456,21 @@ defmodule Pinchflat.Media do
     delete_files = Keyword.get(opts, :delete_files, false)
 
     result =
-      MediaWatch.with_deletion_fence(media_item, fn media_item ->
+      with_file_deletion_fence(media_item, fn media_item ->
         with :ok <- maybe_protect_watched_record(media_item),
              :ok <- maybe_protect_watched_active_files(media_item, delete_files),
-             {:ok, _} <- if(delete_files, do: do_delete_media_files(media_item), else: {:ok, media_item}),
+             {:ok, _} <- if(delete_files, do: do_delete_media_files(media_item), else: {:ok, 0}),
              :ok <- delete_internal_metadata_files(media_item) do
           Tasks.delete_tasks_for(media_item)
           Repo.delete(media_item)
         end
       end)
 
-    if match?({:ok, _}, result) and delete_files, do: run_user_script(:media_deleted, media_item)
+    if match?({:ok, _}, result) and delete_files do
+      run_user_script(:media_deleted, media_item)
+      maybe_sync_playlist_files(media_item)
+    end
+
     result
   end
 
@@ -448,24 +482,37 @@ defmodule Pinchflat.Media do
   media_item before it is updated. Useful for setting things like `prevent_download`
   and `culled_at`, if wanted
 
+  The deletion is recorded in the deletion history with `opts[:reason]`
+  (default `:user`).
+
   Returns {:ok, %MediaItem{}} | {:error, %Ecto.Changeset{}}
   """
-  def delete_media_files(%MediaItem{} = media_item, addl_attrs \\ %{}) do
+  def delete_media_files(%MediaItem{} = media_item, addl_attrs \\ %{}, opts \\ []) do
     filepath_attrs = MediaItem.filepath_attribute_defaults()
+    reason = Keyword.get(opts, :reason, :user)
     addl_attrs = maybe_add_manual_prevention_reason(media_item, addl_attrs)
 
     result =
-      MediaWatch.with_deletion_fence(media_item, fn media_item ->
-        with :ok <- maybe_protect_watched_active_files(media_item, true),
-             {:ok, _} <- do_delete_media_files(media_item),
+      with_file_deletion_fence(media_item, fn media_item ->
+        with :ok <- allow_file_deletion(media_item, reason),
+             :ok <- maybe_protect_watched_active_files(media_item, true),
+             {:ok, removed} <- do_delete_media_files(media_item),
              {:ok, updated} <- update_media_item(media_item, Map.merge(filepath_attrs, addl_attrs)) do
           Tasks.delete_tasks_for(media_item)
-          {:ok, updated}
+          {:ok, {updated, removed}}
         end
       end)
 
-    if match?({:ok, _}, result), do: run_user_script(:media_deleted, media_item)
-    result
+    case result do
+      {:ok, {updated, removed}} ->
+        DeletionHistory.record_media_files_deletion(media_item, reason, removed)
+        run_user_script(:media_deleted, media_item)
+        maybe_sync_playlist_files(media_item)
+        {:ok, updated}
+
+      error ->
+        error
+    end
   end
 
   @doc """
@@ -607,42 +654,76 @@ defmodule Pinchflat.Media do
     end
   end
 
+  defp allow_file_deletion(item, reason) when reason in [:retention, :download_cutoff, :keep_newest] do
+    if Source.archived?(Repo.get!(Source, item.source_id)), do: {:error, :archived_source}, else: :ok
+  end
+
+  defp allow_file_deletion(_item, _reason), do: :ok
+
+  defp with_file_deletion_fence(item, fun) do
+    MediaWatch.with_deletion_fence(item, fn fresh ->
+      if Repo.in_transaction?() do
+        lock_file_cleanup()
+        fun.(fresh)
+      else
+        opts = if Database.sqlite?(), do: [mode: :immediate], else: []
+
+        Repo.transact(
+          fn ->
+            lock_file_cleanup()
+            fun.(Repo.reload!(fresh))
+          end,
+          opts
+        )
+      end
+    end)
+  end
+
+  defp lock_file_cleanup do
+    # SQLite already has a write lock. On PostgreSQL, serialize the reference
+    # check and unlink across media rows so concurrent cleanup finds the last owner.
+    if Database.postgres?(), do: Repo.query!("SELECT pg_advisory_xact_lock(870072)")
+    :ok
+  end
+
   defp do_delete_media_files(media_item) do
     mapped_struct = Map.from_struct(media_item)
 
-    result =
-      MediaItem.filepath_attributes()
-      |> Enum.map(fn
-        :subtitle_filepaths = field -> Enum.map(mapped_struct[field], fn [_, filepath] -> filepath end)
-        field -> List.wrap(mapped_struct[field])
-      end)
-      |> List.flatten()
-      |> Enum.filter(&is_binary/1)
-      |> delete_paths()
-
-    case result do
-      :ok -> {:ok, media_item}
-      error -> error
-    end
+    MediaItem.filepath_attributes()
+    |> Enum.map(fn
+      :subtitle_filepaths = field -> Enum.map(mapped_struct[field], fn [_, filepath] -> filepath end)
+      field -> List.wrap(mapped_struct[field])
+    end)
+    |> List.flatten()
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+    |> Enum.reject(&FileReferences.shared?(&1, media_item_id: media_item.id))
+    |> delete_paths()
   end
 
   defp delete_internal_metadata_files(media_item) do
     metadata = Repo.preload(media_item, :metadata).metadata || %MediaMetadata{}
     mapped_struct = Map.from_struct(metadata)
 
-    MediaMetadata.filepath_attributes()
-    |> Enum.map(fn field -> mapped_struct[field] end)
-    |> Enum.filter(&is_binary/1)
-    |> delete_paths()
+    result =
+      MediaMetadata.filepath_attributes()
+      |> Enum.map(fn field -> mapped_struct[field] end)
+      |> Enum.filter(&is_binary/1)
+      |> delete_paths()
+
+    case result do
+      {:ok, _count} -> :ok
+      error -> error
+    end
   end
 
   defp delete_paths(paths) do
     paths
     |> Enum.uniq()
-    |> Enum.reduce_while(:ok, fn path, :ok ->
+    |> Enum.reduce_while({:ok, 0}, fn path, {:ok, count} ->
       case FilesystemUtils.delete_file_and_remove_empty_directories(path) do
-        :ok -> {:cont, :ok}
-        {:error, :enoent} -> {:cont, :ok}
+        :ok -> {:cont, {:ok, count + 1}}
+        {:error, :enoent} -> {:cont, {:ok, count}}
         {:error, reason} -> {:halt, {:error, {:file_delete_failed, path, reason}}}
       end
     end)
@@ -659,7 +740,7 @@ defmodule Pinchflat.Media do
 
     %MediaItem{source: source}
     |> MediaItem.changeset(insert_attrs)
-    |> Repo.insert()
+    |> Youtube.persist_acquisition()
     |> case do
       {:ok, %MediaItem{} = media_item} ->
         {:ok, media_item}
@@ -687,7 +768,7 @@ defmodule Pinchflat.Media do
 
     media_item
     |> MediaItem.changeset(attrs)
-    |> Repo.update()
+    |> Youtube.persist_acquisition()
   end
 
   defp maybe_put_translated_title(attrs, nil), do: attrs
@@ -734,4 +815,18 @@ defmodule Pinchflat.Media do
   defp normalize_prevent_download(value) when value in ["true", "1"], do: true
   defp normalize_prevent_download(value) when value in ["false", "0"], do: false
   defp normalize_prevent_download(_value), do: false
+
+  defp maybe_sync_playlist_files(media_item) do
+    case Repo.preload(media_item, :source).source do
+      %Source{collection_type: type, playlist_files: true} = source when type in [:channel, :playlist] ->
+        previous_directory =
+          if is_binary(media_item.media_filepath),
+            do: PlaylistFiles.directory_for(source, [media_item.media_filepath])
+
+        PlaylistFiles.sync(source, previous_directory: previous_directory)
+
+      _source ->
+        :ok
+    end
+  end
 end

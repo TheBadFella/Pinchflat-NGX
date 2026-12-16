@@ -170,6 +170,40 @@ defmodule Pinchflat.Downloading.MediaRetentionWorkerTest do
       refute File.exists?(old_media_item.media_filepath)
       assert Repo.reload!(new_media_item).media_filepath
       refute Repo.reload!(old_media_item).media_filepath
+
+      assert [%{kind: :media_files, reason: :retention, media_item_id: id}] =
+               Repo.all(Pinchflat.DeletionHistory.DeletionEvent)
+
+      assert id == old_media_item.id
+    end
+
+    test "expires one acquisition without deleting the media another acquisition still uses" do
+      expired_source = source_fixture(retention_period_days: 1)
+      retained_source = source_fixture(retention_period_days: 0)
+      video_id = "SharedClean"
+
+      old =
+        media_item_with_attachments(%{
+          source_id: expired_source.id,
+          media_id: video_id,
+          media_downloaded_at: now_minus(5, :days)
+        })
+
+      shared =
+        media_item_fixture(%{
+          source_id: retained_source.id,
+          media_id: video_id,
+          media_filepath: old.media_filepath,
+          subtitle_filepaths: old.subtitle_filepaths,
+          media_downloaded_at: now_minus(5, :days)
+        })
+
+      assert :ok = perform_job(MediaRetentionWorker, %{})
+      assert is_nil(Repo.reload!(old).media_filepath)
+      assert Repo.reload!(shared).media_filepath == old.media_filepath
+      assert File.regular?(old.media_filepath)
+      assert Enum.all?(shared.subtitle_filepaths, fn [_, path] -> File.regular?(path) end)
+      refute File.exists?(old.thumbnail_filepath)
     end
 
     test "deletes media files that are on their retention date per the 24-h clock" do

@@ -33,6 +33,11 @@ defmodule Pinchflat.Media.MediaItem do
     :short_form_content,
     :availability,
     :channel_id,
+    :video_height,
+    :video_codec,
+    :audio_codec,
+    :max_available_height,
+    :available_video_codecs,
     :uploaded_at,
     :upload_date_index,
     :duration_seconds,
@@ -57,7 +62,9 @@ defmodule Pinchflat.Media.MediaItem do
     :culled_at,
     :unavailable_at,
     :unavailable_reason,
-    :media_redownloaded_at
+    :media_redownloaded_at,
+    :quality_checked_at,
+    :sponsorblock_checked_at
   ]
   # Pretty much all the fields captured at index are required.
   @required_fields ~w(
@@ -86,11 +93,19 @@ defmodule Pinchflat.Media.MediaItem do
     field :short_form_content, :boolean, default: false
     field :availability, Ecto.Enum, values: @availability_values
     field :channel_id, :string
+    # Format of the downloaded file and the best YouTube offered at download time.
+    field :video_height, :integer
+    field :video_codec, :string
+    field :audio_codec, :string
+    field :max_available_height, :integer
+    field :available_video_codecs, :string
     field :media_downloaded_at, :utc_datetime
     field :watch_download_started_at, :utc_datetime
     field :watch_enrollment_pending_at, :utc_datetime
     field :watch_postprocessing_pending, :boolean, default: false
     field :media_redownloaded_at, :utc_datetime
+    field :quality_checked_at, :utc_datetime
+    field :sponsorblock_checked_at, :utc_datetime
     field :uploaded_at, :utc_datetime
     field :upload_date_index, :integer, default: 0
     field :duration_seconds, :integer
@@ -120,6 +135,7 @@ defmodule Pinchflat.Media.MediaItem do
     field :unavailable_reason, :string
 
     field :matching_search_term, :string, virtual: true
+    field :exclusion_reason, :string, virtual: true
 
     belongs_to :source, Source
 
@@ -162,7 +178,7 @@ defmodule Pinchflat.Media.MediaItem do
 
   @doc false
   def json_exluded_fields do
-    ~w(__meta__ __struct__ metadata tasks media_items_search_index)a
+    ~w(__meta__ __struct__ metadata tasks media_items_search_index exclusion_reason)a
   end
 
   @doc false
@@ -185,10 +201,11 @@ defmodule Pinchflat.Media.MediaItem do
 
   # For the update case, we only want to recalculate if the day itself has changed.
   # For instance, this is useful in the migration from `upload_date` to `uploaded_at`
-  defp update_upload_date_index(%{changes: changes} = changeset) when is_map_key(changes, :uploaded_at) do
+  defp update_upload_date_index(%{changes: %{uploaded_at: %DateTime{} = new_uploaded_at}} = changeset) do
     old_uploaded_at = changeset.data.uploaded_at
-    new_uploaded_at = get_change(changeset, :uploaded_at)
-    upload_dates_match = DateTime.to_date(old_uploaded_at) == DateTime.to_date(new_uploaded_at)
+
+    upload_dates_match =
+      match?(%DateTime{}, old_uploaded_at) and DateTime.to_date(old_uploaded_at) == DateTime.to_date(new_uploaded_at)
 
     if upload_dates_match do
       changeset
@@ -201,7 +218,7 @@ defmodule Pinchflat.Media.MediaItem do
   # we don't need to recalculate the index.
   defp update_upload_date_index(changeset), do: changeset
 
-  defp do_update_upload_date_index(%{changes: changes} = changeset) when is_map_key(changes, :uploaded_at) do
+  defp do_update_upload_date_index(%{changes: %{uploaded_at: %DateTime{} = uploaded_at}} = changeset) do
     source = source_for_upload_date_index(changeset)
     # Channels should count down from 99, playlists should count up from 0
     # This reflects the fact that channels prepend new videos to the top of the list
@@ -213,7 +230,7 @@ defmodule Pinchflat.Media.MediaItem do
     put_change(
       changeset,
       :upload_date_index,
-      next_upload_date_index(source, changes.uploaded_at, aggregator, default_index, change_direction)
+      next_upload_date_index(source, uploaded_at, aggregator, default_index, change_direction)
     )
   end
 

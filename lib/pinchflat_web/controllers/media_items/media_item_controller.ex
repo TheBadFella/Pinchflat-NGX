@@ -10,8 +10,11 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
+  alias Pinchflat.MediaWatch.VersionComparison
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.Settings.YtDlpConfigFile
+  alias Pinchflat.SponsorBlock.Refresh
+  alias Pinchflat.SponsorBlock.RefreshWorker
   alias PinchflatWeb.Schemas
   alias PinchflatWeb.YtDlpOptionsHelpers
 
@@ -21,7 +24,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
     media_item =
       id
       |> Media.get_media_item!()
-      |> Repo.preload([:source, tasks: [:job]])
+      |> Repo.preload([{:source, :media_profile}, tasks: [:job]])
 
     active_tab = tab_param(conn.params, ~w(media tasks), "media")
     watch = MediaWatch.get_watch_for_media_item(media_item.id)
@@ -34,7 +37,9 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
       watch_events: watch_events,
       archive_summary: archive_summary,
       archive_files: archive_files(watch, archive_summary),
-      watch_policy_enabled: MediaWatch.effective_watch_window_days(Repo.preload(media_item.source, :media_profile)) > 0,
+      version_comparison: version_comparison(conn.params, media_item, watch),
+      watch_policy_enabled: MediaWatch.effective_watch_window_days(media_item.source) > 0,
+      sponsorblock_refresh_enabled: sponsorblock_refresh_enabled?(media_item, watch),
       active_tab: active_tab,
       tab_href: fn tab -> ~p"/sources/#{media_item.source_id}/media/#{media_item}?#{[tab: tab]}" end
     )
@@ -42,6 +47,12 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
 
   defp archive_files(%{archive_state: "published"}, {:ok, %{entries: entries}}), do: entries
   defp archive_files(_watch, _summary), do: []
+
+  defp version_comparison(%{"compare" => "1"}, item, %{archive_state: "published", released_at: nil} = watch) do
+    VersionComparison.compare(item, watch)
+  end
+
+  defp version_comparison(_params, _item, _watch), do: nil
 
   def edit(conn, %{"id" => id}) do
     media_item = Media.get_media_item!(id)
@@ -102,8 +113,18 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
   end
 
   def force_download(conn, %{"media_item_id" => id}) do
-    media_item = Media.get_media_item!(id)
+    media_item = id |> Media.get_media_item!() |> Repo.preload(:source)
 
+    if Pinchflat.Sources.Source.archived?(media_item.source) do
+      conn
+      |> put_flash(:error, "Activate this archived channel before downloading from YouTube.")
+      |> redirect(to: ~p"/sources/#{media_item.source_id}/media/#{media_item}")
+    else
+      enqueue_forced_download(conn, media_item)
+    end
+  end
+
+  defp enqueue_forced_download(conn, media_item) do
     :ok =
       case MediaDownloadWorker.kickoff_with_task(media_item, %{force: true, reset_last_error: true}) do
         {:ok, _} -> :ok
@@ -114,6 +135,34 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
     conn
     |> put_flash(:info, "Download task enqueued.")
     |> redirect(to: ~p"/sources/#{media_item.source_id}/media/#{media_item}")
+  end
+
+  def refresh_sponsorblock(conn, %{"source_id" => source_id, "media_item_id" => id}) do
+    item = id |> Media.get_media_item!() |> Repo.preload(source: :media_profile)
+
+    if to_string(item.source_id) != source_id, do: raise(Ecto.NoResultsError, queryable: MediaItem)
+
+    outcome =
+      if sponsorblock_refresh_enabled?(item, MediaWatch.get_watch_for_media_item(item.id)) do
+        RefreshWorker.kickoff(item)
+      else
+        {:error, :refresh_unavailable}
+      end
+
+    {kind, text} =
+      case outcome do
+        {:ok, _task} -> {:info, "SponsorBlock refresh queued. Check Activity for the result."}
+        {:error, :duplicate_job} -> {:info, "A SponsorBlock refresh is already queued for this video."}
+        {:error, _reason} -> {:error, "SponsorBlock refresh is unavailable for this video."}
+      end
+
+    conn |> put_flash(kind, text) |> redirect(to: ~p"/sources/#{item.source_id}/media/#{item}")
+  end
+
+  defp sponsorblock_refresh_enabled?(item, watch) do
+    not item.prevent_download and
+      (is_nil(watch) or (not is_nil(watch.released_at) and watch.archive_state == "none")) and
+      Refresh.configured?(item)
   end
 
   # See here for details on streaming files and range requests:

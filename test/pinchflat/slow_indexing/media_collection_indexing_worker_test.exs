@@ -7,6 +7,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
 
   alias Pinchflat.Tasks
   alias Pinchflat.Settings
+  alias Pinchflat.Media.MediaItem
   alias Pinchflat.Sources.Source
   alias Pinchflat.FastIndexing.FastIndexingWorker
   alias Pinchflat.Downloading.MediaDownloadWorker
@@ -141,6 +142,93 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
         |> Enum.sort()
 
       assert saved_media_ids == ["recent", "undated"]
+    end
+
+    test "finishes Watch Later indexing when an existing video becomes a dateless private placeholder" do
+      source =
+        source_fixture(
+          collection_type: :playlist,
+          collection_id: "WL",
+          original_url: "https://www.youtube.com/playlist?list=WL",
+          cookie_behaviour: :all_operations,
+          fast_index: false,
+          index_frequency_minutes: 0
+        )
+
+      existing = media_item_fixture(source_id: source.id, media_id: "18oBKaB5hgg", title: "Previously public video")
+      assert {:ok, task} = MediaCollectionIndexingWorker.kickoff_with_task(source, %{"force" => true})
+      job = Repo.get!(Oban.Job, task.job_id)
+
+      entries = [
+        %{
+          "id" => "public-before",
+          "title" => "Before the private video",
+          "upload_date" => "20261201",
+          "original_url" => "https://www.youtube.com/watch?v=public-before",
+          "filename" => "/tmp/test/media/before.mp4"
+        },
+        %{
+          "id" => existing.media_id,
+          "title" => "youtube video ##{existing.media_id}",
+          "original_url" => existing.original_url,
+          "playlist_index" => 2,
+          "filename" => "/tmp/test/media/private.mp4"
+        },
+        %{
+          "id" => "new-private",
+          "title" => "youtube video #new-private",
+          "original_url" => "https://www.youtube.com/watch?v=new-private",
+          "playlist_index" => 3,
+          "filename" => "/tmp/test/media/new-private.mp4"
+        },
+        %{
+          "id" => "public-after",
+          "title" => "After the private videos",
+          "upload_date" => "20261202",
+          "original_url" => "https://www.youtube.com/watch?v=public-after",
+          "filename" => "/tmp/test/media/after.mp4"
+        }
+      ]
+
+      expect(YtDlpRunnerMock, :run, fn url, :get_media_attributes_for_collection, _opts, _template, runner_opts ->
+        assert url == source.original_url
+        assert runner_opts[:use_cookies]
+        assert Repo.reload!(task).progress_status == "Reading collection"
+        output = Enum.map_join(entries, "\n", &Jason.encode!/1) <> "\n"
+        File.write!(Keyword.fetch!(runner_opts, :output_filepath), output)
+
+        # Prove the file follower reaches the later entry before the final output is returned.
+        assert Enum.any?(1..100, fn _ ->
+                 if Repo.get_by(MediaItem, source_id: source.id, media_id: "public-after") do
+                   true
+                 else
+                   Process.sleep(10)
+                   false
+                 end
+               end)
+
+        assert Repo.reload!(task).progress_status == "Reading collection (1 entry read)"
+
+        {:ok, output}
+      end)
+
+      assert :ok = MediaCollectionIndexingWorker.perform(job)
+      assert Repo.reload!(task).progress_status =~ "Saving"
+      assert %DateTime{} = Repo.reload!(source).last_indexed_at
+
+      preserved = Repo.reload!(existing)
+      assert preserved.title == existing.title
+      assert preserved.uploaded_at == existing.uploaded_at
+      assert preserved.media_filepath == existing.media_filepath
+      refute Repo.get_by(MediaItem, source_id: source.id, media_id: "new-private")
+
+      for {media_id, filename} <- [{"public-before", "before.mp4"}, {"public-after", "after.mp4"}] do
+        item = Repo.get_by!(MediaItem, source_id: source.id, media_id: media_id)
+        assert item.predicted_media_filepath == "/tmp/test/media/#{filename}"
+        assert_enqueued(worker: MediaDownloadWorker, args: %{id: item.id})
+      end
+
+      refute_enqueued(worker: MediaDownloadWorker, args: %{id: existing.id})
     end
 
     test "does not do any indexing if the source has been indexed and shouldn't be rescheduled" do
@@ -371,6 +459,99 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       end)
 
       perform_job(MediaCollectionIndexingWorker, %{id: source.id})
+    end
+  end
+
+  describe "perform/1 with playlist_filter_mode: :include" do
+    test "refreshes memberships and enqueues only videos in selected playlists" do
+      stub(AppriseRunnerMock, :run, fn _, _ -> {:ok, ""} end)
+      profile = Pinchflat.ProfilesFixtures.media_profile_fixture()
+      channel_id = "UCinclude12345678901234"
+      channel_url = "https://www.youtube.com/channel/#{channel_id}"
+      today = Date.utc_today() |> Calendar.strftime("%Y%m%d")
+
+      expect(YtDlpRunnerMock, :run, fn ^channel_url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Jason.encode!(%{
+           channel: "Include Channel",
+           channel_id: channel_id,
+           playlist_id: channel_id,
+           playlist_title: "Include Channel - videos"
+         })}
+      end)
+
+      assert {:ok, source} =
+               Pinchflat.Sources.create_source(
+                 %{
+                   "original_url" => channel_url,
+                   "media_profile_id" => profile.id,
+                   "custom_name" => "Include Channel",
+                   "playlist_filter_mode" => "include",
+                   "excluded_playlist_ids" => ["PLkeep"]
+                 },
+                 run_post_commit_tasks: false
+               )
+
+      refute source.playlist_exclusions_synced
+
+      expect(YtDlpRunnerMock, :run, fn
+        "https://www.youtube.com/playlist?list=PLkeep", :get_playlist_memberships, _opts, "%(.{id})j", _addl ->
+          {:ok, Jason.encode!(%{"id" => "vid_included"})}
+      end)
+
+      stub(YtDlpRunnerMock, :run, fn
+        url, :get_media_attributes_for_collection, _opts, _ot, _addl ->
+          if String.ends_with?(url, "/videos") do
+            entries =
+              [
+                %{
+                  id: "vid_included",
+                  title: "Included Video",
+                  original_url: "https://example.com/vid_included",
+                  live_status: "not_live",
+                  description: "included",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                },
+                %{
+                  id: "vid_other_pl",
+                  title: "Other Playlist Video",
+                  original_url: "https://example.com/vid_other_pl",
+                  live_status: "not_live",
+                  description: "other",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                },
+                %{
+                  id: "vid_none",
+                  title: "Standalone Video",
+                  original_url: "https://example.com/vid_none",
+                  live_status: "not_live",
+                  description: "none",
+                  aspect_ratio: 1.77,
+                  duration: 120,
+                  upload_date: today
+                }
+              ]
+              |> Enum.map_join("\n", &Jason.encode!/1)
+
+            {:ok, entries}
+          else
+            {:ok, ""}
+          end
+      end)
+
+      assert {:ok, _} = perform_job(MediaCollectionIndexingWorker, %{id: source.id})
+      assert Repo.reload!(source).playlist_exclusions_synced
+
+      enqueued_ids =
+        all_enqueued(worker: MediaDownloadWorker)
+        |> Enum.map(& &1.args["id"])
+
+      included_item = Repo.get_by!(Pinchflat.Media.MediaItem, source_id: source.id, media_id: "vid_included")
+      assert enqueued_ids == [included_item.id]
     end
   end
 end

@@ -8,6 +8,7 @@ defmodule PinchflatWeb.SourceControllerTest do
 
   alias Pinchflat.Repo
   alias Pinchflat.Settings
+  alias Pinchflat.Sources
   alias Pinchflat.Sources.CustomPoster
   alias Pinchflat.Media.FileSyncingWorker
   alias Pinchflat.Sources.SourceDeletionWorker
@@ -138,6 +139,33 @@ defmodule PinchflatWeb.SourceControllerTest do
     assert html =~ "Every indexed item was published before this source&#39;s download cutoff date"
   end
 
+  describe "channel playlists" do
+    test "lists the playlists for a YouTube channel", %{conn: conn} do
+      url = "https://www.youtube.com/@example"
+      channel_id = "UC" <> String.duplicate("a", 22)
+
+      expect(YtDlpRunnerMock, :run, fn ^url, :get_source_details, _, _, opts ->
+        assert opts[:use_cookies]
+        {:ok, Jason.encode!(%{"channel_id" => channel_id, "playlist_id" => channel_id})}
+      end)
+
+      list_url = "https://www.youtube.com/channel/#{channel_id}/playlists"
+
+      expect(YtDlpRunnerMock, :run, fn ^list_url, :get_playlist_memberships, _, _, opts ->
+        assert opts[:use_cookies]
+        {:ok, Jason.encode!(%{"id" => "PLskip", "title" => "Past streams"})}
+      end)
+
+      response = post(conn, ~p"/sources/channel_playlists", %{url: url, cookies: "when_needed"})
+      assert json_response(response, 200) == %{"playlists" => [%{"id" => "PLskip", "title" => "Past streams"}]}
+    end
+
+    test "rejects non-YouTube channel URLs before running yt-dlp", %{conn: conn} do
+      response = post(conn, ~p"/sources/channel_playlists", %{url: "https://example.com/channel/demo"})
+      assert %{"error" => _} = json_response(response, 422)
+    end
+  end
+
   describe "index" do
     # Most of the tests are in `index_table_list_test.exs`
     test "returns 200", %{conn: conn} do
@@ -145,11 +173,11 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "Sources"
     end
 
-    test "links Quick Download to the Paste URL dialog", %{conn: conn} do
+    test "renders Quick Download on Sources without a Browse link", %{conn: conn} do
       html = conn |> get(~p"/sources") |> html_response(200)
       assert html =~ ~s(id="sources-quick-download")
       assert html =~ "Quick Download"
-      assert html =~ ~s(href="/browse?paste=1")
+      refute html =~ ~s(href="/browse?paste=1")
     end
 
     test "returns 200 when a source has stored metadata", %{conn: conn} do
@@ -166,8 +194,8 @@ defmodule PinchflatWeb.SourceControllerTest do
       conn = get(conn, ~p"/sources?view=table")
       response = html_response(conn, 200)
 
-      assert response =~ ~s(data-source-status="Indexing Enabled, Automatically Downloads")
-      assert response =~ ~s(data-source-status="Indexing Enabled, No Automatic Downloads")
+      assert response =~ ~s(data-source-status="Indexing with Auto-Download")
+      assert response =~ ~s(data-source-status="Indexing, no Auto-Download")
     end
 
     test "greys out the Downloads switches that would do nothing", %{conn: conn} do
@@ -222,7 +250,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       table = conn |> get(~p"/sources?view=table") |> html_response(200)
       assert table =~ ~s(data-view="table")
-      refute table =~ ~s(data-view="poster-grid")
+
+      phone_grid = table |> LazyHTML.from_document() |> LazyHTML.query(~S(.md\:hidden > [data-view="poster-grid"]))
+      assert Enum.count(phone_grid) == 1
     end
 
     test "reopens the view the browser last chose", %{conn: conn} do
@@ -251,7 +281,9 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert html =~ "pinchflat_sources_view="
       # Sources opens in the grid, so either view button switches to and remembers the table.
-      assert html =~ ~s|x-on:click="remember(&#39;table&#39;)"|
+      assert html =~ ~s|remember(button.dataset.next)|
+      assert html =~ ~s|data-view-toggle="table" data-next="table"|
+      assert html =~ ~s|data-view-toggle="grid" data-next="table"|
     end
 
     test "starts the selected tab from the search term in the URL", %{conn: conn} do
@@ -571,6 +603,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html_response(conn, 200) =~ "requires account cookies; select When Needed or All Operations"
     end
 
+    test "uses default cookie behaviour when omitted and keeps explicit values", %{
+      conn: conn,
+      create_attrs: create_attrs
+    } do
+      assert {:ok, "when_needed"} = Settings.set(default_cookie_behaviour: "when_needed")
+
+      expect(YtDlpRunnerMock, :run, 2, &runner_function_mock/5)
+
+      defaulted_conn = post(conn, ~p"/sources", source: create_attrs)
+      assert %{id: defaulted_id} = redirected_params(defaulted_conn)
+      assert Pinchflat.Sources.get_source!(defaulted_id).cookie_behaviour == :when_needed
+
+      explicit_attrs = Map.put(create_attrs, :cookie_behaviour, "disabled")
+      explicit_conn = post(conn, ~p"/sources", source: explicit_attrs)
+      assert %{id: explicit_id} = redirected_params(explicit_conn)
+      assert Pinchflat.Sources.get_source!(explicit_id).cookie_behaviour == :disabled
+    end
+
     test "redirects to onboarding when onboarding", %{conn: conn, create_attrs: create_attrs} do
       expect(YtDlpRunnerMock, :run, 1, &runner_function_mock/5)
 
@@ -676,6 +726,24 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "name=\"source[description_locked]\""
     end
 
+    test "offers output templates already used by other sources and profiles", %{conn: conn, source: source} do
+      template = "/TV/Other/S{{ title_episode_season }}E{{ title_episode }}.{{ ext }}"
+      source_fixture(custom_name: "Other show", output_path_template_override: template)
+
+      document = conn |> get(~p"/sources/#{source}/edit") |> html_response(200) |> LazyHTML.from_document()
+
+      for list <- ~w(output-template-options output-template-shorts-options) do
+        option = LazyHTML.query(document, "##{list} button[data-template='#{template}']")
+        assert LazyHTML.text(option) =~ "Source: Other show"
+      end
+
+      profile_template = Repo.preload(source, :media_profile).media_profile.output_path_template
+
+      assert document
+             |> LazyHTML.query("#output-template-options [data-template='#{profile_template}']")
+             |> Enum.count() == 1
+    end
+
     test "renders custom poster controls", %{conn: conn, source: source} do
       conn = get(conn, ~p"/sources/#{source}/edit")
       response = html_response(conn, 200)
@@ -684,6 +752,28 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "name=\"poster[file]\""
       assert response =~ "name=\"poster[url]\""
       refute response =~ "Remove Custom Poster"
+    end
+
+    test "places the poster after Name and description, outside the source form", %{conn: conn, source: source} do
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+      document = LazyHTML.from_document(response)
+
+      sections = document |> LazyHTML.query("[data-settings] section[data-setting-group]") |> LazyHTML.attribute("id")
+      assert ["source-general", "source-metadata", "source-poster" | _] = sections
+      assert response =~ ~s(href="#source-poster")
+
+      # The poster fields submit their own forms, so they never ride along with Save source.
+      assert document |> LazyHTML.query("#poster-url") |> LazyHTML.attribute("form") == ["poster-url-form"]
+      assert document |> LazyHTML.query("#poster-file") |> LazyHTML.attribute("form") == ["poster-upload-form"]
+      assert document |> LazyHTML.query("form#poster-upload-form[enctype='multipart/form-data']") |> Enum.count() == 1
+      assert document |> LazyHTML.query("form#poster-url-form") |> Enum.count() == 1
+    end
+
+    test "new source has no poster section", %{conn: conn} do
+      response = conn |> get(~p"/sources/new") |> html_response(200)
+
+      refute response =~ ~s(id="source-poster")
+      refute response =~ ~s(href="#source-poster")
     end
 
     test "renders restore automatic downloads action for manual playlists", %{conn: conn} do
@@ -714,8 +804,13 @@ defmodule PinchflatWeb.SourceControllerTest do
       refute response =~ "advancedMode"
       refute response =~ "Editing Mode"
       assert response =~ ~s(name="source[min_duration_seconds]")
-      assert response =~ ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title filter(?:(?!<\/summary>).)*Enabled/s
-      refute response =~ ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title filter(?:(?!<\/summary>).)*\(\?i\)live/s
+
+      assert response =~
+               ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title &amp; Description Filter(?:(?!<\/summary>).)*Enabled/s
+
+      refute response =~
+               ~r/<summary[^>]*>(?:(?!<\/summary>).)*Title &amp; Description Filter(?:(?!<\/summary>).)*\(\?i\)live/s
+
       assert response =~ ~r/<summary[^>]*>.*?Custom yt-dlp options.*?No local options.*?<\/summary>/s
       refute response =~ ~r/<details[^>]*\sopen/
     end
@@ -758,8 +853,45 @@ defmodule PinchflatWeb.SourceControllerTest do
         assert response =~ ~s(aria-describedby="title-filter-#{key}-tip")
       end
 
-      assert response =~ "If the title has any of these, the video is skipped."
+      assert response =~ "If any of these appear, the filter does not match."
       assert response =~ ~s(Off lets &quot;art&quot; match &quot;party&quot;.)
+    end
+
+    test "keeps both regex fields and the filter settings in one group", %{conn: conn} do
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b")
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+
+      group = position(response, "Title &amp; Description Filter")
+      assert group < position(response, ~s(name="source[text_filter_operator]"))
+
+      assert position(response, ~s(name="source[title_filter_regex]")) <
+               position(response, ~s(name="source[description_filter_regex]"))
+
+      assert position(response, ~s(name="source[description_filter_regex]")) < position(response, "Test this filter")
+      assert response =~ "pinchflatTitleFilterBuilder(&quot;^a&quot;, &quot;^b&quot;, &quot;or&quot;)"
+      refute response =~ "Apply filter to"
+    end
+
+    test "renders the filter fields as the builder will set them, so an untouched form has no changes" do
+      field_state = fn path ->
+        document = build_conn() |> get(path) |> html_response(200) |> LazyHTML.from_document()
+        value = &(document |> LazyHTML.query(~s(input[name="source[#{&1}]"])) |> LazyHTML.attribute("value"))
+
+        {value.("text_filter_operator"), value.("description_filter_regex")}
+      end
+
+      assert {["or"], []} = field_state.(~p"/sources/new")
+
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b", text_filter_operator: :and)
+      assert {["and"], ["^b"]} = field_state.(~p"/sources/#{source}/edit")
+    end
+
+    test "saves the filter operator", %{conn: conn} do
+      source = source_fixture(title_filter_regex: "^a", description_filter_regex: "^b")
+
+      put(conn, ~p"/sources/#{source}", source: %{text_filter_operator: "and"})
+
+      assert Repo.reload!(source).text_filter_operator == :and
     end
 
     test "renders the title filter conflict notice inside the builder", %{conn: conn} do
@@ -783,7 +915,7 @@ defmodule PinchflatWeb.SourceControllerTest do
       response = html_response(conn, 200)
 
       assert [opened] = Regex.scan(~r/<details[^>]*\sopen[^>]*>.*?<\/summary>/s, response)
-      assert hd(opened) =~ "Title filter"
+      assert hd(opened) =~ "Title &amp; Description Filter"
     end
 
     test "renders section navigation, the settings search and collapsed groups", %{conn: conn} do
@@ -1217,6 +1349,7 @@ defmodule PinchflatWeb.SourceControllerTest do
                  %{"title" => "Bike repair", "match" => true},
                  %{"title" => "Cooking pasta", "match" => false}
                ],
+               "videos" => [],
                "indexed" => [%{"title" => "How to Bike", "match" => true}]
              }
     end
@@ -1227,8 +1360,44 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert json_response(conn, 200) == %{
                "samples" => [%{"title" => "Live at five", "match" => true}],
+               "videos" => [],
                "indexed" => []
              }
+    end
+
+    test "checks indexed descriptions with the description filter", %{conn: conn} do
+      source = source_fixture()
+      media_item_fixture(source_id: source.id, title: "Other", description: "Bike\nrepair")
+
+      conn =
+        post(conn, ~p"/sources/title_filter/test", %{
+          "regex" => "",
+          "description_regex" => "(?i)^(?=.*repair).*$",
+          "titles" => "repair",
+          "source_id" => to_string(source.id)
+        })
+
+      assert json_response(conn, 200) == %{
+               "samples" => [],
+               "videos" => [],
+               "indexed" => [%{"title" => "Other", "match" => true}]
+             }
+    end
+
+    test "checks a sample video with both filters and the chosen operator", %{conn: conn} do
+      params = %{
+        "regex" => "(?i)bike",
+        "description_regex" => "(?i)repair",
+        "video_title" => "Bike",
+        "video_description" => "Cooking",
+        "source_id" => ""
+      }
+
+      conn = post(conn, ~p"/sources/title_filter/test", params)
+      assert %{"videos" => [%{"title" => "Bike", "match" => true}]} = json_response(conn, 200)
+
+      conn = post(build_conn(), ~p"/sources/title_filter/test", Map.put(params, "operator", "and"))
+      assert %{"videos" => [%{"title" => "Bike", "match" => false}]} = json_response(conn, 200)
     end
 
     test "asks for a regex when it is blank", %{conn: conn} do
@@ -1798,6 +1967,23 @@ defmodule PinchflatWeb.SourceControllerTest do
       end
     end
 
+    test "puts Delete and Actions beside Edit Source, with Import Downloads first in Actions", %{conn: conn} do
+      source = source_fixture(custom_name: "Header source")
+      html = conn |> get(~p"/sources/#{source}") |> html_response(200)
+      document = LazyHTML.from_document(html)
+
+      header = LazyHTML.query(document, "main nav:has(a[href='/sources/#{source.id}/edit'])")
+      assert LazyHTML.query(header, ~s(button[aria-label="Delete Header source"])) |> Enum.count() == 1
+      assert LazyHTML.query(header, "button[x-ref=trigger]") |> LazyHTML.text() =~ "Actions"
+
+      options = LazyHTML.query(header, ".theme-dropdown-option")
+      assert options |> Enum.at(0) |> LazyHTML.text() =~ "Import Downloads"
+      assert LazyHTML.query(header, "a[href='/sources/#{source.id}/import_downloads']") |> Enum.count() == 1
+
+      tab_row = LazyHTML.query(document, "header:has(nav[aria-label='Page sections'])")
+      assert LazyHTML.query(tab_row, "button[aria-label='Delete Header source']") |> Enum.empty?()
+    end
+
     test "section tabs carry the scroll position to the next tab", %{conn: conn} do
       source = source_fixture()
       html = conn |> get(~p"/sources/#{source}?#{[tab: "pending"]}") |> html_response(200)
@@ -1872,14 +2058,20 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert response =~ "manual selection mode"
     end
 
-    test "shows the source type beside its link, below the status", %{conn: conn} do
+    test "shows the source type beside its link, below the status, as an icon on phones", %{conn: conn} do
       source = source_fixture(%{collection_type: :channel})
 
       response = conn |> get(~p"/sources/#{source}") |> html_response(200)
       [_, header] = String.split(response, ~s(id="source-library-header"), parts: 2)
+      [before_link, _] = String.split(header, ~s(href="#{source.original_url}"), parts: 2)
+      [_, type_row] = String.split(before_link, ~s(id="source-status-header-#{source.id}"), parts: 2)
+
+      assert type_row =~ ~r/class="[^"]*max-sm:hidden[^"]*"[^>]*title="Channel"/
+      assert type_row =~ ~r/class="inline-flex shrink-0 sm:hidden".*?data-icon="hero-tv".*?class="sr-only">Channel</s
+      assert type_row =~ ~r/role="tooltip".*?Channel/s
 
       assert header =~
-               ~r/id="source-status-header-#{source.id}".*?<\/span>\s*<\/div>.*?Channel\s*<\/span>\s*<\/span>\s*<a[^>]*href="#{Regex.escape(source.original_url)}"/s
+               ~r/<a[^>]*href="#{Regex.escape(source.original_url)}"[^>]*title="#{Regex.escape(source.original_url)}"[^>]*class="[^"]*\btruncate\b/
     end
 
     test "renders grouped source details instead of a raw attribute dump", %{conn: conn} do
@@ -1921,7 +2113,7 @@ defmodule PinchflatWeb.SourceControllerTest do
       html = conn |> get(~p"/sources/#{source}") |> html_response(200)
 
       assert html =~ ~s(id="source-status-header-#{source.id}")
-      assert html =~ ~s(data-source-status="Indexing Enabled, No Automatic Downloads")
+      assert html =~ ~s(data-source-status="Indexing, no Auto-Download")
       assert html =~ "theme-pill-info"
 
       html = conn |> get(~p"/sources/#{disabled}") |> html_response(200)
@@ -2626,6 +2818,302 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       assert error_html =~ beta.name
       refute error_html =~ alpha.name
+    end
+  end
+
+  describe "title episode naming fields" do
+    test "creates a source via JSON with episode_number_regex and episode_season_block_size and round-trips them", %{
+      conn: conn
+    } do
+      media_profile = media_profile_fixture()
+
+      stub(YtDlpRunnerMock, :run, &runner_function_mock/5)
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      response =
+        conn
+        |> put_req_header("accept", "application/json")
+        |> post(~p"/sources", %{
+          source: %{
+            source_type: "playlist",
+            original_url: "https://www.youtube.com/playlist?list=PLexample",
+            media_profile_id: media_profile.id,
+            episode_number_regex: ~S"Part\s+(\d+)",
+            episode_season_block_size: 50
+          }
+        })
+        |> json_response(201)
+
+      assert response["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert response["episode_season_block_size"] == 50
+
+      fetched =
+        conn
+        |> recycle()
+        |> put_req_header("accept", "application/json")
+        |> get(~p"/sources/#{response["id"]}")
+        |> json_response(200)
+
+      assert fetched["episode_number_regex"] == ~S"Part\s+(\d+)"
+      assert fetched["episode_season_block_size"] == 50
+    end
+
+    test "invalid episode_number_regex on HTML submit re-renders with error and disclosure open", %{conn: conn} do
+      source = source_fixture()
+
+      html =
+        conn
+        |> put(~p"/sources/#{source}", %{source: %{episode_number_regex: "["}})
+        |> html_response(200)
+
+      assert html =~ "is not a valid regular expression"
+      assert html =~ ~r/<details[^>]*open[^>]*>.*?Output path template overrides/s
+    end
+
+    test "renders Write playlist files on new, edit, and show for playlist sources", %{conn: conn} do
+      new_html = conn |> get(~p"/sources/new") |> html_response(200)
+      assert new_html =~ "Write playlist files"
+      assert new_html =~ "Playlist sources: one file for this playlist."
+
+      playlist = source_fixture(%{collection_type: :playlist, playlist_files: true})
+      edit_html = conn |> get(~p"/sources/#{playlist}/edit") |> html_response(200)
+      assert edit_html =~ "Write playlist files"
+
+      show_html = conn |> get(~p"/sources/#{playlist}?tab=source") |> html_response(200)
+      assert show_html =~ "Playlist files"
+      assert show_html =~ "Playlist sources: one .m3u file for this playlist"
+    end
+  end
+
+  describe "channel playlist filter mode form" do
+    test "renders both playlist filter mode options and search keywords on new and edit channel forms", %{
+      conn: conn
+    } do
+      channel = source_fixture(collection_type: :channel)
+
+      for path <- [~p"/sources/new", ~p"/sources/#{channel}/edit"] do
+        html = conn |> get(path) |> html_response(200)
+        assert html =~ "Channel playlists"
+        refute html =~ "Exclude channel playlists"
+        assert html =~ "Skip selected playlists"
+        assert html =~ "Download only selected playlists"
+        assert html =~ "Videos in these playlists stay indexed but do not download automatically."
+        assert html =~ "Only videos in at least one of these playlists download automatically."
+        assert html =~ "Leaving every playlist unticked downloads everything."
+        assert html =~ ~s(data-setting-keywords="exclude skip include only channel playlists")
+        assert html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="exclude"/
+      end
+    end
+
+    test "keeps channel playlists section hidden and disabled on playlist and video forms", %{conn: conn} do
+      playlist = source_fixture(collection_type: :playlist)
+      video = source_fixture(collection_type: :video)
+
+      for source <- [playlist, video] do
+        html = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+        doc = LazyHTML.from_document(html)
+        section_html = doc |> LazyHTML.query("#source-playlist-exclusions") |> LazyHTML.to_html()
+
+        assert html =~ ~r/collectionType:\s*(?:&#39;|')#{source.collection_type}(?:&#39;|')/
+
+        assert section_html =~ "collectionType === &#39;channel&#39;" or
+                 section_html =~ "collectionType === 'channel'"
+
+        assert section_html =~ "x-bind:data-setting-inapplicable"
+        assert section_html =~ "x-bind:disabled"
+      end
+    end
+
+    test "saves include mode with a playlist on HTML create and edit", %{conn: conn} do
+      profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Form Channel",
+           channel_id: "UC_include_form_create",
+           playlist_id: "UC_include_form_create",
+           playlist_title: "Include Form Channel"
+         })}
+      end)
+
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      create_conn =
+        post(conn, ~p"/sources",
+          source: %{
+            source_type: :channel,
+            original_url: "https://www.youtube.com/channel/UC_include_form_create",
+            media_profile_id: profile.id,
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_create"]
+          }
+        )
+
+      assert %{id: id} = redirected_params(create_conn)
+      created = Sources.get_source!(id)
+      assert created.playlist_filter_mode == :include
+      assert created.excluded_playlist_ids == ["PLkeep_create"]
+
+      edit_html = conn |> recycle() |> get(~p"/sources/#{created}/edit") |> html_response(200)
+      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert edit_html =~ "Only videos in at least one of these playlists download automatically."
+
+      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+
+      update_conn =
+        conn
+        |> recycle()
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_update"]
+          }
+        )
+
+      assert redirected_to(update_conn) == ~p"/sources/#{channel}?#{[tab: "source"]}"
+      updated = Sources.get_source!(channel.id)
+      assert updated.playlist_filter_mode == :include
+      assert updated.excluded_playlist_ids == ["PLkeep_update"]
+    end
+
+    test "saves include with no playlist as exclude with an empty list on HTML create and edit", %{
+      conn: conn
+    } do
+      profile = media_profile_fixture()
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_source_details, _opts, _ot, _addl ->
+        {:ok,
+         Phoenix.json_library().encode!(%{
+           channel: "Include Empty Channel",
+           channel_id: "UC_include_empty_channel",
+           playlist_id: "UC_include_empty_channel",
+           playlist_title: "Include Empty Channel"
+         })}
+      end)
+
+      stub(HTTPClientMock, :get, fn _url, _headers, _opts -> {:ok, ""} end)
+
+      create_conn =
+        conn
+        |> post(~p"/sources",
+          source: %{
+            source_type: :channel,
+            original_url: "https://www.youtube.com/channel/UC_include_empty_channel",
+            media_profile_id: profile.id,
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: [""]
+          }
+        )
+
+      assert %{id: id} = redirected_params(create_conn)
+      created = Sources.get_source!(id)
+      assert created.playlist_filter_mode == :exclude
+      assert created.excluded_playlist_ids == []
+
+      channel =
+        source_fixture(collection_type: :channel, playlist_filter_mode: :include, excluded_playlist_ids: ["PLkeep"])
+
+      edit_conn =
+        conn
+        |> recycle()
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: [""]
+          }
+        )
+
+      assert redirected_to(edit_conn) == ~p"/sources/#{channel}?#{[tab: "source"]}"
+      updated = Sources.get_source!(channel.id)
+      assert updated.playlist_filter_mode == :exclude
+      assert updated.excluded_playlist_ids == []
+
+      edit_html = conn |> recycle() |> get(~p"/sources/#{channel}/edit") |> html_response(200)
+      assert edit_html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="exclude"/
+      assert edit_html =~ ~r/playlistFilterMode:\s*(?:&quot;|")exclude(?:&quot;|")/
+    end
+
+    test "failed edit from another field keeps chosen include mode and selected playlists", %{conn: conn} do
+      channel = source_fixture(collection_type: :channel, playlist_filter_mode: :exclude, excluded_playlist_ids: [])
+
+      html =
+        conn
+        |> put(~p"/sources/#{channel}",
+          source: %{
+            playlist_filter_mode: "include",
+            excluded_playlist_ids: ["", "PLkeep_retry"],
+            retention_period_days: -1
+          }
+        )
+        |> html_response(200)
+
+      assert html =~ ~r/<input[^>]*name="source\[playlist_filter_mode\]"[^>]*value="include"/
+      assert html =~ ~r/playlistFilterMode:\s*(?:&quot;|")include(?:&quot;|")/
+      assert html =~ "PLkeep_retry"
+    end
+  end
+
+  describe "sources marked for deletion" do
+    test "HTML show, edit, update, delete, and member actions redirect with an info flash without re-queueing deletion",
+         %{conn: conn} do
+      source = source_fixture(%{marked_for_deletion_at: DateTime.utc_now()})
+      unmarked = source_fixture(%{custom_name: "Still Active"})
+
+      for response <- [
+            get(conn, ~p"/sources/#{source}"),
+            get(conn, ~p"/sources/#{source}/edit"),
+            put(conn, ~p"/sources/#{source}", %{source: %{custom_name: "Changed"}}),
+            delete(conn, ~p"/sources/#{source}"),
+            post(conn, ~p"/sources/#{source}/force_index"),
+            post(conn, ~p"/sources/#{source}/start_all"),
+            get(conn, ~p"/sources/#{source}/relink"),
+            post(conn, ~p"/sources/#{source}/check_removed"),
+            post(conn, ~p"/sources/#{source}/poster/remove")
+          ] do
+        assert redirected_to(response) == ~p"/sources"
+        assert Phoenix.Flash.get(response.assigns.flash, :info) == "This source is being deleted."
+      end
+
+      video_tab_delete = delete(conn, ~p"/sources/#{source}?return_to=/sources?type=videos")
+      assert redirected_to(video_tab_delete) == "/sources?type=videos"
+      assert Phoenix.Flash.get(video_tab_delete.assigns.flash, :info) == "This source is being deleted."
+
+      refute_enqueued(worker: SourceDeletionWorker)
+      assert Pinchflat.Sources.get_source!(source.id).custom_name != "Changed"
+
+      assert html_response(get(conn, ~p"/sources/#{unmarked}"), 200) =~ "Still Active"
+      assert html_response(get(conn, ~p"/sources/#{unmarked}/edit"), 200) =~ "Still Active"
+    end
+
+    test "clearing the deletion mark after final failure makes the source listed, openable, and deletable again", %{
+      conn: conn
+    } do
+      media_dir = Application.fetch_env!(:pinchflat, :media_directory)
+      blocking_dir = Path.join([media_dir, "blocking_dir_#{System.unique_integer([:positive])}"])
+      File.mkdir_p!(blocking_dir)
+      on_exit(fn -> File.rm_rf(blocking_dir) end)
+
+      source = source_fixture(%{custom_name: "Recoverable Channel"})
+      _item = media_item_fixture(%{source_id: source.id, media_filepath: blocking_dir})
+
+      delete_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(delete_conn) == ~p"/sources"
+      assert redirected_to(get(conn, ~p"/sources/#{source}")) == ~p"/sources"
+      refute html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+
+      assert {:error, {:file_delete_failed, ^blocking_dir, _reason}} =
+               perform_job(SourceDeletionWorker, %{"id" => source.id, "delete_files" => true},
+                 attempt: 3,
+                 max_attempts: 3
+               )
+
+      assert html_response(get(conn, ~p"/sources"), 200) =~ "Recoverable Channel"
+      assert html_response(get(conn, ~p"/sources/#{source}"), 200) =~ "Recoverable Channel"
+
+      retry_conn = delete(conn, ~p"/sources/#{source}?delete_files=true")
+      assert redirected_to(retry_conn) == ~p"/sources"
+      assert Repo.reload!(source).marked_for_deletion_at != nil
     end
   end
 

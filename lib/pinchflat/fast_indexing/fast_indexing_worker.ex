@@ -51,7 +51,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
   def perform(%Oban.Job{args: %{"id" => source_id}}) do
     source = Sources.get_source!(source_id)
 
-    if source.fast_index do
+    if source.fast_index and not Source.archived?(source) do
       perform_indexing_and_send_notification(source)
       reschedule_indexing(source)
     else

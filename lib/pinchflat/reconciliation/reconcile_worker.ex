@@ -105,18 +105,26 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   def perform(%Oban.Job{args: %{"op" => "build", "plan_id" => plan_id}}) do
     plan = Reconciliation.get_plan!(plan_id)
 
-    case PlanBuilder.build_plan_items(plan) do
-      {:ok, built_plan} ->
+    case run_supervised_task(fn -> PlanBuilder.build_plan_items(plan) end) do
+      {:ok, {:ok, built_plan}} ->
         {:ok, _} = Reconciliation.update_plan(built_plan, %{status: :ready})
         :ok
 
-      err ->
-        {:ok, _} = Reconciliation.update_plan(plan, %{status: :failed, error_message: inspect(err)})
-        {:error, err}
+      {:ok, err} ->
+        message = format_error(err)
+        fail_plan(plan, message)
+
+      {:exit, reason} ->
+        detail = Reconciliation.format_exit_reason(reason)
+        Logger.error("Reconcile build failed for plan ##{plan_id}: #{detail}")
+        fail_plan(plan, "Reconcile scan failed: #{detail}")
     end
   rescue
     exception ->
       record_plan_failure(plan_id, exception, __STACKTRACE__)
+  catch
+    kind, reason ->
+      record_plan_catch(plan_id, kind, reason)
   end
 
   def perform(%Oban.Job{args: %{"op" => "apply", "plan_id" => plan_id}, id: job_id}) do
@@ -130,14 +138,11 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
       # still `:planned` and skips anything stale, so it finishes exactly the work the
       # interrupted run didn't reach without redoing what already landed.
       if plan.status in [:ready, :applying] do
-        {:ok, _} = Reconciliation.update_plan(plan, %{status: :applying})
+        {:ok, plan} = Reconciliation.update_plan(plan, %{status: :applying, error_message: nil})
 
         with_paused_queues(fn ->
-          wait_for_other_running_jobs(job_id)
-          {:ok, _} = PlanApplier.apply_plan(plan)
+          run_apply(plan, job_id)
         end)
-
-        :ok
       else
         {:cancel, "Plan ##{plan_id} is #{plan.status} — only a ready or resuming plan can be applied"}
       end
@@ -145,19 +150,82 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   rescue
     exception ->
       record_plan_failure(plan_id, exception, __STACKTRACE__)
+  catch
+    kind, reason ->
+      record_plan_catch(plan_id, kind, reason)
   end
+
+  defp run_apply(plan, job_id) do
+    case run_supervised_task(fn ->
+           with :ok <- wait_for_other_running_jobs(job_id) do
+             PlanApplier.apply_plan(plan)
+           end
+         end) do
+      {:ok, {:ok, _applied_plan}} ->
+        :ok
+
+      {:ok, {:wait_timeout, message}} ->
+        Logger.warning("Reconcile apply paused for plan ##{plan.id}: #{message}")
+        {:ok, _} = Reconciliation.update_plan(plan, %{status: :ready, error_message: message})
+        {:error, message}
+
+      {:ok, err} ->
+        fail_plan(plan, format_error(err))
+
+      {:exit, reason} ->
+        detail = Reconciliation.format_exit_reason(reason)
+        Logger.error("Reconcile apply failed for plan ##{plan.id}: #{detail}")
+        fail_plan(plan, "Reconcile apply failed: #{detail}")
+    end
+  end
+
+  # Run build/apply work in an unlinked supervised task so child crashes, throws,
+  # or linked process exits cannot kill the Oban worker around `after` cleanup.
+  defp run_supervised_task(fun) do
+    task = Task.Supervisor.async_nolink(Pinchflat.Reconciliation.TaskSupervisor, fun)
+    ref = task.ref
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        {:ok, result}
+
+      {:DOWN, ^ref, :process, _pid, reason} ->
+        {:exit, reason}
+    end
+  end
+
+  defp fail_plan(plan, message) do
+    {:ok, _} = Reconciliation.update_plan(plan, %{status: :failed, error_message: message})
+    {:error, message}
+  end
+
+  defp format_error({:error, reason}) when is_binary(reason), do: reason
+  defp format_error({:error, reason}), do: inspect(reason)
+  defp format_error(other), do: inspect(other)
 
   defp record_plan_failure(plan_id, exception, stacktrace) do
     message = Exception.message(exception)
     Logger.error("Reconcile failed for plan ##{plan_id}: #{Exception.format(:error, exception, stacktrace)}")
 
+    mark_plan_failed(plan_id, message)
+    {:error, message}
+  end
+
+  defp record_plan_catch(plan_id, kind, reason) do
+    message = Reconciliation.format_exit_reason({reason, []})
+    Logger.error("Reconcile failed for plan ##{plan_id} (#{kind}): #{message}")
+
+    mark_plan_failed(plan_id, "Reconcile failed (#{kind}): #{message}")
+    {:error, message}
+  end
+
+  defp mark_plan_failed(plan_id, message) do
     plan = Repo.get(Reconciliation.ReconcilePlan, plan_id)
 
     if plan do
       {:ok, _} = Reconciliation.update_plan(plan, %{status: :failed, error_message: message})
     end
-
-    {:error, message}
   end
 
   # Pausing stops queues from starting new jobs but lets executing ones run to
@@ -183,20 +251,55 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   end
 
   defp wait_for_other_running_jobs(job_id) do
-    if other_jobs_running?(job_id) do
-      Logger.info("Reconcile is waiting for running jobs to finish before moving files")
-      Process.sleep(Application.get_env(:pinchflat, :db_maintenance_poll_interval))
-      wait_for_other_running_jobs(job_id)
-    else
-      :ok
+    timeout_ms = Application.get_env(:pinchflat, :reconcile_wait_timeout_ms) || 1_800_000
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
+  end
+
+  defp do_wait_for_other_running_jobs(job_id, timeout_ms, deadline) do
+    case executing_other_job_workers(job_id) do
+      [] ->
+        :ok
+
+      workers ->
+        remaining = deadline - System.monotonic_time(:millisecond)
+        worker_names = format_worker_names(workers)
+
+        if remaining <= 0 do
+          {:wait_timeout,
+           "Apply waited #{format_wait_duration(timeout_ms)} for #{worker_names} to finish and stopped before moving any files. Apply again when they are done."}
+        else
+          Logger.info("Reconcile is waiting for running jobs to finish before moving files (#{worker_names})")
+          poll_interval = Application.get_env(:pinchflat, :db_maintenance_poll_interval) || 15_000
+          Process.sleep(min(poll_interval, remaining))
+          do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
+        end
     end
   end
 
+  defp format_wait_duration(timeout_ms) when timeout_ms >= 60_000 do
+    minutes = div(timeout_ms, 60_000)
+    if minutes == 1, do: "1 minute", else: "#{minutes} minutes"
+  end
+
+  defp format_wait_duration(timeout_ms) when timeout_ms >= 1_000 do
+    seconds = div(timeout_ms, 1_000)
+    if seconds == 1, do: "1 second", else: "#{seconds} seconds"
+  end
+
+  defp format_wait_duration(timeout_ms), do: "#{timeout_ms} ms"
+
   # The job ID is nil when run via `Oban.Testing.perform_job/2`
-  defp other_jobs_running?(job_id) do
-    from(j in Oban.Job, where: j.state == "executing")
+  defp executing_other_job_workers(job_id) do
+    from(j in Oban.Job, where: j.state == "executing", select: j.worker, distinct: true, order_by: [asc: j.worker])
     |> then(fn query -> if job_id, do: where(query, [j], j.id != ^job_id), else: query end)
-    |> Repo.aggregate(:count)
-    |> Kernel.>(0)
+    |> Repo.all()
+  end
+
+  defp format_worker_names(workers) do
+    workers
+    |> Enum.map(fn worker -> worker |> String.split(".") |> List.last() end)
+    |> Enum.uniq()
+    |> Enum.join(", ")
   end
 end

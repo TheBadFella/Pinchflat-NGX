@@ -322,4 +322,25 @@ defmodule Pinchflat.ShortsOutputTemplateTest do
     assert %{short_form_content: true, predicted_media_filepath: "/tmp/test/media/shorts/A short.mp4"} =
              YtDlpMedia.response_to_struct(response, source)
   end
+
+  test "shorts template with title_episode variables falls back to upload date when title has no number", %{
+    source: source
+  } do
+    source = Pinchflat.Repo.preload(source, :media_profile)
+
+    profile = %{
+      source.media_profile
+      | output_path_template_shorts:
+          "shorts/Season {{ title_episode_season }}/S{{ title_episode_season }}E{{ title_episode }} - {{ title }}.{{ ext }}"
+    }
+
+    short = %Pinchflat.Media.MediaItem{
+      title: "Quick clip without number",
+      short_form_content: true,
+      source: %{source | media_profile: profile}
+    }
+
+    assert DownloadOptionBuilder.build_output_path_for(short) ==
+             "/tmp/test/media/shorts/Season %(upload_date>%Y)S/S%(upload_date>%Y)SE%(upload_date>%m%d)S - %(title)S.%(ext)S"
+  end
 end

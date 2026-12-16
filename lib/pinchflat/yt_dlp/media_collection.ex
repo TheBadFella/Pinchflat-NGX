@@ -31,7 +31,8 @@ defmodule Pinchflat.YtDlp.MediaCollection do
     # `ignore_no_formats_error` is necessary because yt-dlp will error out if
     # the first video has not released yet (ie: is a premier). We don't care about
     # available formats since we're just getting the media details
-    all_command_opts = [:simulate, :skip_download, :ignore_no_formats_error, :no_warnings] ++ command_opts
+    formats_opts = if Keyword.get(addl_opts, :strict_availability, false), do: [], else: [:ignore_no_formats_error]
+    all_command_opts = [:simulate, :skip_download] ++ formats_opts ++ [:no_warnings] ++ command_opts
     use_cookies = Keyword.get(addl_opts, :use_cookies, false)
     raw_metadata? = Keyword.get(addl_opts, :raw_metadata, false)
     source = Keyword.get(addl_opts, :source)
@@ -45,7 +46,7 @@ defmodule Pinchflat.YtDlp.MediaCollection do
 
     runner_opts =
       [output_filepath: output_filepath, use_cookies: use_cookies] ++
-        Keyword.take(addl_opts, [:expected_exit_codes])
+        Keyword.take(addl_opts, [:expected_exit_codes, :cookies_filepath])
 
     action = :get_media_attributes_for_collection
 

@@ -85,6 +85,8 @@ defmodule Pinchflat.YoutubeBrowser.Status do
         )
         |> Repo.all()
 
+      media_items = Enum.reject(media_items, &Source.other_site?(&1.source))
+
       media_item_ids = Enum.map(media_items, & &1.id)
 
       # Query 2: Active or recent download tasks/jobs for these media items (filtered by download workers)

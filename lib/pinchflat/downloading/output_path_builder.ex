@@ -5,7 +5,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
 
   alias Pinchflat.Downloading.OutputPath.Parser, as: TemplateParser
 
-  @padded_identifiers ~w(media_playlist_index media_upload_date_index)
+  @padded_identifiers ~w(media_playlist_index media_upload_date_index title_episode title_episode_season)
   @default_padding_width 2
   @max_padding_width 6
 
@@ -27,6 +27,17 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
       |> String.replace("%", "%%")
 
     {:literal, if(component == "", do: "_", else: component)}
+  end
+
+  @doc "Returns the directory prefix before the first yt-dlp field."
+  def static_directory(template) do
+    @yt_dlp_field_regex
+    |> Regex.split(template, include_captures: true)
+    |> Enum.take_while(&(&1 == "%%" or not field?(&1)))
+    |> Enum.join()
+    |> String.replace("%%", "%")
+    |> Kernel.<>("_")
+    |> Path.dirname()
   end
 
   @doc """
@@ -168,7 +179,7 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
   end
 
   defp validate_interpolation({identifier, _width}) do
-    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, " and ")} accept one"}
+    {:error, "sets a padding width on #{identifier}; only #{Enum.join(@padded_identifiers, ", ")} accept one"}
   end
 
   @doc """
@@ -230,11 +241,58 @@ defmodule Pinchflat.Downloading.OutputPathBuilder do
     |> String.pad_leading(width, "0")
   end
 
+  @doc """
+  Returns true when any yt-dlp field in the template prefix covering
+  `series_directory` rendered as `"NA"`.
+  """
+  def series_directory_has_na_field?(series_directory, template)
+      when is_binary(series_directory) and is_binary(template) do
+    case match_template_prefix(series_directory, template) do
+      {:ok, captures} -> Enum.any?(captures, &(&1 == "NA"))
+      :error -> false
+    end
+  end
+
+  def series_directory_has_na_field?(_series_directory, _template), do: false
+
+  defp match_template_prefix(series_directory, template) do
+    depth = series_directory |> Path.split() |> length()
+    prefix = template |> Path.split() |> Enum.take(depth) |> Path.join()
+    pieces = Regex.split(@yt_dlp_field_regex, prefix, include_captures: true)
+
+    with {:ok, regex, _fields} <- build_template_regex(pieces),
+         captures when is_list(captures) <- Regex.run(regex, series_directory, capture: :all_but_first) do
+      {:ok, captures}
+    else
+      _ -> :error
+    end
+  end
+
+  defp build_template_regex(pieces) do
+    {pattern_parts, fields} =
+      Enum.reduce(pieces, {[], []}, fn piece, {parts, flds} ->
+        cond do
+          piece == "%%" -> {[Regex.escape("%") | parts], flds}
+          field?(piece) -> {["(.*?)" | parts], [piece | flds]}
+          true -> {[Regex.escape(piece) | parts], flds}
+        end
+      end)
+
+    pattern = "\\A" <> (pattern_parts |> Enum.reverse() |> Enum.join()) <> "\\z"
+
+    case Regex.compile(pattern, "us") do
+      {:ok, regex} -> {:ok, regex, Enum.reverse(fields)}
+      {:error, _} -> :error
+    end
+  end
+
   # This isn't the only source for custom options, since they can be passed in my the caller.
   # `download_option_builder` is the most likely place for other custom options to be added,
   # but if in doubt just search the codebase for `OutputPathBuilder.build`.
   defp custom_yt_dlp_option_map do
     %{
+      "channel" => "%(channel,playlist_channel)S",
+      "channel_id" => "%(channel_id,playlist_channel_id)S",
       # Individual parts of the upload date
       "upload_year" => "%(upload_date>%Y)S",
       "upload_month" => "%(upload_date>%m)S",

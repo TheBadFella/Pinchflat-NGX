@@ -161,7 +161,7 @@ defmodule PinchflatWeb.Pages.JobTableLiveTest do
       {:ok, view, _html} = live_isolated(conn, JobTableLive, session: %{})
 
       view
-      |> element(".hidden.md\\:block button[phx-click='cancel_task'][phx-value-task-id='#{task.id}']")
+      |> element(".hidden.xl\\:block button[phx-click='cancel_task'][phx-value-task-id='#{task.id}']")
       |> render_click()
 
       assert_raise Ecto.NoResultsError, fn -> Tasks.get_task!(task.id) end
@@ -219,5 +219,38 @@ defmodule PinchflatWeb.Pages.JobTableLiveTest do
     job = Repo.get!(Oban.Job, task.job_id)
 
     {source, task, job}
+  end
+
+  describe "RestoreOriginalWorker task display" do
+    test "renders friendly name and restoration progress", %{conn: conn} do
+      source = source_fixture()
+      media_item = media_item_fixture(%{source_id: source.id, title: "Restored Video"})
+
+      {:ok, job} =
+        %{"id" => media_item.id, "confirmation" => "token"}
+        |> Pinchflat.MediaWatch.RestoreOriginalWorker.new()
+        |> Oban.insert()
+
+      Oban.Job
+      |> where([j], j.id == ^job.id)
+      |> Repo.update_all(set: [state: "executing"])
+
+      {:ok, task} =
+        Pinchflat.Tasks.create_task(%{
+          job_id: job.id,
+          media_item_id: media_item.id,
+          progress_status: "Restoring files",
+          progress_percent: 50.0,
+          progress_downloaded_bytes: 512,
+          progress_total_bytes: 1024
+        })
+
+      assert task.job_id == job.id
+      {:ok, _view, html} = live_isolated(conn, JobTableLive, session: %{})
+      assert html =~ "Restore original"
+      refute html =~ "Report to Devs"
+      assert html =~ "Restoring files"
+      assert html =~ "50.0%"
+    end
   end
 end

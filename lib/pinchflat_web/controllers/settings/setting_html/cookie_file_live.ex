@@ -76,7 +76,7 @@ defmodule Pinchflat.Settings.CookieFileLive do
       <!-- Cookie Health & Truthful Monitoring Card -->
       <div class="mt-6 rounded-m3-md border border-theme-outline/60 bg-theme-surface-2 p-5 shadow-m3-1">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-theme-outline/40 pb-4">
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h4 class="text-base font-semibold text-theme-on-surface">Cookie Health Status</h4>
             <span class={["rounded-full px-3 py-0.5 text-xs font-medium", status_badge_class(@health_status)]}>
               {status_label(@health_status)}
@@ -317,25 +317,27 @@ defmodule Pinchflat.Settings.CookieFileLive do
   end
 
   def handle_info({:cookie_health_updated, updated_setting, result}, socket) do
-    {:noreply,
-     socket
-     |> assign_from_setting(updated_setting)
-     |> assign(
-       checking: false,
-       health_details: result[:details] || details_for_status(updated_setting.cookie_health_status)
-     )}
+    socket = socket |> assign(present: CookieFile.present?()) |> assign_from_setting(updated_setting)
+    details = if socket.assigns.health_status == updated_setting.cookie_health_status, do: result[:details]
+
+    {:noreply, assign(socket, checking: false, health_details: details || socket.assigns.health_details)}
   end
 
   defp assign_from_setting(socket, setting) do
+    stored_status = setting.cookie_health_status || "not_configured"
+
+    health_status =
+      if socket.assigns.present and stored_status == "not_configured", do: "unchecked", else: stored_status
+
     assign(socket, %{
-      health_status: setting.cookie_health_status || "not_configured",
+      health_status: health_status,
       last_checked_at: setting.cookie_health_last_checked_at,
       last_authenticated_at: setting.cookie_health_last_authenticated_at,
       last_error: setting.cookie_health_last_error,
       monitoring_enabled: setting.cookie_health_monitoring_enabled || false,
       check_interval_hours: setting.cookie_health_check_interval_hours || 6,
       canary_url: setting.cookie_health_canary_url || "",
-      health_details: details_for_status(setting.cookie_health_status || "not_configured")
+      health_details: details_for_status(health_status)
     })
   end
 
@@ -346,6 +348,7 @@ defmodule Pinchflat.Settings.CookieFileLive do
   defp status_label("authentication_rejected"), do: "Auth Rejected"
   defp status_label("canary_unavailable"), do: "Canary Unavailable"
   defp status_label("network_error"), do: "Network Error"
+  defp status_label("unchecked"), do: "Not Yet Checked"
   defp status_label("not_configured"), do: "Not Configured"
   defp status_label(_), do: "Unknown"
 
@@ -378,6 +381,9 @@ defmodule Pinchflat.Settings.CookieFileLive do
 
   defp details_for_status("network_error"),
     do: "Network error or rate limit during health check."
+
+  defp details_for_status("unchecked"),
+    do: "A shared cookies file is present. Select Test Now to check it."
 
   defp details_for_status("not_configured"),
     do: "No cookies file uploaded."

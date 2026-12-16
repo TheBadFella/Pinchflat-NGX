@@ -26,6 +26,15 @@
     </.link>
   </:option>
 
+  <:option :if={@sponsorblock_refresh_enabled}>
+    <.link
+      href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/refresh_sponsorblock"}
+      method="post"
+    >
+      Refresh SponsorBlock chapters
+    </.link>
+  </:option>
+
   <:option>
     <.link href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/edit#media_item_prevent_culling"}>
       {if @media_item.prevent_culling, do: "Change deletion protection", else: "Protect from automatic deletion"}

@@ -283,13 +283,19 @@ defmodule Pinchflat.YtDlp.CommandRunner do
   defp global_options(addl_opts) do
     quiet_opt = if Keyword.has_key?(addl_opts, :progress_handler), do: [], else: [:quiet]
 
+    plugin_opts =
+      if Keyword.get(addl_opts, :isolated_config, false) do
+        [:no_plugin_dirs]
+      else
+        PoTokenProvider.plugin_options() ++ PluginDirectory.options() ++ PluginDirectory.config_locations()
+      end
+
     [
       :windows_filenames,
       cache_dir: Path.join(Application.get_env(:pinchflat, :tmpfile_directory), "yt-dlp-cache")
     ] ++
       quiet_opt ++
-      PoTokenProvider.plugin_options() ++
-      PluginDirectory.options() ++ PluginDirectory.config_locations() ++ js_runtime_options()
+      plugin_opts ++ js_runtime_options()
   end
 
   defp cookie_file_options(addl_opts) do
@@ -627,7 +633,7 @@ defmodule Pinchflat.YtDlp.CommandRunner do
   defp validate_candidate_runtime(candidate, qjs) do
     args = ["--ignore-config", "--no-js-runtimes", "--js-runtimes", "quickjs:#{qjs}"]
 
-    case run_quietly(candidate, args) do
+    case run_quietly(candidate, args, expected_exit_codes: [2]) do
       {:ok, _output} ->
         :ok
 
@@ -660,8 +666,8 @@ defmodule Pinchflat.YtDlp.CommandRunner do
     end
   end
 
-  defp run_quietly(command, args) do
-    case CliUtils.wrap_cmd(command, args, stderr_to_stdout: true) do
+  defp run_quietly(command, args, opts \\ []) do
+    case CliUtils.wrap_cmd(command, args, [stderr_to_stdout: true], opts) do
       {output, 0} -> {:ok, output}
       {output, status} -> {:error, {status, output}}
     end

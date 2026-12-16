@@ -1,7 +1,7 @@
 # renovate: datasource=github-releases depName=elixir-lang/elixir extractVersion=^v(?<version>.+)$
 ARG ELIXIR_VERSION=1.20.5
 # renovate: datasource=github-tags depName=erlang/otp versioning=loose extractVersion=^OTP-(?<version>.+)$
-ARG OTP_VERSION=28.5.0.9
+ARG OTP_VERSION=29.2
 # renovate: datasource=docker depName=debian versioning=regex:^(?<compatibility>[a-z]+)-(?<major>\d{8})-slim$
 ARG DEBIAN_VERSION=trixie-20261123-slim
 ARG INSTALL_SHELL_TOOLS=0
@@ -100,7 +100,7 @@ RUN set -eux; \
   # Install Apprise
   export PIPX_HOME=/opt/pipx && \
   export PIPX_BIN_DIR=/usr/local/bin && \
-  pipx install apprise==2.3.0 && \
+  pipx install apprise==2.4.0 && \
   # Set up optional shell tools
   if [ "${INSTALL_SHELL_TOOLS:-0}" = "1" ]; then \
     chsh -s $(which zsh) && \

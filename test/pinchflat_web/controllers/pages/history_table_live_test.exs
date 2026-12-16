@@ -110,7 +110,7 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         )
 
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       assert render_element(view, "article") =~ included.title
       refute render(view) =~ excluded.title
       assert has_element?(view, "button[value=week][aria-pressed=true]")
@@ -208,7 +208,7 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       end
 
       assert has_element?(view, "tbody [data-media-status='#{queued.id}']", "Queued")
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
 
       for {label, item} <- items do
         assert has_element?(view, "article [data-media-status='#{item.id}']", label)
@@ -245,10 +245,68 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       assert html =~ short.title
       refute html =~ video.title
       refute html =~ prevented_short.title
-      assert has_element?(excluded, "#excluded-explanation", "shorts or")
+      assert has_element?(excluded, "#excluded-explanation", "Excluded items stay indexed")
 
       {:ok, pending, _} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "pending"})
       refute render(pending) =~ short.title
+    end
+
+    test "shows and sorts exclusion reasons from the current rules", %{conn: conn} do
+      title_source = source_fixture(title_filter_regex: "^Match")
+      cutoff_source = source_fixture(download_cutoff_date: ~D[2026-11-04])
+
+      media_item_fixture(source_id: title_source.id, title: "Excluded title", media_filepath: nil)
+
+      media_item_fixture(
+        source_id: cutoff_source.id,
+        title: "Older than cutoff",
+        media_filepath: nil,
+        uploaded_at: ~U[2026-11-01 12:00:00Z]
+      )
+
+      {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "excluded"})
+      assert has_element?(view, "article", "Exclusion Reason")
+      assert has_element?(view, "div.hidden.md\\:block table")
+      assert has_element?(view, "article", "Title filter")
+      assert has_element?(view, "article", "Publication date 2026-11-01 falls before the download cutoff")
+      assert has_element?(view, "article", "2026-11-04")
+
+      view |> element("#sort-exclusion-reason") |> render_click()
+      assert has_element?(view, "tbody tr:first-child", "Older than cutoff")
+      view |> element("#sort-exclusion-reason") |> render_click()
+      assert has_element?(view, "tbody tr:first-child", "Excluded title")
+    end
+
+    test "paginates from excluded shorts to videos on a description-only filter", %{conn: conn} do
+      profile = Pinchflat.ProfilesFixtures.media_profile_fixture(%{shorts_behaviour: :exclude})
+      short_source = source_fixture(media_profile_id: profile.id)
+      description_source = source_fixture(description_filter_regex: "^Match")
+
+      media_item_fixture(
+        source_id: description_source.id,
+        title: "Excluded by description",
+        description: "Different text",
+        media_filepath: nil
+      )
+
+      for index <- 1..10 do
+        media_item_fixture(
+          source_id: short_source.id,
+          title: "Excluded short #{index}",
+          short_form_content: true,
+          media_filepath: nil
+        )
+      end
+
+      {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "excluded"})
+      assert pagination_text(view) == "Page 1 of 2"
+      assert has_element?(view, "tbody", "Excluded short")
+
+      view |> element("button.pagination-next") |> render_click()
+
+      assert pagination_text(view) == "Page 2 of 2"
+      assert has_element?(view, "tbody", "Excluded by description")
+      assert has_element?(view, "tbody", "Description filter")
     end
 
     test "groups sources by their latest indexed item before paginating", %{conn: conn} do
@@ -295,12 +353,12 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       {:ok, view, _html} =
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
-      assert has_element?(view, "button[phx-value-view=list][aria-pressed=true]")
+      assert has_element?(view, "table")
       # The list sorts by its headers, so the menu is only for the phone cards there.
       assert has_element?(view, "form#latest-sort[class*='md:hidden']")
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       refute has_element?(view, "table")
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert has_element?(view, "article")
       refute has_element?(view, "form#latest-sort[class*='md:hidden']")
 
       assert has_element?(view, "input#latest-sort-choice[value='inserted_at:desc']")
@@ -314,8 +372,21 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
       assert has_element?(view, "section[data-source-id='#{source.id}'] article")
       refute has_element?(view, "table")
-      view |> element("#latest-desktop-controls button[phx-value-view=list]") |> render_click()
+      pick_layout(view, "list")
       assert has_element?(view, "section[data-source-id='#{source.id}'] table")
+    end
+
+    test "opens in the layout picked on the home page", %{conn: conn} do
+      media_item_fixture()
+
+      {:ok, view, _html} =
+        live_isolated(conn, HistoryTableLive,
+          session: %{"media_state" => "latest", "latest_range" => @all_time_range, "view_mode" => "grid"}
+        )
+
+      assert has_element?(view, "article")
+      refute has_element?(view, "table")
+      refute has_element?(view, "#latest-desktop-controls [aria-label='Latest layout']")
     end
 
     test "mobile sheet changes grouping and sort without losing the layout", %{conn: conn} do
@@ -325,13 +396,13 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
       assert has_element?(view, "dialog#latest-filter-sheet[aria-labelledby=latest-filter-title]")
-      view |> element("#latest-mobile-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       view |> element("#latest-filter-sheet button[phx-value-grouping=source]") |> render_click()
       view |> element("#latest-mobile-sort") |> render_change(%{"sort" => "uploaded_at:asc"})
 
       assert has_element?(view, "#latest-mobile-summary", "By source")
       assert has_element?(view, "#latest-mobile-summary", "Oldest uploads")
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert has_element?(view, "article")
       refute has_element?(view, "table")
       assert has_element?(view, "#latest-mobile-custom-range input[name=range][value=custom]")
     end
@@ -341,13 +412,13 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
         live_isolated(conn, HistoryTableLive, session: %{"media_state" => "latest", "latest_range" => @all_time_range})
 
       view |> element("#latest-desktop-controls button[phx-value-grouping=source]") |> render_click()
-      view |> element("#latest-desktop-controls button[phx-value-view=grid]") |> render_click()
+      pick_layout(view, "grid")
       render_click(view, "view_change", %{"view" => "invalid"})
       render_click(view, "grouping_change", %{"grouping" => "invalid"})
       render_change(view, "latest_sort", %{"sort_key" => "bad", "sort_direction" => "bad"})
       render_change(view, "latest_sort", %{"sort" => "bad"})
       render_change(view, "latest_sort", %{"sort" => "title:desc"})
-      assert has_element?(view, "button[phx-value-view=grid][aria-pressed=true]")
+      assert :sys.get_state(view.pid).socket.assigns.view_mode == "grid"
       assert has_element?(view, "button[phx-value-grouping=source][aria-pressed=true]")
       assert render(view) =~ "No media indexed in this time frame."
     end
@@ -710,20 +781,22 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
       assert render_element(view, "article") =~ ~s(src="/media/#{item.uuid}/episode_image")
     end
 
-    test "renders a placeholder when an item has no thumbnail", %{conn: conn} do
+    test "requests the internal thumbnail for a download without a saved thumbnail file", %{conn: conn} do
       source = source_fixture()
 
       item =
         media_item_fixture(
           source_id: source.id,
           media_filepath: "/downloads/file.mp4",
+          media_downloaded_at: DateTime.utc_now(),
           thumbnail_filepath: nil
         )
 
       {:ok, view, _html} = live_isolated(conn, HistoryTableLive, session: %{"media_state" => "downloaded"})
 
+      # The browser falls back to the film placeholder if no internal copy exists either.
+      assert render_element(view, "tbody") =~ ~s(src="/media/#{item.uuid}/episode_image")
       assert render_element(view, "tbody") =~ ~s(data-icon="hero-film")
-      refute render_element(view, "tbody") =~ ~s(/media/#{item.uuid}/episode_image)
     end
   end
 
@@ -783,5 +856,12 @@ defmodule PinchflatWeb.Pages.HistoryTableLiveTest do
     |> String.replace(~r/<[^>]*>/, "")
     |> String.replace(~r/\s+/, " ")
     |> String.trim()
+  end
+
+  # The home page's List/Grid switch reaches the tab's LiveView through this hook element.
+  defp pick_layout(view, layout) do
+    view
+    |> element("[phx-hook=LayoutListener][data-event=history-layout]")
+    |> render_hook("view_change", %{"view" => layout})
   end
 end

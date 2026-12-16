@@ -58,6 +58,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :cookie_file_configured, :boolean, required: true
   attr :cookie_file_contents, :string, default: nil
   attr :available_folders, :list, default: []
+  attr :output_templates, :list, default: [], doc: "templates already in use, from `OutputTemplateSuggestions.list/0`"
   attr :cutoff_downloaded_items, :list, default: []
   attr :show_delay_automatic_download, :boolean, default: false
   attr :new_source, :boolean, default: false
@@ -69,6 +70,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :yt_dlp_options_inherited, :map, default: %{}
   attr :yt_dlp_options_profile_presence, :map, default: %{}
   attr :yt_dlp_error, :string, default: nil
+
+  slot :poster,
+    doc:
+      "custom poster controls, shown as their own section after Name and description. Its fields must name their own forms with `form=`, since forms can't nest."
 
   def source_form(assigns)
 
@@ -166,11 +171,14 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       class="theme-surface-accent mb-6 rounded-m3-lg px-4 py-3 sm:px-5"
     >
       <h3 id="source-media-statistics-title" class="sr-only">Source media statistics</h3>
-      <dl class="grid grid-cols-2 divide-x divide-y divide-theme-outline/50 sm:grid-cols-5 sm:divide-y-0">
+      <dl class="grid grid-cols-2 sm:grid-cols-5">
         <div
-          :for={{key, label, value_class} <- @statistics_items}
+          :for={{{key, label, value_class}, index} <- Enum.with_index(@statistics_items)}
           class={[
-            "flex min-w-0 flex-col gap-1 px-3 py-2 first:pl-0 last:pr-0 sm:px-4",
+            "flex min-w-0 flex-col gap-1 border-theme-outline/50 px-3 py-2 sm:border-t-0 sm:px-4 sm:first:pl-0 sm:last:pr-0",
+            index > 0 && "sm:border-l",
+            index >= 2 && "border-t",
+            rem(index, 2) == 1 && "border-l",
             key == :unavailable && "col-span-2 sm:col-span-1"
           ]}
         >
@@ -197,6 +205,22 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   Returns a map with `:label`, `:icon`, `:pill_class` (the bordered pill on a
   source's page) and `:switch_class` (the enable switch in the sources list).
   """
+  def source_status(%{archived_at: %DateTime{}}, _downloading?),
+    do: %{
+      label: "Archived",
+      icon: "hero-archive-box",
+      pill_class: "theme-pill-info",
+      switch_class: "theme-status-switch-neutral"
+    }
+
+  def source_status(%{removed_at: %DateTime{}}, _downloading?),
+    do: %{
+      label: "Removed on YouTube",
+      icon: "hero-exclamation-triangle",
+      pill_class: "theme-pill-error",
+      switch_class: "theme-status-switch-neutral"
+    }
+
   def source_status(%{enabled: false}, _downloading?),
     do: %{
       label: "Disabled",
@@ -215,7 +239,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   def source_status(%{download_media: false}, _downloading?),
     do: %{
-      label: "Indexing Enabled, No Automatic Downloads",
+      label: "Indexing, no Auto-Download",
       icon: "hero-bolt",
       pill_class: "theme-pill-info",
       switch_class: "theme-status-switch-info"
@@ -223,7 +247,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   def source_status(_source, _downloading?),
     do: %{
-      label: "Indexing Enabled, Automatically Downloads",
+      label: "Indexing with Auto-Download",
       icon: "hero-bolt",
       pill_class: "theme-pill-success",
       switch_class: "theme-status-switch-success"
@@ -235,6 +259,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :source, :map, required: true
   attr :downloading, :boolean, required: true
   attr :id_prefix, :string, required: true
+  attr :class, :any, default: nil
 
   def source_status_pill(assigns) do
     assigns = assign(assigns, :status, source_status(assigns.source, assigns.downloading))
@@ -242,10 +267,10 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     ~H"""
     <span
       id={"source-status-#{@id_prefix}-#{@source.id}"}
-      class={["theme-pill", @status.pill_class]}
+      class={["theme-pill", @status.pill_class, @class]}
       data-source-status={@status.label}
     >
-      <.icon name={@status.icon} class="h-3.5 w-3.5" aria-hidden="true" />
+      <.icon name={@status.icon} class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       {@status.label}
     </span>
     """
@@ -276,6 +301,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         aria-label={"#{@status.label}. #{String.capitalize(@action)} #{@source.custom_name}"}
         data-source-status={@status.label}
         class={["theme-status-switch", @status.switch_class]}
+        disabled={not is_nil(Map.get(@source, :archived_at))}
         phx-click="toggle_source_enabled"
         phx-value-id={@source.id}
       >
@@ -331,6 +357,8 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   attr :edit_path, :string, default: nil, doc: "adds Edit to the menu"
   attr :on_delete, :any, default: nil, doc: "a JS command for a Delete option"
   attr :row_option_class, :string, default: nil, doc: "classes for Edit and Delete, to show them only when needed"
+  attr :import_path, :string, default: nil, doc: "lists Import Downloads first"
+  attr :size, :string, default: "compact", values: ["default", "compact"]
 
   def source_actions_menu(assigns) do
     assigns =
@@ -347,9 +375,13 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       tooltip={@tooltip}
       tooltip_position={@tooltip_position}
       variant="outline"
-      size="compact"
+      size={@size}
       class="shrink-0"
     >
+      <:option :if={@import_path}><.link href={@import_path}>Import Downloads</.link></:option>
+      <:option :if={@import_path}>
+        <div class="h-px w-full bg-theme-outline/70"></div>
+      </:option>
       <:option :if={@edit_path}>
         <.link href={@edit_path} class={@row_option_class}>Edit</.link>
       </:option>
@@ -391,6 +423,12 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       </:option>
 
       <:option><.link href={~p"/sources/new?template_id=#{@source.id}"}>Use as Template</.link></:option>
+      <:option><.link href={~p"/sources/#{@source.id}/relink"}>Relink Moved Files</.link></:option>
+      <:option :if={Map.get(@source, :collection_type) == :channel && !Map.get(@source, :archived_at)}>
+        <.action_form action={~p"/sources/#{@source.id}/archive"} return_to={@return_to}>
+          Archive Channel
+        </.action_form>
+      </:option>
       <:option>
         <div class="h-px w-full bg-theme-outline/70"></div>
       </:option>
@@ -460,6 +498,82 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     </.button_dropdown>
     """
   end
+
+  @doc """
+  The warning a source's page shows after YouTube reported its channel,
+  playlist or video removed, with the ways to resolve it.
+  """
+  attr :source, :map, required: true
+
+  def removed_source_notice(assigns) do
+    assigns = assign(assigns, :kind, removed_kind(assigns.source.collection_type))
+
+    ~H"""
+    <section
+      id="removed-source-notice"
+      role="alert"
+      aria-labelledby="removed-source-title"
+      class="theme-status-card theme-status-card-error mb-6 px-5 py-5 sm:px-6"
+    >
+      <div class="flex flex-col gap-5 md:flex-row md:items-start">
+        <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-theme-error/15">
+          <.icon name="hero-exclamation-triangle" class="h-6 w-6" aria-hidden="true" />
+        </span>
+
+        <div class="min-w-0 flex-1 space-y-4 text-theme-on-surface">
+          <div class="space-y-2">
+            <h3 id="removed-source-title" class="text-lg font-semibold">
+              YouTube no longer has this {@kind}
+            </h3>
+            <p class="max-w-3xl text-sm leading-6 text-theme-on-surface-muted">
+              On
+              <.datetime_in_zone datetime={@source.removed_at} format="%Y-%m-%d %H:%M" />, YouTube reported this {@kind} as removed, so Pinchflat-ngx turned the source off. It is no longer indexed and nothing new
+              will download. Videos you already downloaded, and their files, are kept.
+            </p>
+          </div>
+
+          <figure
+            :if={@source.removed_reason}
+            class="rounded-m3-sm border border-theme-outline/70 bg-theme-surface-2 px-4 py-3"
+          >
+            <figcaption class="text-xs font-semibold uppercase tracking-wide text-theme-on-surface-muted">
+              Removal reason
+            </figcaption>
+            <blockquote class="mt-1 break-words text-sm text-theme-on-surface">{@source.removed_reason}</blockquote>
+          </figure>
+
+          <p class="max-w-3xl text-sm leading-6 text-theme-on-surface-muted">
+            If the {@kind} moved to a new address, edit the source's URL. If you think this is a mistake, check again:
+            the source is turned back on and indexed now, and turned off again if YouTube still reports it removed.
+          </p>
+
+          <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            <.form for={%{}} action={~p"/sources/#{@source}/check_removed"} method="post">
+              <.button type="submit" class="w-full sm:w-auto">
+                <.icon name="hero-arrow-path" class="mr-2 h-4 w-4" aria-hidden="true" /> Check Again
+              </.button>
+            </.form>
+            <.button href={~p"/sources/#{@source}/edit"} variant="outline" class="w-full sm:w-auto">
+              <.icon name="hero-pencil-square" class="mr-2 h-4 w-4" aria-hidden="true" /> Edit URL
+            </.button>
+            <.button
+              type="button"
+              variant="danger"
+              class="w-full sm:w-auto"
+              phx-click={show_modal("delete-source-modal")}
+            >
+              <.icon name="hero-trash" class="mr-2 h-4 w-4" aria-hidden="true" /> Delete Source
+            </.button>
+          </div>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  defp removed_kind(:playlist), do: "playlist"
+  defp removed_kind(:video), do: "video"
+  defp removed_kind(_collection_type), do: "channel"
 
   @doc """
   The delete confirmation shared by a source's page and the sources list. It names the sources
@@ -540,11 +654,12 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       |> assign(:next_check, next_check_at(assigns.pending_tasks))
       |> assign(:has_poster, source_image?(assigns.source, :poster))
       |> assign(:url_label, source_url_label(assigns.source.original_url))
+      |> assign(:description_lines, description_lines(assigns.source.description))
 
     ~H"""
-    <section id="source-library-header" class="theme-surface-accent mb-6 rounded-m3-lg px-5 py-5 sm:px-6">
-      <div class="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <div class="relative h-28 w-28 shrink-0 overflow-hidden rounded-m3-md bg-theme-surface-4 sm:h-32 sm:w-32">
+    <section id="source-library-header" class="theme-surface-accent mb-6 rounded-m3-lg px-3 py-3 sm:px-6 sm:py-5">
+      <div class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 sm:gap-x-5">
+        <div class="relative h-16 w-16 shrink-0 overflow-hidden rounded-m3-md bg-theme-surface-4 sm:row-span-2 sm:h-32 sm:w-32">
           <img
             :if={@has_poster}
             src={poster_preview_url(@source)}
@@ -559,39 +674,177 @@ defmodule PinchflatWeb.Sources.SourceHTML do
           </div>
         </div>
 
-        <div class="min-w-0 flex-1">
-          <div class="flex flex-wrap items-center gap-2">
-            <.source_status_pill source={@source} downloading={@downloading} id_prefix="header" />
+        <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-2">
+          <div class="flex min-w-0 flex-wrap items-start gap-2 max-sm:col-span-2">
+            <.source_status_pill
+              source={@source}
+              downloading={@downloading}
+              id_prefix="header"
+              class="max-sm:min-w-0 max-sm:shrink max-sm:gap-1 max-sm:rounded-m3-sm max-sm:px-2.5 max-sm:leading-snug"
+            />
             <span :if={@status == :error} class="theme-pill theme-pill-error">
               <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Error
             </span>
           </div>
 
-          <div class="mt-2 flex flex-col items-start gap-1.5 text-sm text-theme-on-surface-muted">
-            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-              <.collection_type_badge collection_type={@source.collection_type} />
-              <a
-                :if={@source.original_url}
-                href={@source.original_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={@source.original_url}
-                class="min-w-0 break-all text-theme-primary hover:underline"
-              >
-                {@url_label}
-              </a>
-            </div>
-            <span :if={@next_check == :now}>Next check: checking now</span>
-            <span :if={match?(%DateTime{}, @next_check)}>
-              Next check: <.datetime_in_zone datetime={@next_check} format="%Y-%m-%d %H:%M" />
+          <.next_check_countdown
+            :if={@next_check}
+            next_check={@next_check}
+            class="col-start-2 row-start-2 pt-0.5 sm:row-start-1 sm:pt-1"
+          />
+
+          <div class="col-start-1 row-start-2 flex min-w-0 items-start gap-2 text-sm text-theme-on-surface-muted sm:col-span-2">
+            <.collection_type_badge
+              collection_type={@source.collection_type}
+              class="max-sm:hidden"
+              label_class="leading-5"
+            />
+            <span class="inline-flex shrink-0 sm:hidden">
+              <.tooltip tooltip={collection_type_label(@source.collection_type) || "Unknown"} position="top">
+                <span tabindex="0" class="theme-tip-trigger inline-flex">
+                  <.icon
+                    name={collection_type_icon(@source.collection_type)}
+                    class="h-5 w-5 text-theme-on-surface-muted"
+                    aria-hidden="true"
+                  />
+                  <span class="sr-only">{collection_type_label(@source.collection_type) || "Unknown"}</span>
+                </span>
+              </.tooltip>
             </span>
-            <p :if={@source.description} class="whitespace-pre-line text-left">{String.trim(@source.description)}</p>
+            <a
+              :if={@source.original_url}
+              href={@source.original_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={@source.original_url}
+              class="min-w-0 truncate leading-5 text-theme-primary hover:underline"
+            >
+              {@url_label}
+            </a>
           </div>
         </div>
+
+        <.source_description
+          :if={@description_lines != []}
+          lines={@description_lines}
+          class="col-span-2 sm:col-span-1 sm:col-start-2"
+        />
       </div>
     </section>
     """
   end
+
+  attr :next_check, :any, required: true
+  attr :class, :any, default: nil
+
+  defp next_check_countdown(assigns) do
+    assigns =
+      assign(assigns,
+        due?: assigns.next_check == :now,
+        target: if(match?(%DateTime{}, assigns.next_check), do: DateTime.to_iso8601(assigns.next_check)),
+        label: time_until_label(assigns.next_check)
+      )
+
+    ~H"""
+    <span id="source-next-check" class={["inline-flex justify-self-end text-xs text-theme-on-surface-muted", @class]}>
+      <.tooltip
+        tooltip={if @due?, do: nil, else: "Next check: #{format_datetime_in_zone(@next_check, "%Y-%m-%d %H:%M")}"}
+        position="top"
+      >
+        <span
+          tabindex={if @due?, do: nil, else: "0"}
+          class={["inline-flex items-center gap-1 whitespace-nowrap", !@due? && "theme-tip-trigger"]}
+          x-data={"countdown(#{Jason.encode!(@target)})"}
+        >
+          <.icon name="hero-clock" class="h-3.5 w-3.5" aria-hidden="true" />
+          <span x-show="due" x-cloak={!@due?}>Checking now</span>
+          <span x-show="!due" x-cloak={@due?}>
+            <span class="max-sm:hidden">Next check in</span><span class="sm:hidden">In</span>
+            <span x-text="label">{@label}</span>
+          </span>
+        </span>
+      </.tooltip>
+    </span>
+    """
+  end
+
+  attr :lines, :list, required: true
+  attr :class, :any, default: nil
+
+  defp source_description(assigns) do
+    {shown, rest} = Enum.split(assigns.lines, 3)
+    assigns = assign(assigns, shown: Enum.join(shown, "\n"), rest: Enum.join(rest, "\n"), faded: List.first(rest))
+
+    ~H"""
+    <div
+      id="source-description"
+      class={["min-w-0 text-sm text-theme-on-surface-muted", @class]}
+      x-data="{ open: false }"
+    >
+      <p class="whitespace-pre-line text-left">{@shown}</p>
+      <div :if={@faded}>
+        <p class="theme-fade-line" x-show="!open" aria-hidden="true">{@faded}</p>
+        <p id="source-description-more" class="whitespace-pre-line text-left" x-show="open" x-cloak>{@rest}</p>
+        <button
+          type="button"
+          class="theme-show-more"
+          aria-controls="source-description-more"
+          x-bind:aria-expanded="open.toString()"
+          aria-expanded="false"
+          x-on:click="open = !open"
+        >
+          <span x-text="open ? 'Show less' : 'Show more'">Show more</span>
+          <.icon
+            name="hero-chevron-down"
+            class="h-4 w-4 transition-transform"
+            x-bind:class="open && 'rotate-180'"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  How long until `datetime`, rounded to one unit: "45 secs", "12 mins", "2 hrs" or "3 days".
+  An hour and 40 minutes reads "2 hrs". Matches the countdown in `assets/js/countdown.mjs`.
+
+  Returns a string, or nil for anything but a `DateTime`
+  """
+  def time_until_label(datetime, now \\ DateTime.utc_now())
+
+  def time_until_label(%DateTime{} = datetime, now) do
+    seconds = max(DateTime.diff(datetime, now), 0)
+    minutes = round(seconds / 60)
+    hours = round(seconds / 3600)
+
+    cond do
+      seconds < 60 -> unit_label(seconds, "sec")
+      minutes < 60 -> unit_label(minutes, "min")
+      hours < 24 -> unit_label(hours, "hr")
+      true -> unit_label(round(seconds / 86_400), "day")
+    end
+  end
+
+  def time_until_label(_datetime, _now), do: nil
+
+  defp unit_label(1, unit), do: "1 #{unit}"
+  defp unit_label(count, unit), do: "#{count} #{unit}s"
+
+  @doc """
+  A source description's lines as the page shows them, for counting whether it needs Show more.
+
+  Returns a list of strings, empty when there's no description
+  """
+  def description_lines(description) when is_binary(description) do
+    case String.trim(description) do
+      "" -> []
+      trimmed -> String.split(trimmed, ~r/\r\n|\r|\n/)
+    end
+  end
+
+  def description_lines(_description), do: []
 
   @doc """
   Grouped source settings, replacing the raw attribute dump. Unset fields stay
@@ -901,7 +1154,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     <div
       role="group"
       aria-label={@aria_label}
-      class="inline-flex items-center gap-0.5 rounded-md border border-theme-outline p-0.5"
+      class="flex w-full flex-col items-stretch gap-0.5 rounded-md border border-theme-outline p-0.5 sm:inline-flex sm:w-auto sm:flex-row sm:items-center"
     >
       <button
         :for={{label, value} <- @options}
@@ -1210,7 +1463,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       field(
         "Index cutoff date",
         format_date(source.index_cutoff_date),
-        "Indexing stops once it reaches media published before this date"
+        "Indexing stops at media published before this date, and that media does not download automatically"
       )
     ]
   end
@@ -1234,7 +1487,35 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         []
       end
 
+    channel_fields =
+      if source.collection_type == :channel && source.playlist_subfolders do
+        [
+          field(
+            "Playlist subfolders",
+            yes_no(source.playlist_subfolders),
+            "Whether new downloads go into a subfolder named after the channel playlist they belong to"
+          )
+        ]
+      else
+        []
+      end
+
+    playlist_file_fields =
+      if source.collection_type in [:channel, :playlist] && source.playlist_files do
+        [
+          field(
+            "Playlist files",
+            yes_no(source.playlist_files),
+            "Channel sources: one .m3u file per playlist on the channel. Playlist sources: one .m3u file for this playlist"
+          )
+        ]
+      else
+        []
+      end
+
     playlist_fields ++
+      channel_fields ++
+      playlist_file_fields ++
       collection_filter_fields(source) ++
       [
         field(
@@ -1257,9 +1538,15 @@ defmodule PinchflatWeb.Sources.SourceHTML do
 
   defp collection_filter_fields(source) do
     [
-      field("Title filter", source.title_filter_regex, "Only media whose title matches this regex is downloaded",
-        type: :code
+      field("Title filter", source.title_filter_regex, "Matches the video title", type: :code),
+      field("Description filter", source.description_filter_regex, "Matches the video description", type: :code),
+      field(
+        "Filters combine with",
+        text_filter_operator_label(source.text_filter_operator),
+        "AND downloads media that matches both filters. OR downloads media that matches either.",
+        set?: both_text_filters_apply?(source)
       ),
+      playlist_filter_field(source),
       field(
         "Minimum duration",
         format_duration(source.min_duration_seconds),
@@ -1271,6 +1558,22 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         "Media longer than this is skipped"
       )
     ]
+  end
+
+  defp playlist_filter_field(%{playlist_filter_mode: :include} = source) do
+    field(
+      "Only these playlists",
+      Enum.join(source.excluded_playlist_ids, ", "),
+      "Automatic downloads only include members of these playlists after a full index"
+    )
+  end
+
+  defp playlist_filter_field(source) do
+    field(
+      "Excluded playlists",
+      Enum.join(source.excluded_playlist_ids, ", "),
+      "Automatic downloads skip matching playlist members after a full index"
+    )
   end
 
   defp download_cutoff_fields(%{collection_type: :video}), do: []
@@ -1292,6 +1595,17 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         source.output_path_template_override,
         "Overrides the media profile's template for this source only",
         type: :long_code
+      ),
+      field(
+        "Episode number regex",
+        source.episode_number_regex,
+        "Custom pattern used by title_episode and title_episode_season",
+        type: :code
+      ),
+      field(
+        "Season block size",
+        if(source.episode_season_block_size, do: "#{source.episode_season_block_size} episodes", else: nil),
+        "Episodes per season block for title_episode_season (defaults to 100)"
       ),
       field("Series directory", source.series_directory, "Where source-level artwork and NFO files are written",
         type: :code
@@ -1682,6 +1996,121 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     url(conn, ~p"/sources/opml.xml?#{[route_token: Settings.get!(:route_token)]}")
   end
 
+  @doc """
+  Alpine state for a template field with a list of templates already in use.
+  Wrap the field in an element with this `x-data` and the handlers from
+  `template_picker_events/0`, and give the input `template_picker_options/1`
+  as its `field_popover` and `template_picker_toggle/1` as its `input_action`.
+  """
+  def template_picker_data do
+    """
+    {
+      templatesOpen: false,
+      templateQuery: '',
+      get templateInput() { return this.$root.querySelector('input[type=text]') },
+      get templateOptions() { return [...this.$root.querySelectorAll('[data-template]')] },
+      templateMatches(option) {
+        const query = this.templateQuery.trim().toLowerCase();
+        return !query || option.dataset.search.includes(query);
+      },
+      get hasTemplateMatch() { return this.templateOptions.some(option => this.templateMatches(option)) },
+      openTemplates() { this.templateQuery = ''; this.templatesOpen = true },
+      pickTemplate(template) {
+        const input = this.templateInput;
+        input.value = template;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        this.templatesOpen = false;
+        input.focus();
+      },
+      moveTemplateFocus(step) {
+        const visible = this.templateOptions.filter(option => this.templateMatches(option));
+        const next = visible[visible.indexOf(document.activeElement) + step];
+        (next || this.templateInput).focus();
+      }
+    }
+    """
+  end
+
+  @doc """
+  Event handlers for the element holding `template_picker_data/0`: typing
+  filters the list, the Down arrow moves into it, and Escape or leaving closes it.
+  Picking a template dispatches an untrusted input event, which keeps the list closed.
+  """
+  def template_picker_events do
+    %{
+      "x-on:input" =>
+        "if ($event.isTrusted && $event.target === templateInput) { templateQuery = $event.target.value; templatesOpen = true }",
+      "x-on:keydown.arrow-down" =>
+        "if ($event.target === templateInput) { $event.preventDefault(); templatesOpen = true; templateQuery = ''; $nextTick(() => moveTemplateFocus(1)) }",
+      "x-on:keydown.escape" => "if (templatesOpen) { templatesOpen = false; templateInput.focus() }",
+      "x-on:click.outside" => "templatesOpen = false",
+      "x-on:focusout" => "if (!$el.contains($event.relatedTarget)) templatesOpen = false"
+    }
+  end
+
+  @doc """
+  The field button that shows the templates already in use.
+  """
+  attr :controls, :string, required: true
+
+  def template_picker_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="theme-field-action"
+      aria-label="Show output templates already in use"
+      title="Templates already in use"
+      aria-controls={@controls}
+      x-bind:aria-expanded="templatesOpen"
+      x-on:click="templatesOpen ? (templatesOpen = false) : openTemplates()"
+    >
+      <.icon name="hero-queue-list" class="h-5 w-5" />
+    </button>
+    """
+  end
+
+  @doc """
+  The list of templates already in use, shown under the field.
+  """
+  attr :id, :string, required: true
+  attr :templates, :list, required: true
+  attr :class, :string, default: nil, doc: "extra position classes, such as widening past a button beside the field"
+
+  def template_picker_options(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      x-cloak
+      x-show="templatesOpen && hasTemplateMatch"
+      role="group"
+      aria-label="Output templates already in use"
+      class={["theme-surface-raised absolute inset-x-0 top-full z-20 mt-1 max-h-72 overflow-y-auto p-1", @class]}
+      x-on:keydown.arrow-down.prevent.stop="moveTemplateFocus(1)"
+      x-on:keydown.arrow-up.prevent.stop="moveTemplateFocus(-1)"
+    >
+      <div :for={suggestion <- @templates} class="theme-dropdown-option" x-show="templateMatches($el.firstElementChild)">
+        <button
+          type="button"
+          data-template={suggestion.template}
+          data-search={String.downcase(suggestion.template <> " " <> Enum.join(suggestion.used_by, " "))}
+          title={suggestion.template}
+          class="!items-start"
+          x-on:click="pickTemplate($el.dataset.template)"
+        >
+          <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span class="line-clamp-2 break-all font-mono text-theme-on-surface">{suggestion.template}</span>
+            <span class="truncate text-xs font-normal">{used_by_label(suggestion.used_by)}</span>
+          </span>
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp used_by_label([one]), do: one
+  defp used_by_label([one, two]), do: "#{one} and #{two}"
+  defp used_by_label([one, two | rest]), do: "#{one}, #{two} and #{length(rest)} more"
+
   def output_path_template_override_placeholders(media_profiles) do
     media_profiles
     |> Enum.map(&{&1.id, &1.output_path_template})
@@ -1694,29 +2123,52 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     [
       %{
         key: "any",
-        label: "Title contains ANY of",
-        help: "At least one of these has to appear in the title.",
+        label: "ANY of",
+        help: "At least one of these has to appear.",
         placeholder: "tutorial, review, guide"
       },
       %{
         key: "all",
-        label: "Title contains ALL of",
-        help: "Every one of these has to appear in the title.",
+        label: "ALL of",
+        help: "Every one of these has to appear.",
         placeholder: "Season 2, 4K"
       },
       %{
         key: "none",
-        label: "Title contains NONE of",
-        help: "If the title has any of these, the video is skipped.",
+        label: "NONE of",
+        help: "If any of these appear, the filter does not match.",
         placeholder: "Trailer, Shorts, Livestream"
       }
     ]
   end
 
-  # The saved regex as a JS string literal, to seed the title filter builder
-  def title_filter_regex_json(form) do
-    Phoenix.json_library().encode!(Phoenix.HTML.Form.normalize_value("text", form[:title_filter_regex].value) || "")
+  # The saved filter settings as JS literals, to seed the title filter builder
+  def title_filter_builder_args(form) do
+    Enum.map_join(
+      [
+        to_string(form[:title_filter_regex].value),
+        to_string(form[:description_filter_regex].value),
+        text_filter_operator_value(form)
+      ],
+      ", ",
+      &Phoenix.json_library().encode!(&1)
+    )
   end
+
+  def text_filter_operator_value(form) do
+    if to_string(form[:text_filter_operator].value) == "and", do: "and", else: "or"
+  end
+
+  def playlist_filter_mode_value(form) do
+    if to_string(form[:playlist_filter_mode].value) == "include", do: "include", else: "exclude"
+  end
+
+  defp both_text_filters_apply?(source) do
+    is_binary(source.title_filter_regex) and is_binary(source.description_filter_regex)
+  end
+
+  defp text_filter_operator_label(:or), do: "OR"
+  defp text_filter_operator_label(_operator), do: "AND"
 
   def title_filter_regex_help do
     url = "https://github.com/nalgeon/sqlean/blob/main/docs/regexp.md#supported-syntax"
@@ -1725,7 +2177,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       "underline decoration-theme-on-surface-muted/70 decoration-1 hover:text-theme-on-surface hover:decoration-theme-on-surface"
 
     """
-    A PCRE-compatible regex. Only media with titles that match this regex will be downloaded. <a href="#{url}" class="#{classes}" target="_blank">See here</a> for syntax
+    A PCRE-compatible regex. Only media that matches this regex will be downloaded. <a href="#{url}" class="#{classes}" target="_blank">See here</a> for syntax
     """
   end
 
@@ -1822,6 +2274,15 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   defp switch_idle_reason(switch, _pending, false) when switch in [:pause, :stop], do: "nothing downloading"
   defp switch_idle_reason(_switch, _pending, _downloading), do: nil
 
+  @doc """
+  Explains how Relink Moved Files matched a file to a media item.
+  """
+  def relink_match_label(:video_id), do: "Matched by the video ID in the file name"
+  def relink_match_label(:info_json), do: "Matched by the video ID in an .info.json file beside it"
+  def relink_match_label(:nfo), do: "Matched by the video ID in an .nfo file beside it"
+  def relink_match_label(:title), do: "Matched by a file name equal to the title"
+  def relink_match_label(_match), do: ""
+
   defp source_jobs(assigns) do
     for {job, label} <- Pinchflat.Sources.SourceActions.jobs(),
         job != :download_pending or assigns.pending_count > 0,
@@ -1829,14 +2290,17 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   end
 
   defp source_job_unavailable(job, %{source: %{download_media: false}})
-       when job in [:download_pending, :redownload_existing],
+       when job in [:download_pending, :redownload_existing, :upgrade_resolution],
        do: "Automatic downloads are off"
 
-  defp source_job_unavailable(:redownload_existing, %{downloaded_count: 0}), do: "Nothing downloaded"
+  defp source_job_unavailable(job, %{downloaded_count: 0}) when job in [:redownload_existing, :upgrade_resolution],
+    do: "Nothing downloaded"
+
   defp source_job_unavailable(_job, _assigns), do: nil
 
   defp source_action_path(source, :download_pending), do: ~p"/sources/#{source.id}/force_download_pending"
   defp source_action_path(source, :redownload_existing), do: ~p"/sources/#{source.id}/force_redownload"
+  defp source_action_path(source, :upgrade_resolution), do: ~p"/sources/#{source.id}/upgrade_resolution"
   defp source_action_path(source, :force_index), do: ~p"/sources/#{source.id}/force_index"
   defp source_action_path(source, :refresh_metadata), do: ~p"/sources/#{source.id}/force_metadata_refresh"
   defp source_action_path(source, :sync_files), do: ~p"/sources/#{source.id}/sync_files_on_disk"

@@ -13,6 +13,11 @@ defmodule Pinchflat.YoutubeBrowser.Provider.YtDlp do
   @default_limit 25
   @max_query_length 200
 
+  # A full dump can exceed the output buffer: automatic_captions alone reached 11 MB on some videos (#404).
+  # Print only the fields normalize_video_detail/1 reads.
+  @video_detail_fields ~w(id title description channel_id uploader_id channel uploader duration upload_date
+                          thumbnails thumbnail view_count)
+
   @impl true
   def search_videos(query, opts \\ []) do
     case validate_query(query) do
@@ -55,7 +60,7 @@ defmodule Pinchflat.YoutubeBrowser.Provider.YtDlp do
   def get_video_details(video_id, opts \\ []) do
     case validate_video_id(video_id) do
       {:ok, clean_id} ->
-        args = base_args() ++ ["--no-playlist", "https://www.youtube.com/watch?v=#{clean_id}"]
+        args = video_detail_args() ++ ["--no-playlist", "https://www.youtube.com/watch?v=#{clean_id}"]
 
         case execute_cmd(args, opts) do
           {:ok, json_string} -> parse_video_details_output(json_string, clean_id)
@@ -94,6 +99,18 @@ defmodule Pinchflat.YoutubeBrowser.Provider.YtDlp do
       "--skip-download",
       "--dump-single-json",
       "--flat-playlist"
+    ] ++ CommandRunner.js_runtime_args()
+  end
+
+  defp video_detail_args do
+    [
+      "--no-warnings",
+      "--no-config",
+      "--no-cache-dir",
+      "--skip-download",
+      "--flat-playlist",
+      "--print",
+      "%(.{#{Enum.join(@video_detail_fields, ",")}})j"
     ] ++ CommandRunner.js_runtime_args()
   end
 

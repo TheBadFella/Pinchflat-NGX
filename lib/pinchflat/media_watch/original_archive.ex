@@ -98,7 +98,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
           | {:error, term()}.
   """
   def summary(%{id: watch_id} = watch) do
-    with {:ok, manifest, _path} <- access_watch_manifest(watch) do
+    with {:ok, manifest, _path} <- access_watch_manifest_fast(watch) do
       files = manifest["files"]
       bytes = Enum.reduce(files, 0, fn file, total -> total + file["size"] end)
 
@@ -142,14 +142,16 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
 
   @doc "Lists role-based archive downloads without exposing host paths."
   def files(watch) do
-    with {:ok, manifest, _path} <- access_watch_manifest(watch) do
+    with {:ok, manifest, _path} <- access_watch_manifest_fast(watch) do
       {:ok, Enum.map(manifest["files"], &Map.take(&1, ["role", "size"]))}
     end
   end
 
   @doc "Resolves one manifest role inside this watch's archive; never accepts a filesystem path."
-  def file(watch, role) do
-    with {:ok, manifest, path} <- access_watch_manifest(watch),
+  def file(watch, role, opts \\ []) do
+    verify_hash? = Keyword.get(opts, :verify_hash, true)
+
+    with {:ok, manifest, path} <- access_watch_manifest_fast(watch),
          %{"path" => name, "size" => size, "sha256" => expected} <-
            Enum.find(manifest["files"], &(&1["role"] == role)),
          :ok <- validate_archive_file_path(name),
@@ -157,10 +159,19 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
          :ok <- validate_no_symlink_path(absolute),
          {:ok, stat} <- File.lstat(absolute),
          :ok <- validate_regular_file(stat),
-         {:ok, ^expected, ^size} <- hash_file(absolute),
-         true <- stat.size == size do
+         true <- stat.size == size,
+         :ok <- maybe_verify_file_hash(absolute, expected, size, verify_hash?) do
       {:ok, absolute}
     else
+      _ -> {:error, :archive_file_unavailable}
+    end
+  end
+
+  defp maybe_verify_file_hash(_absolute, _expected, _size, false), do: :ok
+
+  defp maybe_verify_file_hash(absolute, expected, size, true) do
+    case hash_file(absolute) do
+      {:ok, ^expected, ^size} -> :ok
       _ -> {:error, :archive_file_unavailable}
     end
   end
@@ -173,11 +184,36 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
     end
   end
 
-  defp access_watch_manifest(watch) do
+  defp access_watch_manifest_fast(watch) do
     with {:ok, manifest, path} <- read_watch_manifest(watch),
-         {:ok, ^manifest} <- Pinchflat.MediaWatch.verify_archive(watch) do
+         true <- Pinchflat.MediaWatch.archive_matches_approved?(watch, manifest),
+         :ok <- verify_manifest_file_stats(manifest, Path.dirname(path)) do
       {:ok, manifest, path}
+    else
+      false -> {:error, :active_file_unverifiable}
+      error -> error
     end
+  end
+
+  defp verify_manifest_file_stats(manifest, archive_directory) do
+    manifest["files"]
+    |> Enum.reduce_while(:ok, fn
+      %{"path" => path, "size" => size, "sha256" => checksum, "role" => _role}, :ok
+      when is_binary(path) and is_integer(size) and is_binary(checksum) ->
+        with :ok <- validate_archive_file_path(path),
+             {:ok, stat} <- File.lstat(Path.join(archive_directory, path)),
+             :ok <- validate_regular_file(stat),
+             true <- stat.size == size do
+          {:cont, :ok}
+        else
+          false -> {:halt, {:error, :manifest_verification_failed}}
+          {:error, :enoent} -> {:halt, {:error, :manifest_file_missing}}
+          {:error, reason} -> {:halt, reason}
+        end
+
+      _other, :ok ->
+        {:halt, {:error, :invalid_manifest}}
+    end)
   end
 
   defp read_watch_manifest(watch) do

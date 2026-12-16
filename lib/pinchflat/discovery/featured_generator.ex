@@ -38,7 +38,7 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     if result.candidates == [] and result.errors != [] do
       {:error, :featured_unavailable}
     else
-      {:ok, result.candidates |> Candidate.deduplicate() |> Enum.take(max_candidates(opts))}
+      {:ok, result.candidates}
     end
   end
 
@@ -68,13 +68,14 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     |> Enum.reduce(%{candidates: [], errors: []}, fn source, result ->
       case fetch_source(fetch_fun, source, opts, timeout) do
         {:ok, candidates} ->
-          %{result | candidates: Enum.take(result.candidates ++ candidates, max_candidates(opts))}
+          candidates = Enum.map(candidates, &%{&1 | source_ids: List.wrap(source_id(source))})
+          unique_candidates = Candidate.deduplicate(result.candidates ++ candidates)
+          %{result | candidates: Enum.take(unique_candidates, max_candidates(opts))}
 
         {:error, reason} ->
           %{result | errors: [%{source_id: source_id(source), reason: safe_reason(reason)} | result.errors]}
       end
     end)
-    |> Map.update!(:candidates, &Candidate.deduplicate/1)
     |> Map.update!(:errors, &Enum.reverse/1)
   end
 
@@ -100,14 +101,33 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
     end
   end
 
+  # Channel sources and the owner channels of playlist sources, in random order so
+  # repeated scans of a library larger than `max_sources` reach different channels.
   defp list_sources(max_sources) do
     Repo.all(
       from source in Source,
-        where: source.collection_type == :channel,
-        order_by: [asc: source.id],
-        limit: ^max_sources
+        where:
+          source.collection_type == :channel or
+            (source.collection_type == :playlist and not is_nil(source.owner_channel_id)),
+        order_by: fragment("RANDOM()"),
+        limit: ^max_sources,
+        select: %{
+          id: source.id,
+          collection_type: source.collection_type,
+          collection_id: source.collection_id,
+          owner_channel_id: source.owner_channel_id,
+          original_url: source.original_url
+        }
     )
+    |> Enum.map(&owner_channel_source/1)
+    |> Enum.uniq_by(&featured_url/1)
   end
+
+  defp owner_channel_source(%{collection_type: :playlist, owner_channel_id: owner_id} = source) do
+    %{source | collection_id: owner_id, original_url: Normalizer.channel_url(owner_id)}
+  end
+
+  defp owner_channel_source(source), do: source
 
   defp fetch_featured(source, opts) do
     runner = Keyword.get(opts, :runner, Application.get_env(:pinchflat, :yt_dlp_runner))
@@ -134,7 +154,7 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
          {:ok, output} <- runner.run(url, :channel_discovery_featured, command_opts, "playlist:%()j", addl_opts),
          {:ok, bounded_output} <- bounded_output(output, max_output_bytes),
          {:ok, records} <- decode_records(bounded_output, max_entries) do
-      {:ok, records |> Enum.flat_map(&candidate_from_record/1) |> Enum.take(max_entries)}
+      {:ok, records |> Enum.flat_map(&candidates_from_page/1) |> Enum.take(max_entries)}
     else
       false -> {:error, :source_url_missing}
       {:error, _reason, _status} -> {:error, :runner_failed}
@@ -221,6 +241,13 @@ defmodule Pinchflat.Discovery.FeaturedGenerator do
 
   defp strip_output_prefix("playlist:" <> json), do: json
   defp strip_output_prefix(json), do: json
+
+  # yt-dlp wraps the featured shelves in a playlist whose own metadata
+  # describes the subscribed channel. Only its entries are recommendations.
+  defp candidates_from_page(%{"_type" => "playlist", "entries" => entries}) when is_list(entries),
+    do: Enum.flat_map(entries, &candidate_from_record/1)
+
+  defp candidates_from_page(record), do: candidate_from_record(record)
 
   defp candidate_from_record(record) when is_map(record) do
     own_candidate = candidate_from_map(record)

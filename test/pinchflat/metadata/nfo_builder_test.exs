@@ -97,6 +97,19 @@ defmodule Pinchflat.Metadata.NfoBuilderTest do
       assert String.contains?(nfo, "<season>2021</season>")
       assert String.contains?(nfo, "<episode>0101</episode>")
     end
+
+    test "reads Season 2300 and Episode 2301 from S2300E2301 in the NFO filepath", %{metadata: metadata} do
+      dir = Path.join([System.tmp_dir!(), "nfo-test-#{System.unique_integer([:positive])}", "Season 2300"])
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(Path.dirname(dir)) end)
+
+      nfo_path = Path.join(dir, "S2300E2301 - Episode 2301.nfo")
+      result = NfoBuilder.build_and_store_for_media_item(nfo_path, metadata)
+      nfo = File.read!(result)
+
+      assert String.contains?(nfo, "<season>2300</season>")
+      assert String.contains?(nfo, "<episode>2301</episode>")
+    end
   end
 
   describe "build_and_store_for_source/2" do

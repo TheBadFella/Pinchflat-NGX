@@ -6,7 +6,7 @@ defmodule Pinchflat.Discovery.Scoring do
   alias Pinchflat.Discovery.Candidate
 
   @doc """
-  Scores a candidate from stored evidence only. Randomness is not used here.
+  Scores generator evidence, independent sources and local topic matches.
   """
   def score(%Candidate{} = candidate) do
     mention_points = min(non_negative_integer(candidate.mentions), 3) * 2
@@ -17,15 +17,17 @@ defmodule Pinchflat.Discovery.Scoring do
       |> Enum.map(&to_string/1)
       |> Enum.uniq()
       |> Enum.reduce(0, fn
-        "mention", acc -> acc + 5
-        "featured", acc -> acc + 3
+        "mention", acc -> acc + 1
+        "featured", acc -> acc + 7
+        "related", acc -> acc + 1
         _, acc -> acc
       end)
 
     validation_points = 2
     name_points = if non_empty_binary?(candidate.channel_name), do: 1, else: 0
 
-    generator_points + mention_points + validation_points + name_points
+    source_points = clamp_sources(candidate.source_ids) * 3
+    generator_points + mention_points + validation_points + name_points + source_points + candidate.topic_matches * 4
   end
 
   @doc """
@@ -37,6 +39,8 @@ defmodule Pinchflat.Discovery.Scoring do
   Returns the deterministic ordering key used by the display sampler.
   """
   def sort_key(%Candidate{} = candidate), do: {-score(candidate), Candidate.key(candidate)}
+
+  defp clamp_sources(ids), do: min(max(length(ids) - 1, 0), 3)
 
   defp non_negative_integer(value) when is_integer(value), do: max(value, 0)
   defp non_negative_integer(_value), do: 0
