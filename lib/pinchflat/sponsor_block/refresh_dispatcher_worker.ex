@@ -43,9 +43,11 @@ defmodule Pinchflat.SponsorBlock.RefreshDispatcherWorker do
         where: source.enabled and is_nil(source.removed_at) and not like(source.collection_id, "yt-dlp:%"),
         where: not is_nil(item.media_downloaded_at) and not item.prevent_download and item.duration_seconds > 0,
         where: not is_nil(item.media_filepath),
+        # Keep in step with Remux.supported_path?/1.
         where:
           like(fragment("lower(?)", item.media_filepath), "%.mp4") or
-            like(fragment("lower(?)", item.media_filepath), "%.mkv"),
+            like(fragment("lower(?)", item.media_filepath), "%.mkv") or
+            like(fragment("lower(?)", item.media_filepath), "%.webm"),
         where:
           source.sponsorblock_mark_categories != ^[] or
             (is_nil(source.sponsorblock_mark_categories) and profile.sponsorblock_mark_categories != ^[]),

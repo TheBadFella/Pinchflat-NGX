@@ -4,6 +4,10 @@ defmodule Pinchflat.SponsorBlock.Remux do
   @probe_args ["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json"]
   @native_chapter_tag "pinchflat_native_chapters"
   @native_chapter_comment_marker "\n\npinchflat_native_chapters="
+  @extensions [".mp4", ".mkv", ".webm"]
+
+  @doc "Reports whether a file's container supports a chapter refresh."
+  def supported_path?(path), do: String.downcase(Path.extname(path)) in @extensions
 
   @doc "Reads a local file's duration in seconds and ordered chapter intervals in milliseconds."
   def inspect_media(path) do
@@ -13,9 +17,7 @@ defmodule Pinchflat.SponsorBlock.Remux do
   end
 
   defp probe_media(path) do
-    extension = Path.extname(path) |> String.downcase()
-
-    with true <- extension in [".mp4", ".mkv"],
+    with true <- supported_path?(path),
          {:ok, %{type: :regular}} <- File.lstat(path),
          args = @probe_args ++ ["-show_entries", "format=duration:format_tags:chapter:stream_disposition=attached_pic"],
          {:ok, json} <- run("30s", "ffprobe", args ++ [Path.expand(path)]),

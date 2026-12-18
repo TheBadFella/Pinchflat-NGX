@@ -62,4 +62,40 @@ defmodule Pinchflat.SponsorBlock.RemuxTest do
     assert {:ok, %{chapters: @chapters, native_chapters: []}} = Remux.inspect_media(staged)
     assert File.read!(path) == original
   end
+
+  for {name, video_args} <- [
+        {"VP9", ["-c:v", "libvpx-vp9", "-deadline", "realtime"]},
+        {"AV1", ["-c:v", "libsvtav1", "-preset", "11"]}
+      ] do
+    @tag :tmp_dir
+    test "stages a #{name} and Opus WebM and keeps its packets and native chapter baseline", %{tmp_dir: tmp_dir} do
+      path = Path.join(tmp_dir, "fixture.webm")
+
+      {_, 0} =
+        System.cmd(
+          "ffmpeg",
+          [
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=3:size=160x90:rate=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=1000:duration=3"
+          ] ++ unquote(video_args) ++ ["-c:a", "libopus", path],
+          stderr_to_stdout: true
+        )
+
+      original = File.read!(path)
+      native = [{0, 3000, "Main"}]
+
+      assert {:ok, staged} = Remux.stage(path, @chapters, native)
+      assert Path.extname(staged) == ".webm"
+      assert {:ok, %{chapters: @chapters, native_chapters: ^native}} = Remux.inspect_media(staged)
+      assert File.read!(path) == original
+    end
+  end
 end

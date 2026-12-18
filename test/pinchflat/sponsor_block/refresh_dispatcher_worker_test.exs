@@ -29,6 +29,7 @@ defmodule Pinchflat.SponsorBlock.RefreshDispatcherWorkerTest do
   test "selects downloaded YouTube Mark-only items with no recent attempt", %{source: source, profile: profile} do
     due = downloaded_item(source)
     stale = downloaded_item(source, %{sponsorblock_checked_at: days_ago(8), media_filepath: "/downloads/item.MKV"})
+    webm = downloaded_item(source, %{media_filepath: "/downloads/item.webm"})
     recent = downloaded_item(source, %{sponsorblock_checked_at: days_ago(6)})
     unsupported = downloaded_item(source, %{media_filepath: "/downloads/audio.m4a"})
     protected = downloaded_item(source, %{prevent_download: true})
@@ -56,13 +57,14 @@ defmodule Pinchflat.SponsorBlock.RefreshDispatcherWorkerTest do
     assert :ok = RefreshDispatcherWorker.perform(%Oban.Job{})
     assert_enqueued(worker: RefreshWorker, args: %{id: due.id, scheduled: true})
     assert_enqueued(worker: RefreshWorker, args: %{id: stale.id, scheduled: true})
+    assert_enqueued(worker: RefreshWorker, args: %{id: webm.id, scheduled: true})
 
     for item <- [recent, unsupported, protected, pending, disabled, removed, other_site, marks_off, remove, watched] do
       refute_enqueued(worker: RefreshWorker, args: %{id: item.id})
     end
 
     assert :ok = RefreshDispatcherWorker.perform(%Oban.Job{})
-    assert length(all_enqueued(worker: RefreshWorker)) == 2
+    assert length(all_enqueued(worker: RefreshWorker)) == 3
     assert {:error, :duplicate_job} = RefreshWorker.kickoff(due)
   end
 
