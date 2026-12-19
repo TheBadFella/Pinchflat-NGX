@@ -894,6 +894,20 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert Repo.reload!(source).text_filter_operator == :and
     end
 
+    test "shows and saves the description hashtag option beside the title filter", %{conn: conn} do
+      source = source_fixture(title_filter_regex: "^a")
+      response = conn |> get(~p"/sources/#{source}/edit") |> html_response(200)
+
+      assert position(response, ~s(name="source[title_filter_regex]")) <
+               position(response, ~s(name="source[match_description_hashtags]"))
+
+      assert position(response, ~s(name="source[match_description_hashtags]")) <
+               position(response, ~s(name="source[description_filter_regex]"))
+
+      put(build_conn(), ~p"/sources/#{source}", source: %{match_description_hashtags: "true"})
+      assert Repo.reload!(source).match_description_hashtags == true
+    end
+
     test "renders the title filter conflict notice inside the builder", %{conn: conn} do
       response = conn |> get(~p"/sources/new") |> html_response(200)
 
@@ -1398,6 +1412,32 @@ defmodule PinchflatWeb.SourceControllerTest do
 
       conn = post(build_conn(), ~p"/sources/title_filter/test", Map.put(params, "operator", "and"))
       assert %{"videos" => [%{"title" => "Bike", "match" => false}]} = json_response(conn, 200)
+    end
+
+    test "checks description hashtags with the title filter only when asked", %{conn: conn} do
+      source = source_fixture()
+      media_item_fixture(source_id: source.id, title: "Episode 12", description: "Today\n#Minecraft")
+
+      params = %{
+        "regex" => "(?i)minecraft",
+        "video_title" => "Episode 3",
+        "video_description" => "See https://example.com/#minecraft then #Minecraft",
+        "source_id" => to_string(source.id)
+      }
+
+      conn = post(conn, ~p"/sources/title_filter/test", params)
+
+      assert %{
+               "videos" => [%{"match" => false}],
+               "indexed" => [%{"title" => "Episode 12", "match" => false}]
+             } = json_response(conn, 200)
+
+      conn = post(build_conn(), ~p"/sources/title_filter/test", Map.put(params, "hashtags", "true"))
+
+      assert %{
+               "videos" => [%{"match" => true}],
+               "indexed" => [%{"title" => "Episode 12", "match" => true}]
+             } = json_response(conn, 200)
     end
 
     test "asks for a regex when it is blank", %{conn: conn} do

@@ -1539,6 +1539,12 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   defp collection_filter_fields(source) do
     [
       field("Title filter", source.title_filter_regex, "Matches the video title", type: :code),
+      field(
+        "Title filter checks hashtags",
+        yes_no(source.match_description_hashtags),
+        "Reads the title and the description's hashtags together",
+        set?: source.match_description_hashtags == true and is_binary(source.title_filter_regex)
+      ),
       field("Description filter", source.description_filter_regex, "Matches the video description", type: :code),
       field(
         "Filters combine with",

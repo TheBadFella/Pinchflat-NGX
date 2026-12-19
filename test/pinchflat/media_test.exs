@@ -875,6 +875,61 @@ defmodule Pinchflat.MediaTest do
     end
   end
 
+  describe "list_pending_media_items_for/1 when the title filter checks description hashtags" do
+    test "matches a hashtag but not other description text, URL fragments or HTML entities" do
+      source = source_fixture(%{title_filter_regex: "(?i)(?<!\\w)#?minecraft(?!\\w)", match_description_hashtags: true})
+
+      hashtag_match =
+        media_item_fixture(%{
+          source_id: source.id,
+          media_filepath: nil,
+          title: "Episode 12",
+          description: "Building a base today.\n#Minecraft #survival"
+        })
+
+      media_item_fixture(%{
+        source_id: source.id,
+        media_filepath: nil,
+        title: "Episode 13",
+        description: "No minecraft here. https://example.com/page#minecraft &#minecraft;"
+      })
+
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Episode 14", description: nil})
+
+      assert Media.list_pending_media_items_for(source) == [hashtag_match]
+    end
+
+    test "treats the title and hashtags as one text so builder exclusions still apply" do
+      source =
+        source_fixture(%{
+          title_filter_regex: "(?i)^(?=.*(?:vlog))(?!.*(?:#shorts)).*$",
+          match_description_hashtags: true
+        })
+
+      title_match =
+        media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Daily vlog", description: "#travel"})
+
+      media_item_fixture(%{
+        source_id: source.id,
+        media_filepath: nil,
+        title: "Daily vlog",
+        description: "Quick #Shorts"
+      })
+
+      hashtag_match =
+        media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Other", description: "#vlog"})
+
+      assert Media.list_pending_media_items_for(source) == [title_match, hashtag_match]
+    end
+
+    test "ignores hashtags while the option is off" do
+      source = source_fixture(%{title_filter_regex: "(?i)minecraft"})
+      media_item_fixture(%{source_id: source.id, media_filepath: nil, title: "Episode", description: "#minecraft"})
+
+      assert Media.list_pending_media_items_for(source) == []
+    end
+  end
+
   describe "list_pending_media_items_for/1 when testing title regex" do
     test "returns only media items that match the title regex" do
       source = source_fixture(%{title_filter_regex: "(?i)^FOO$"})

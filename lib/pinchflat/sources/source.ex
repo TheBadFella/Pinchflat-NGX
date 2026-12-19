@@ -81,6 +81,7 @@ defmodule Pinchflat.Sources.Source do
     title_filter_regex
     description_filter_regex
     text_filter_operator
+    match_description_hashtags
     download_subdirectory
     media_profile_id
     output_path_template_override
@@ -279,6 +280,8 @@ defmodule Pinchflat.Sources.Source do
     field :title_filter_regex, :string
     field :description_filter_regex, :string
     field :text_filter_operator, Ecto.Enum, values: [:and, :or], default: :or
+    # The title filter also checks the description's hashtags, read as one text with the title
+    field :match_description_hashtags, :boolean, default: false
     # nil disables translated titles for this source
     field :title_language, :string
     field :download_subdirectory, :string
