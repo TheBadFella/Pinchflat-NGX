@@ -33,6 +33,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     audio_track
     preferred_resolution
     ignore_youtube_super_resolution
+    prefer_hdr
     media_container
     video_codec_preference
     audio_codec_preference
@@ -87,6 +88,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     field :audio_track, :string
     field :preferred_resolution, Ecto.Enum, values: ~w(4320p 2160p 1440p 1080p 720p 480p 360p audio)a, default: :"1080p"
     field :ignore_youtube_super_resolution, :boolean, default: false
+    field :prefer_hdr, :boolean, default: false
     field :media_container, :string, default: nil
     # nil follows the global codec preferences in Settings
     field :video_codec_preference, :string

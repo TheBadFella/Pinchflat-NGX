@@ -431,6 +431,36 @@ defmodule Pinchflat.Downloading.QualityOptionBuilderTest do
     end
   end
 
+  describe "prefer_hdr" do
+    test "adds hdr format_sort with empty codec preferences" do
+      Settings.set(video_codec_preference: "")
+      Settings.set(audio_codec_preference: "")
+      profile = media_profile_fixture(%{preferred_resolution: :"1080p", prefer_hdr: true})
+
+      opts = QualityOptionBuilder.build(profile)
+      assert Keyword.get(opts, :format_sort) == "res:1080,hdr"
+    end
+
+    test "places hdr ahead of single codec preferences" do
+      Settings.set(video_codec_preference: "h264")
+      Settings.set(audio_codec_preference: "opus")
+      profile = media_profile_fixture(%{preferred_resolution: :"2160p", prefer_hdr: true})
+
+      opts = QualityOptionBuilder.build(profile)
+      assert Keyword.get(opts, :format_sort) == "res:2160,hdr,+codec:avc:opus"
+    end
+
+    test "passes hdr=1 to CodecOrderPP when ordered codecs are enabled" do
+      Settings.set(video_codec_preference: "av01,vp9,h264")
+      Settings.set(audio_codec_preference: "")
+      profile = media_profile_fixture(%{preferred_resolution: :"2160p", prefer_hdr: true})
+
+      opts = QualityOptionBuilder.build(profile)
+      assert Keyword.get(opts, :format_sort) == "res:2160,hdr"
+      assert Keyword.get(opts, :use_postprocessor) == "CodecOrder:when=pre_process;video=av1,vp9,avc;hdr=1"
+    end
+  end
+
   defp plugin_dir_with_plugin! do
     dir = Path.join(System.tmp_dir!(), "app-plugins-#{System.unique_integer([:positive])}")
     nested = Path.join([dir, "pinchflat_ngx_codec_order", "yt_dlp_plugins", "postprocessor"])

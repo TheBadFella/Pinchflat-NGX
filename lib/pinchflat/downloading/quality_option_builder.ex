@@ -112,14 +112,15 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
   def build(%MediaProfile{preferred_resolution: resolution_atom, media_container: container} = media_profile, _opts) do
     {video_pref, audio_pref} = codec_preferences(media_profile)
     {resolution_string, _} = resolution_atom |> Atom.to_string() |> Integer.parse()
+    prefer_hdr = media_profile.prefer_hdr == true
 
     [
       # Since Plex doesn't support reading metadata from MKV
       remux_video: container || "mp4",
       format: build_format_string(media_profile)
     ]
-    |> put_video_sort(resolution_string, video_pref, audio_pref)
-    |> append_ordered_options(video_pref, audio_pref)
+    |> put_video_sort(resolution_string, video_pref, audio_pref, prefer_hdr)
+    |> append_ordered_options(video_pref, audio_pref, prefer_hdr)
   end
 
   # Empty list: leave sorting untouched. Single entry: the legacy +acodec key.
@@ -145,50 +146,51 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
     end
   end
 
-  defp put_video_sort(opts, resolution_string, video_pref, audio_pref) do
+  defp put_video_sort(opts, resolution_string, video_pref, audio_pref, prefer_hdr) do
     video_shape = classify(video_pref)
     audio_shape = classify(audio_pref)
+    hdr_prefix = if prefer_hdr, do: "hdr,", else: ""
 
     sort =
       cond do
         video_shape == :empty and audio_shape == :empty ->
-          nil
+          if prefer_hdr, do: "res:#{resolution_string},hdr", else: nil
 
         ordered?(video_shape) or ordered?(audio_shape) ->
           # Drop generated codec keys entirely: the plugin owns codec ranking and
           # res: keeps its existing resolution-first meaning.
-          "res:#{resolution_string}"
+          if prefer_hdr, do: "res:#{resolution_string},hdr", else: "res:#{resolution_string}"
 
         video_shape == :empty ->
           {:single, audio_token} = audio_shape
-          "res:#{resolution_string},+acodec:#{audio_token}"
+          "res:#{resolution_string},#{hdr_prefix}+acodec:#{audio_token}"
 
         audio_shape == :empty ->
           {:single, video_token} = video_shape
-          "res:#{resolution_string},+vcodec:#{video_token}"
+          "res:#{resolution_string},#{hdr_prefix}+vcodec:#{video_token}"
 
         true ->
           {:single, video_token} = video_shape
           {:single, audio_token} = audio_shape
-          "res:#{resolution_string},+codec:#{video_token}:#{audio_token}"
+          "res:#{resolution_string},#{hdr_prefix}+codec:#{video_token}:#{audio_token}"
       end
 
     if sort, do: opts ++ [format_sort: sort], else: opts
   end
 
-  defp append_ordered_options(opts, video_pref, audio_pref) do
+  defp append_ordered_options(opts, video_pref, audio_pref, prefer_hdr) do
     if CodecPreferences.plugin_required?(video_pref, audio_pref) do
       opts ++
         [
           {:plugin_dirs, app_plugin_dir()},
-          {:use_postprocessor, postprocessor_arg(video_pref, audio_pref)}
+          {:use_postprocessor, postprocessor_arg(video_pref, audio_pref, prefer_hdr)}
         ]
     else
       opts
     end
   end
 
-  defp postprocessor_arg(video_pref, audio_pref) do
+  defp postprocessor_arg(video_pref, audio_pref, prefer_hdr) do
     parts = [@postprocessor]
     video_tokens = CodecPreferences.parse(video_pref)
     audio_tokens = CodecPreferences.parse(audio_pref)
@@ -202,6 +204,8 @@ defmodule Pinchflat.Downloading.QualityOptionBuilder do
       if audio_tokens != [],
         do: parts ++ ["audio=#{CodecPreferences.format(audio_tokens)}"],
         else: parts
+
+    parts = if prefer_hdr, do: parts ++ ["hdr=1"], else: parts
 
     Enum.join(parts, ";")
   end
