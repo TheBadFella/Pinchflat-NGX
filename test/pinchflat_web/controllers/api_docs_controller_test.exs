@@ -7,8 +7,8 @@ defmodule PinchflatWeb.ApiDocsControllerTest do
 
       assert html = html_response(conn, 200)
       assert html =~ "Pinchflat-ngx API Documentation"
-      assert html =~ "@scalar/api-reference@1.88.1"
-      assert html =~ "integrity=\"sha384-/+P8jAh6vXrxoFm7hw4aezGHEyd1vRk5Q6zlQPwIkx+pM359uX7HyU9Js/ZnaqQb\""
+      assert html =~ "@scalar/api-reference@1.89.0"
+      assert html =~ "integrity=\"sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu5RRIIc+3+XDsFp5zB\""
       assert html =~ "data-configuration='{\"proxyUrl\":\"\"}'"
       assert html =~ "/api/spec"
     end
