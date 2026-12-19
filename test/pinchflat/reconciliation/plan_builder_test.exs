@@ -129,6 +129,36 @@ defmodule Pinchflat.Reconciliation.PlanBuilderTest do
       assert backfill.to_path == Path.rootname(target) <> ".jpg"
     end
 
+    test "plans thumbnail backfill extension from media profile format" do
+      media_item = downloaded_media_item(%{download_thumbnail: true, thumbnail_format: :webp})
+      File.rm!(media_item.thumbnail_filepath)
+      {:ok, _} = Media.update_media_item(media_item, %{thumbnail_filepath: nil})
+      plan = create_plan(media_item.source_id, :online)
+      target = new_target_path()
+
+      stub_prediction(target)
+
+      assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+
+      backfill = fetch_item(plan, :backfill, "thumbnail")
+      assert backfill.to_path == Path.rootname(target) <> ".webp"
+    end
+
+    test "plans wildcard thumbnail backfill extension for native format" do
+      media_item = downloaded_media_item(%{download_thumbnail: true, thumbnail_format: :native})
+      File.rm!(media_item.thumbnail_filepath)
+      {:ok, _} = Media.update_media_item(media_item, %{thumbnail_filepath: nil})
+      plan = create_plan(media_item.source_id, :online)
+      target = new_target_path()
+
+      stub_prediction(target)
+
+      assert {:ok, plan} = PlanBuilder.build_plan_items(plan)
+
+      backfill = fetch_item(plan, :backfill, "thumbnail")
+      assert backfill.to_path == Path.rootname(target) <> ".%(ext)s"
+    end
+
     test "skips items without stored metadata in local mode" do
       media_item = media_item_fixture()
       plan = create_plan(media_item.source_id)

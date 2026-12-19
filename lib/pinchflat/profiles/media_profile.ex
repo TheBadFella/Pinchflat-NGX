@@ -21,6 +21,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     sub_langs
     download_thumbnail
     embed_thumbnail
+    thumbnail_format
     download_source_images
     download_metadata
     embed_metadata
@@ -67,6 +68,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
 
     field :download_thumbnail, :boolean, default: false
     field :embed_thumbnail, :boolean, default: false
+    field :thumbnail_format, Ecto.Enum, values: ~w(jpg webp native)a, default: :jpg
     field :download_source_images, :boolean, default: false
 
     field :download_metadata, :boolean, default: false
@@ -100,6 +102,20 @@ defmodule Pinchflat.Profiles.MediaProfile do
 
     timestamps(type: :utc_datetime)
   end
+
+  @doc """
+  Returns the yt-dlp `convert_thumbnail` option list for a media profile.
+  """
+  def thumbnail_convert_opts(%{thumbnail_format: :native}), do: []
+  def thumbnail_convert_opts(%{thumbnail_format: :webp}), do: [convert_thumbnail: "webp"]
+  def thumbnail_convert_opts(_media_profile), do: [convert_thumbnail: "jpg"]
+
+  @doc """
+  Returns the expected thumbnail file extension for a media profile, or `nil` for `:native`.
+  """
+  def thumbnail_extension(%{thumbnail_format: :native}), do: nil
+  def thumbnail_extension(%{thumbnail_format: :webp}), do: ".webp"
+  def thumbnail_extension(_media_profile), do: ".jpg"
 
   @doc false
   def changeset(media_profile, attrs) do

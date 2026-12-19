@@ -77,21 +77,24 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
     Phoenix.json_library().decode(json)
   end
 
+  @thumbnail_extensions ~w(.jpg .jpeg .webp .png)
+
   @doc """
   Downloads and stores a thumbnail for a media item, returning the filepath.
-  Chooses the highest quality thumbnail available and converts it to a JPG
+  Chooses the highest quality thumbnail available and applies the media profile's
+  `thumbnail_format` setting (`:jpg`, `:webp`, or `:native`).
 
   Returns nil if no thumbnail is available or if yt-dlp encounters an error
 
   Returns binary() | nil
   """
   def download_and_store_thumbnail_for(media_item_with_preloads, opts \\ []) do
+    format = thumbnail_format_for(media_item_with_preloads)
+
     yt_dlp_filepath =
       media_item_with_preloads
       |> generate_filepath_for("thumbnail.%(ext)s")
       |> incoming_path(opts)
-
-    filepath = generate_filepath_for(media_item_with_preloads, "thumbnail.jpg")
 
     command_opts =
       [output: yt_dlp_filepath] ++
@@ -103,12 +106,14 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
 
     result =
       Sources.with_cookie_options(source, :metadata, fn cookie_opts ->
-        case YtDlpMedia.download_thumbnail(url, command_opts, cookie_opts) do
+        thumb_opts = Keyword.put(cookie_opts, :convert_thumbnail, format)
+
+        case YtDlpMedia.download_thumbnail(url, command_opts, thumb_opts) do
           {:error, message, _status} = err when not use_cookies ->
             if Sources.use_cookies?(source, :error_recovery) and
                  source.player_client not in Source.cookie_incompatible_player_clients() and
                  DownloadError.cookie_recoverable?(message) do
-              YtDlpMedia.download_thumbnail(url, command_opts, use_cookies: true)
+              YtDlpMedia.download_thumbnail(url, command_opts, use_cookies: true, convert_thumbnail: format)
             else
               err
             end
@@ -119,8 +124,46 @@ defmodule Pinchflat.Metadata.MetadataFileHelpers do
       end)
 
     case result do
-      {:ok, _} -> filepath
+      {:ok, _} -> resolve_downloaded_thumbnail_path(media_item_with_preloads, format, opts)
       _ -> nil
+    end
+  end
+
+  defp thumbnail_format_for(media_item) do
+    case media_item do
+      %{source: %{media_profile: %{thumbnail_format: format}}} when format in [:jpg, :webp, :native] ->
+        format
+
+      _ ->
+        :jpg
+    end
+  end
+
+  defp resolve_downloaded_thumbnail_path(media_item, format, opts) do
+    suffix = Keyword.get(opts, :suffix, "")
+    expected_ext = Pinchflat.Profiles.MediaProfile.thumbnail_extension(%{thumbnail_format: format})
+
+    if expected_ext do
+      generate_filepath_for(media_item, "thumbnail#{expected_ext}")
+    else
+      base = generate_filepath_for(media_item, "thumbnail")
+
+      @thumbnail_extensions
+      |> Enum.map(fn ext -> {base <> ext, base <> ext <> suffix} end)
+      |> Enum.filter(fn {_canonical, written} -> File.exists?(written) end)
+      |> Enum.sort_by(
+        fn {_canonical, written} ->
+          case File.stat(written, time: :posix) do
+            {:ok, stat} -> stat.mtime
+            _ -> 0
+          end
+        end,
+        :desc
+      )
+      |> case do
+        [{canonical, _written} | _] -> canonical
+        [] -> generate_filepath_for(media_item, "thumbnail.jpg")
+      end
     end
   end
 

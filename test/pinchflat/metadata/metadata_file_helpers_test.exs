@@ -99,6 +99,40 @@ defmodule Pinchflat.Metadata.MetadataFileHelpersTest do
       Helpers.download_and_store_thumbnail_for(media_item)
     end
 
+    test "stores webp thumbnail when profile thumbnail_format is webp", %{media_item: media_item} do
+      media_item = Repo.preload(media_item, [source: :media_profile], force: true)
+      {:ok, _} = Pinchflat.Profiles.update_media_profile(media_item.source.media_profile, %{thumbnail_format: :webp})
+      media_item = Repo.preload(media_item, [source: :media_profile], force: true)
+
+      expect(YtDlpRunnerMock, :run, fn _url, :download_thumbnail, opts, _ot, _addl ->
+        assert {:convert_thumbnail, "webp"} in opts
+        {:ok, ""}
+      end)
+
+      filepath = Helpers.download_and_store_thumbnail_for(media_item)
+      assert filepath =~ ~r{/media_items/#{media_item.id}/thumbnail.webp$}
+    end
+
+    test "preserves native thumbnail format when profile thumbnail_format is native", %{media_item: media_item} do
+      media_item = Repo.preload(media_item, [source: :media_profile], force: true)
+      {:ok, _} = Pinchflat.Profiles.update_media_profile(media_item.source.media_profile, %{thumbnail_format: :native})
+      media_item = Repo.preload(media_item, [source: :media_profile], force: true)
+      dir = Helpers.metadata_directory_for(media_item)
+      File.rm_rf!(dir)
+      File.mkdir_p!(dir)
+      native_path = Path.join(dir, "thumbnail.webp")
+
+      expect(YtDlpRunnerMock, :run, fn _url, :download_thumbnail, opts, _ot, _addl ->
+        refute Keyword.has_key?(opts, :convert_thumbnail)
+        File.write!(native_path, "webp-bytes")
+        {:ok, ""}
+      end)
+
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      assert Helpers.download_and_store_thumbnail_for(media_item) == native_path
+    end
+
     test "returns nil if yt-dlp fails", %{media_item: media_item} do
       stub(YtDlpRunnerMock, :run, fn _url, :download_thumbnail, _opts, _ot, _addl -> {:error, "error"} end)
 

@@ -372,19 +372,33 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     end
   end
 
+  @thumbnail_extensions ~w(.jpg .jpeg .webp .png)
+
   defp backfill_media_item_attribute(media_item, %{attribute: "thumbnail"} = row) do
     rootname = Path.rootname(row.to_path)
+    format = media_item.source.media_profile.thumbnail_format
 
     command_opts =
       [output: "#{rootname}.%(ext)s"] ++
         DownloadOptionBuilder.build_youtube_options_for(media_item)
 
     case Sources.with_cookie_options(media_item.source, :metadata, fn addl_opts ->
-           YtDlpMedia.download_thumbnail(media_item.original_url, command_opts, addl_opts)
+           YtDlpMedia.download_thumbnail(
+             media_item.original_url,
+             command_opts,
+             Keyword.put(addl_opts, :convert_thumbnail, format)
+           )
          end) do
       {:ok, _} ->
-        if File.exists?(row.to_path) do
-          {:ok, %{thumbnail_filepath: row.to_path}}
+        written_path =
+          if File.exists?(row.to_path) do
+            row.to_path
+          else
+            Enum.find(@thumbnail_extensions |> Enum.map(&(rootname <> &1)), &File.exists?/1)
+          end
+
+        if written_path do
+          {:ok, %{thumbnail_filepath: written_path}}
         else
           {:error, "Thumbnail fetch reported success but no file was written"}
         end

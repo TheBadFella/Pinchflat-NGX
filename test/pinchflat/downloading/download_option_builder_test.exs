@@ -400,6 +400,35 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
       assert {:convert_thumbnail, "jpg"} in res
     end
 
+    test "converts thumbnail to webp when thumbnail_format is webp", %{media_item: media_item} do
+      media_item =
+        update_media_profile_attribute(media_item, %{
+          download_thumbnail: true,
+          embed_thumbnail: true,
+          thumbnail_format: :webp
+        })
+
+      assert {:ok, res} = DownloadOptionBuilder.build(media_item)
+
+      assert {:convert_thumbnail, "webp"} in res
+      refute {:convert_thumbnail, "jpg"} in res
+    end
+
+    test "omits convert_thumbnail when thumbnail_format is native", %{media_item: media_item} do
+      media_item =
+        update_media_profile_attribute(media_item, %{
+          download_thumbnail: true,
+          embed_thumbnail: true,
+          thumbnail_format: :native
+        })
+
+      assert {:ok, res} = DownloadOptionBuilder.build(media_item)
+
+      assert :write_thumbnail in res
+      assert :embed_thumbnail in res
+      refute Keyword.has_key?(res, :convert_thumbnail)
+    end
+
     test "includes :embed_thumbnail option when specified", %{media_item: media_item} do
       media_item = update_media_profile_attribute(media_item, %{embed_thumbnail: true})
 

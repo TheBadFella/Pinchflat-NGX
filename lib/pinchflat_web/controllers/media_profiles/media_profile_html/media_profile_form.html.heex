@@ -219,6 +219,20 @@
               x-init="$watch('selectedPreset', p => p && ($el.checked = presets[p], $el.dispatchEvent(new Event('input', { bubbles: true })), $el.dispatchEvent(new Event('change', { bubbles: true }))))"
             />
           </section>
+
+          <section>
+            <.input
+              field={f[:thumbnail_format]}
+              type="select"
+              label="Thumbnail Format"
+              options={[
+                {"JPEG (default)", :jpg},
+                {"WebP", :webp},
+                {"Native (preserve original format)", :native}
+              ]}
+              help="Format for downloaded, embedded, and internal metadata thumbnails. Native skips conversion; yt-dlp may still convert WebP when embedding into MP4."
+            />
+          </section>
         </section>
 
         <section

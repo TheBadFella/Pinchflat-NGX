@@ -189,6 +189,24 @@ defmodule Pinchflat.YtDlp.MediaTest do
       assert {:ok, _} = Media.download_thumbnail(@media_url, [], addl_arg: true)
     end
 
+    test "supports webp and native thumbnail formats" do
+      expect(YtDlpRunnerMock, :run, fn @media_url, :download_thumbnail, opts, _ot, addl ->
+        assert opts == [:no_simulate, :skip_download, :write_thumbnail, {:convert_thumbnail, "webp"}]
+        assert addl == []
+        {:ok, ""}
+      end)
+
+      assert {:ok, _} = Media.download_thumbnail(@media_url, [], convert_thumbnail: :webp)
+
+      expect(YtDlpRunnerMock, :run, fn @media_url, :download_thumbnail, opts, _ot, addl ->
+        assert opts == [:no_simulate, :skip_download, :write_thumbnail]
+        assert addl == []
+        {:ok, ""}
+      end)
+
+      assert {:ok, _} = Media.download_thumbnail(@media_url, [], convert_thumbnail: :native)
+    end
+
     test "returns errors" do
       expect(YtDlpRunnerMock, :run, fn _url, :download_thumbnail, _opt, _ot, _addl ->
         {:error, "something"}
