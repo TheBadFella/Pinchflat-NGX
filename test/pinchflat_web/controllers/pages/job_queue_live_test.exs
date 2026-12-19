@@ -66,6 +66,62 @@ defmodule PinchflatWeb.Pages.JobQueueLiveTest do
       assert html =~ source.custom_name
     end
 
+    test "shows periodic jobs from Oban cron config on the global view", %{conn: conn} do
+      original_oban = Application.get_env(:pinchflat, Oban, [])
+
+      updated_oban =
+        Keyword.put(original_oban, :plugins, [
+          {Oban.Plugins.Cron,
+           crontab: [
+             {"*/15 * * * *", Pinchflat.SponsorBlock.RefreshDispatcherWorker},
+             {"@reboot", Pinchflat.Discovery.Worker},
+             {"*/10 * * * *", Pinchflat.MediaWatch.DispatcherWorker}
+           ]}
+        ])
+
+      Application.put_env(:pinchflat, Oban, updated_oban)
+      on_exit(fn -> Application.put_env(:pinchflat, Oban, original_oban) end)
+
+      {:ok, _view, html} = live_isolated(conn, JobQueueLive, session: %{})
+
+      assert html =~ "Periodic Jobs"
+      assert html =~ "Refresh Dispatcher"
+      assert html =~ "*/15 * * * *"
+      assert html =~ "Discovery"
+      assert html =~ "@reboot"
+      assert html =~ "On startup"
+      assert html =~ "Media Watch Dispatcher"
+
+      {:ok, _view, source_html} = live_isolated(conn, JobQueueLive, session: %{"source_id" => 123})
+      refute source_html =~ "Periodic Jobs"
+    end
+
+    test "shows recently completed jobs including jobs without tasks", %{conn: conn} do
+      now = DateTime.utc_now()
+      attempted_at = DateTime.add(now, -5, :second)
+
+      {:ok, job} =
+        %Oban.Job{
+          worker: "Pinchflat.SponsorBlock.RefreshDispatcherWorker",
+          queue: "maintenance",
+          state: "completed",
+          attempt: 1,
+          max_attempts: 3,
+          attempted_at: attempted_at,
+          completed_at: now,
+          meta: %{"outcome" => "SponsorBlock chapters updated"}
+        }
+        |> Repo.insert()
+
+      {:ok, _view, html} = live_isolated(conn, JobQueueLive, session: %{})
+
+      assert html =~ "Recently Completed Jobs"
+      assert html =~ "Refresh Dispatcher"
+      assert html =~ "SponsorBlock chapters updated"
+      assert html =~ "5.0s"
+      assert job.state == "completed"
+    end
+
     test "filters jobs to a single source when source_id is provided", %{conn: conn} do
       source = source_fixture()
       media_item = media_item_fixture(source_id: source.id, media_filepath: nil)
