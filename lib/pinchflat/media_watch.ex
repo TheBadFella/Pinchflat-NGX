@@ -2111,6 +2111,97 @@ defmodule Pinchflat.MediaWatch do
     end
   end
 
+  @doc """
+  Checks whether a watched media item may be replaced right now, running one
+  immediate remote observation when the only blocker is a missing, stale, or
+  previously failed check.
+
+  Returns `:ok | {:blocked, String.t()}`.
+  """
+  def ensure_replacement_ready(media_item_id) do
+    case get_watch_for_media_item(media_item_id) do
+      nil ->
+        :ok
+
+      %Watch{} = watch ->
+        cond do
+          released?(watch) ->
+            :ok
+
+          not destructive_enabled?() ->
+            {:blocked, "Media Watch blocked replacement because destructive watch operations are disabled."}
+
+          replacement_eligible?(watch) ->
+            :ok
+
+          observation_unblockable?(watch) ->
+            watch
+            |> Pinchflat.MediaWatch.Observer.observe()
+            |> then(&record_observation(watch, &1))
+            |> case do
+              {:ok, %{watch: updated}} ->
+                if replacement_eligible?(updated) do
+                  :ok
+                else
+                  {:blocked, replacement_block_message(updated)}
+                end
+
+              {:error, reason} ->
+                {:blocked, "Media Watch could not verify this video before replacement (#{inspect(reason)})."}
+            end
+
+          true ->
+            {:blocked, replacement_block_message(watch)}
+        end
+    end
+  end
+
+  defp observation_unblockable?(%Watch{} = watch) do
+    now = utc_now()
+    item = watch.media_item_id && Repo.get(MediaItem, watch.media_item_id)
+
+    is_nil(watch.released_at) and DateTime.compare(watch.ends_at, now) == :gt and
+      watch.confirmed_state == "unchanged" and is_nil(watch.hold_reason) and
+      watch.archive_state != "needs_recovery" and
+      not Pinchflat.LegacyMigration.legacy_migration_pending?() and
+      not is_nil(item) and not item.prevent_download and not item.prevent_culling and
+      effective_watch_window_days_for_source(Repo.preload(item, source: :media_profile).source) > 0
+  end
+
+  defp replacement_block_message(%Watch{} = watch) do
+    now = utc_now()
+    item = watch.media_item_id && Repo.get(MediaItem, watch.media_item_id)
+
+    cond do
+      watch.confirmed_state != "unchanged" ->
+        "Media Watch blocked replacement because this video's remote state has changed (#{watch.confirmed_state})."
+
+      not is_nil(watch.hold_reason) ->
+        "Media Watch blocked replacement because this video is on hold (#{watch.hold_reason})."
+
+      watch.archive_state == "needs_recovery" ->
+        "Media Watch blocked replacement because its saved original archive needs recovery."
+
+      Pinchflat.LegacyMigration.legacy_migration_pending?() ->
+        "Media Watch blocked replacement while a database migration is pending."
+
+      DateTime.compare(watch.ends_at, now) != :gt ->
+        "Media Watch blocked replacement because the watch window has ended."
+
+      is_nil(item) or item.prevent_download or item.prevent_culling ->
+        "Media Watch blocked replacement because downloads or culling are disabled for this item."
+
+      effective_watch_window_days_for_source(Repo.preload(item, source: :media_profile).source) <= 0 ->
+        "Media Watch blocked replacement because Media Watch is disabled for this source."
+
+      not is_nil(watch.last_error_at) ->
+        "Media Watch could not verify this video on YouTube before replacement; check the watch status or cookies and try again."
+
+      true ->
+        "Media Watch blocked replacement because a recent unchanged check is required before replacing a watched video."
+    end
+  end
+
   defp replacement_eligible?(%Watch{} = watch) do
     now = utc_now()
     item = watch.media_item_id && Repo.get(MediaItem, watch.media_item_id)

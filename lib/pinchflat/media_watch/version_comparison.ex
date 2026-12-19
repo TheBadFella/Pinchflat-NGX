@@ -19,7 +19,12 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
     end
   end
 
-  defp probe(path) when is_binary(path) do
+  @doc """
+  Reads format and primary video/audio stream metadata from a local media file using `ffprobe`.
+
+  Returns `{:ok, %{format: map(), video: map(), audio: map()}} | {:error, :probe_failed}`.
+  """
+  def probe(path) when is_binary(path) do
     args = [
       "10s",
       "ffprobe",
@@ -46,7 +51,7 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
     end
   end
 
-  defp probe(_), do: {:error, :probe_failed}
+  def probe(_), do: {:error, :probe_failed}
 
   defp rows(active, original) do
     for {label, field} <- [

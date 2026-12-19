@@ -133,6 +133,74 @@ defmodule Pinchflat.Downloading.ResolutionUpgradeWorkerTest do
     assert_enqueued(worker: ResolutionUpgradeWorker, args: %{id: source.id})
   end
 
+  test "backfills missing codec and height from the local file once with ffprobe before checking upgrades" do
+    profile = media_profile_fixture(preferred_resolution: :"360p", video_codec_preference: "av1")
+    source = source_fixture(media_profile_id: profile.id, cookie_behaviour: :disabled)
+
+    dir = Path.join(System.tmp_dir!(), "probe_backfill_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    media_path = Path.join(dir, "sample.mp4")
+
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    {_out, 0} =
+      System.cmd(
+        "ffmpeg",
+        [
+          "-y",
+          "-loglevel",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "testsrc=duration=1:size=640x360:rate=1",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:duration=1",
+          "-c:v",
+          "libx264",
+          "-c:a",
+          "aac",
+          "-shortest",
+          media_path
+        ],
+        stderr_to_stdout: true
+      )
+
+    item =
+      downloaded_item(source, %{
+        media_filepath: media_path,
+        video_height: nil,
+        video_codec: nil,
+        audio_codec: nil
+      })
+
+    url = item.original_url
+
+    expect(YtDlpRunnerMock, :run, fn ^url, :check_formats, _options, _template, _runner_opts ->
+      selected = %{"height" => 360, "vcodec" => "av01.0.01M.08", "acodec" => "mp4a.40.2"}
+      {:ok, Phoenix.json_library().encode!(Map.put(selected, "formats", [selected]))}
+    end)
+
+    assert :ok = perform_job(ResolutionUpgradeWorker, %{id: source.id})
+
+    reloaded = Repo.reload!(item)
+    assert reloaded.video_height == 360
+    assert reloaded.video_codec == "h264"
+    assert reloaded.audio_codec == "aac"
+    assert_enqueued(worker: MediaDownloadWorker, args: %{id: item.id, quality_upgrade?: true})
+  end
+
+  test "keeps a file above the profile target resolution even when a preferred codec is configured" do
+    profile = media_profile_fixture(preferred_resolution: :"1080p", video_codec_preference: "av1")
+    source = source_fixture(media_profile_id: profile.id, cookie_behaviour: :disabled)
+    item = downloaded_item(source, %{video_height: 2160, video_codec: "vp9", audio_codec: "opus"})
+
+    assert :ok = perform_job(ResolutionUpgradeWorker, %{id: source.id})
+    refute_enqueued(worker: MediaDownloadWorker, args: %{id: item.id})
+  end
+
   defp downloaded_item(source, attrs) do
     media_item_fixture(
       Map.merge(%{source_id: source.id, media_filepath: "/tmp/test/media/#{Ecto.UUID.generate()}.mp4"}, attrs)

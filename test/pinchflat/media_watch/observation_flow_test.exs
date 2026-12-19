@@ -556,6 +556,65 @@ defmodule Pinchflat.MediaWatch.ObservationFlowTest do
     assert Repo.get!(Event, event.id).delivery_state == "skipped"
   end
 
+  test "ensure_replacement_ready runs an immediate check and unblocks an unchanged watch", %{
+    watch: watch,
+    item: item
+  } do
+    {:ok, _} = Settings.update_setting(Settings.record(), %{youtube_api_key: nil, apprise_server: nil})
+    assert MediaWatch.replacement_blocked?(item.id)
+
+    expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes, _opts, _template, _addl ->
+      {:ok, Phoenix.json_library().encode!(%{"duration" => 120, "availability" => "public", "is_live" => false})}
+    end)
+
+    assert :ok = MediaWatch.ensure_replacement_ready(item.id)
+    refute MediaWatch.replacement_blocked?(item.id)
+    assert Repo.get!(Watch, watch.id).last_success_at
+  end
+
+  test "ensure_replacement_ready returns a clear block reason when the immediate check fails", %{
+    watch: watch,
+    item: item
+  } do
+    {:ok, _} = Settings.update_setting(Settings.record(), %{youtube_api_key: nil, apprise_server: nil})
+    assert MediaWatch.replacement_blocked?(item.id)
+
+    expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes, _opts, _template, _addl ->
+      {:error, "Sign in to confirm you're not a bot", 1}
+    end)
+
+    assert {:blocked, message} = MediaWatch.ensure_replacement_ready(item.id)
+    assert message =~ "could not verify this video on YouTube before replacement"
+    assert Repo.get!(Watch, watch.id).last_error_at
+    assert MediaWatch.replacement_blocked?(item.id)
+  end
+
+  test "ensure_replacement_ready does not re-check a watch that is already held", %{watch: watch, item: item} do
+    {:ok, _} =
+      watch
+      |> Ecto.Changeset.change(hold_reason: "duration_change")
+      |> Repo.update()
+
+    assert {:blocked, message} = MediaWatch.ensure_replacement_ready(item.id)
+    assert message =~ "on hold (duration_change)"
+  end
+
+  test "MediaDownloadWorker records a visible error when an immediate watch check fails", %{item: item} do
+    {:ok, _} = Settings.update_setting(Settings.record(), %{youtube_api_key: nil, apprise_server: nil})
+    stub(UserScriptRunnerMock, :run, fn _, _ -> {:ok, "", 0} end)
+
+    expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes, _opts, _template, _addl ->
+      {:error, "Sign in to confirm you're not a bot", 1}
+    end)
+
+    job = %Oban.Job{id: 1, args: %{"id" => item.id, "quality_upgrade?" => true}}
+    assert {:ok, :non_retry} = Pinchflat.Downloading.MediaDownloadWorker.perform(job)
+
+    reloaded = Repo.reload!(item)
+    assert reloaded.error_type == :transient
+    assert reloaded.last_error =~ "could not verify this video on YouTube before replacement"
+  end
+
   defp observation(observed_at, duration) do
     %Observation{
       backend: :test,
