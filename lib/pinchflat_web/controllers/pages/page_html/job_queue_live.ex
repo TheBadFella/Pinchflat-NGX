@@ -55,6 +55,7 @@ defmodule Pinchflat.Pages.JobQueueLive do
           state="scheduled"
           show_cancel={true}
         />
+        <.periodic_jobs_section :if={@periodic_jobs != []} jobs={@periodic_jobs} />
         <.job_section
           :if={@retryable_jobs != []}
           title="Retryable Jobs (will retry)"
@@ -69,10 +70,11 @@ defmodule Pinchflat.Pages.JobQueueLive do
           state="discarded"
           show_cancel={false}
         />
+        <.completed_jobs_section :if={@completed_jobs != []} jobs={@completed_jobs} />
         <div
           :if={
-            @executing_jobs == [] && @available_jobs == [] && @scheduled_jobs == [] && @retryable_jobs == [] &&
-              @failed_jobs == []
+            @executing_jobs == [] && @available_jobs == [] && @scheduled_jobs == [] &&
+              @retryable_jobs == [] && @failed_jobs == [] && @completed_jobs == []
           }
           class="py-8 text-center text-theme-on-surface-muted"
         >
@@ -223,6 +225,133 @@ defmodule Pinchflat.Pages.JobQueueLive do
     """
   end
 
+  attr :jobs, :list, required: true
+
+  defp periodic_jobs_section(assigns) do
+    ~H"""
+    <div class="theme-surface-raised p-4">
+      <h3 class="mb-3 text-lg font-semibold text-theme-on-surface">Periodic Jobs</h3>
+      <div class="space-y-3 md:hidden">
+        <article :for={entry <- @jobs} class="theme-surface-accent space-y-3 rounded-m3-lg p-4">
+          <div class="font-medium text-theme-on-surface">{worker_to_short_name(entry.worker)}</div>
+          <dl class="grid grid-cols-1 gap-2 text-sm">
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Schedule</dt>
+              <dd class="text-right font-mono text-xs text-theme-on-surface">
+                {entry.cron}
+                <span :if={entry.timezone} class="block font-sans text-theme-on-surface-muted">{entry.timezone}</span>
+              </dd>
+            </div>
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Next Run</dt>
+              <dd class="text-right text-theme-on-surface">{format_datetime(entry.next_run_at)}</dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+
+      <div class="hidden md:block">
+        <div class="max-w-full overflow-visible">
+          <div class="overflow-x-auto overflow-y-hidden">
+            <.table rows={@jobs} table_class="table-fixed text-sm">
+              <:col :let={entry} label="Worker">
+                {worker_to_short_name(entry.worker)}
+              </:col>
+              <:col :let={entry} label="Schedule">
+                <span class="font-mono text-xs">{entry.cron}</span>
+                <span :if={entry.timezone} class="ml-1 text-xs text-theme-on-surface-muted">({entry.timezone})</span>
+              </:col>
+              <:col :let={entry} label="Next Run">
+                {format_datetime(entry.next_run_at)}
+              </:col>
+            </.table>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :jobs, :list, required: true
+
+  defp completed_jobs_section(assigns) do
+    ~H"""
+    <div class="theme-surface-raised p-4">
+      <h3 class="mb-3 text-lg font-semibold text-theme-on-surface">Recently Completed Jobs</h3>
+      <div class="space-y-3 md:hidden">
+        <article :for={row <- @jobs} class="theme-surface-accent space-y-3 rounded-m3-lg p-4">
+          <div class="min-w-0">
+            <div class="font-medium text-theme-on-surface">{worker_to_short_name(row.job.worker)}</div>
+            <div class="mt-1 text-sm text-theme-on-surface-muted">{row_to_subject_label(row)}</div>
+            <div class="break-words text-sm text-theme-on-surface">{row_to_subject_name(row)}</div>
+            <div :if={job_outcome(row.job)} class="mt-1 text-xs text-theme-on-surface-muted">{job_outcome(row.job)}</div>
+          </div>
+
+          <dl class="grid grid-cols-1 gap-2 text-sm">
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Source</dt>
+              <dd class="max-w-[60%] text-right text-theme-on-surface">
+                <div>{row_to_source_label(row)}</div>
+                <div class="break-words text-xs text-theme-on-surface-muted">{row_to_source_name(row)}</div>
+              </dd>
+            </div>
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Attempt</dt>
+              <dd class="text-right text-theme-on-surface">{row.job.attempt}/{row.job.max_attempts}</dd>
+            </div>
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Completed</dt>
+              <dd class="text-right text-theme-on-surface">{format_datetime(row.job.completed_at)}</dd>
+            </div>
+            <div class="flex items-start justify-between gap-3">
+              <dt class="text-theme-on-surface-muted">Duration</dt>
+              <dd class="text-right text-theme-on-surface">
+                {format_duration(row.job.attempted_at, row.job.completed_at)}
+              </dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+
+      <div class="hidden md:block">
+        <div class="max-w-full overflow-visible">
+          <div class="overflow-x-auto overflow-y-hidden">
+            <.table rows={@jobs} table_class="table-fixed text-sm">
+              <:col :let={row} label="Worker">
+                {worker_to_short_name(row.job.worker)}
+              </:col>
+              <:col :let={row} label="Subject" class="w-64 align-top">
+                <div class="w-64 whitespace-normal break-words">
+                  <div class="font-medium">{row_to_subject_label(row)}</div>
+                  <div class="text-xs text-theme-on-surface-muted">{row_to_subject_name(row)}</div>
+                  <div :if={job_outcome(row.job)} class="mt-0.5 text-xs text-theme-on-surface-muted">
+                    {job_outcome(row.job)}
+                  </div>
+                </div>
+              </:col>
+              <:col :let={row} label="Source" class="w-64 align-top">
+                <div class="w-64 whitespace-normal break-words">
+                  <div class="font-medium">{row_to_source_label(row)}</div>
+                  <div class="text-xs text-theme-on-surface-muted">{row_to_source_name(row)}</div>
+                </div>
+              </:col>
+              <:col :let={row} label="Attempt">
+                {row.job.attempt}/{row.job.max_attempts}
+              </:col>
+              <:col :let={row} label="Completed">
+                {format_datetime(row.job.completed_at)}
+              </:col>
+              <:col :let={row} label="Duration">
+                {format_duration(row.job.attempted_at, row.job.completed_at)}
+              </:col>
+            </.table>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   attr :row, :map, required: true
   attr :modal_id, :string, required: true
 
@@ -310,8 +439,10 @@ defmodule Pinchflat.Pages.JobQueueLive do
       executing_jobs: fetch_jobs_by_state("executing", 10, socket.assigns.source_id),
       available_jobs: fetch_jobs_by_state("available", 10, socket.assigns.source_id),
       scheduled_jobs: fetch_jobs_by_state("scheduled", 10, socket.assigns.source_id),
+      periodic_jobs: fetch_periodic_jobs(socket.assigns.source_id),
       retryable_jobs: fetch_jobs_by_state("retryable", 10, socket.assigns.source_id),
-      failed_jobs: fetch_failed_jobs(10, socket.assigns.source_id)
+      failed_jobs: fetch_failed_jobs(10, socket.assigns.source_id),
+      completed_jobs: fetch_completed_jobs(20, socket.assigns.source_id)
     )
   end
 
@@ -361,6 +492,91 @@ defmodule Pinchflat.Pages.JobQueueLive do
     |> Repo.all()
   end
 
+  defp fetch_completed_jobs(limit, source_id) do
+    cutoff = DateTime.utc_now() |> DateTime.add(-24, :hour)
+
+    query =
+      from(j in Oban.Job,
+        left_join: t in Task,
+        on: t.job_id == j.id,
+        left_join: mi in assoc(t, :media_item),
+        left_join: mi_source in assoc(mi, :source),
+        left_join: source in assoc(t, :source),
+        where: j.state == "completed" and j.completed_at > ^cutoff,
+        order_by: [desc: j.completed_at],
+        limit: ^limit,
+        select: %{job: j, source: source, media_item: mi, media_item_source: mi_source}
+      )
+
+    query =
+      if is_nil(source_id) do
+        query
+      else
+        where(query, [_j, _t, _mi, mi_source, source], source.id == ^source_id or mi_source.id == ^source_id)
+      end
+
+    query
+    |> Repo.all()
+    |> Enum.map(fn %{job: job, source: source, media_item: mi, media_item_source: mi_source} ->
+      media_item = if mi, do: %{mi | source: mi_source}, else: nil
+      %{job: job, source: source, media_item: media_item}
+    end)
+  end
+
+  defp fetch_periodic_jobs(source_id) when not is_nil(source_id), do: []
+
+  defp fetch_periodic_jobs(nil) do
+    plugins = Application.get_env(:pinchflat, Oban, []) |> Keyword.get(:plugins, [])
+    now = DateTime.utc_now()
+
+    plugins
+    |> Enum.find_value([], fn
+      {Oban.Plugins.Cron, opts} when is_list(opts) -> Keyword.get(opts, :crontab, [])
+      _ -> false
+    end)
+    |> Enum.map(&build_periodic_job_entry(&1, now))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.sort_by(fn entry ->
+      if entry.next_run_at, do: DateTime.to_unix(entry.next_run_at), else: :infinity
+    end)
+  end
+
+  defp build_periodic_job_entry({cron_expr, worker}, now) do
+    build_periodic_job_entry({cron_expr, worker, []}, now)
+  end
+
+  defp build_periodic_job_entry({cron_expr, worker, opts}, now) when is_binary(cron_expr) and is_list(opts) do
+    timezone = Keyword.get(opts, :timezone)
+
+    next_run_at =
+      case Oban.Cron.Expression.parse(cron_expr) do
+        {:ok, expression} ->
+          reference_time = shift_reference_time(now, timezone)
+          Oban.Cron.Expression.next_at(expression, reference_time)
+
+        _ ->
+          nil
+      end
+
+    %{
+      worker: worker |> to_string() |> String.trim_leading("Elixir."),
+      cron: cron_expr,
+      timezone: if(timezone in [nil, "Etc/UTC", "UTC"], do: nil, else: timezone),
+      next_run_at: next_run_at
+    }
+  end
+
+  defp build_periodic_job_entry(_entry, _now), do: nil
+
+  defp shift_reference_time(now, timezone) when is_binary(timezone) and timezone not in ["Etc/UTC", "UTC"] do
+    case DateTime.shift_zone(now, timezone) do
+      {:ok, shifted} -> shifted
+      _ -> now
+    end
+  end
+
+  defp shift_reference_time(now, _timezone), do: now
+
   defp base_job_scope(nil) do
     from(t in Task,
       join: j in assoc(t, :job),
@@ -392,11 +608,11 @@ defmodule Pinchflat.Pages.JobQueueLive do
 
   defp row_to_subject_label(%{source: source}) when not is_nil(source), do: "Source ##{source.id}"
   defp row_to_subject_label(%{media_item: media_item}) when not is_nil(media_item), do: "Media ##{media_item.id}"
-  defp row_to_subject_label(_row), do: "Unknown"
+  defp row_to_subject_label(_row), do: "System"
 
   defp row_to_subject_name(%{source: source}) when not is_nil(source), do: source.custom_name
   defp row_to_subject_name(%{media_item: media_item}) when not is_nil(media_item), do: media_item.title
-  defp row_to_subject_name(_row), do: "Unknown"
+  defp row_to_subject_name(_row), do: "-"
 
   defp row_to_source(%{source: source}) when not is_nil(source), do: source
   defp row_to_source(%{media_item: %{source: source}}) when not is_nil(source), do: source
@@ -441,6 +657,23 @@ defmodule Pinchflat.Pages.JobQueueLive do
 
   defp maybe_take_errors(errors, :all), do: errors
   defp maybe_take_errors(errors, limit), do: Enum.take(errors, limit)
+
+  defp format_duration(nil, _completed_at), do: "-"
+  defp format_duration(_attempted_at, nil), do: "-"
+
+  defp format_duration(attempted_at, completed_at) do
+    diff_ms = DateTime.diff(completed_at, attempted_at, :millisecond)
+
+    cond do
+      diff_ms < 0 -> "-"
+      diff_ms < 1_000 -> "#{diff_ms}ms"
+      diff_ms < 60_000 -> "#{Float.round(diff_ms / 1_000, 1)}s"
+      true -> "#{div(diff_ms, 60_000)}m #{rem(div(diff_ms, 1_000), 60)}s"
+    end
+  end
+
+  defp job_outcome(%{meta: %{"outcome" => outcome}}) when is_binary(outcome) and outcome != "", do: outcome
+  defp job_outcome(_job), do: nil
 
   defp error_modal_id(row, context), do: "job-error-#{row.job.id}-#{context}"
 end
