@@ -309,6 +309,15 @@
 
           <section>
             <.input
+              field={f[:prefer_hdr]}
+              type="toggle"
+              label="Prefer HDR"
+              help="Prefers HDR streams at the selected resolution ahead of codec preferences. YouTube HDR typically uses VP9.2 or AV1."
+            />
+          </section>
+
+          <section>
+            <.input
               field={f[:media_container]}
               type="text"
               label="Media Container"

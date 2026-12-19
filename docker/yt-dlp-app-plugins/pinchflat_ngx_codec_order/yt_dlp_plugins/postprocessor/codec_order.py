@@ -32,10 +32,11 @@ PROBE_FORMAT = {
 
 
 class CodecOrderPP(PostProcessor):
-    def __init__(self, downloader=None, video="", audio=""):
+    def __init__(self, downloader=None, video="", audio="", hdr=""):
         super().__init__(downloader)
         self._raw_video = video or ""
         self._raw_audio = audio or ""
+        self._prefer_hdr = str(hdr or "").strip().lower() in ("1", "true", "yes")
         # Params are validated lazily in run() so yt-dlp can report a normal,
         # readable error instead of an unhandled constructor traceback.
         self._video = ()
@@ -111,7 +112,8 @@ class CodecOrderPP(PostProcessor):
         probe = sorter.calculate_preference(PROBE_FORMAT)
         if not isinstance(probe, tuple) or len(probe) != len(order):
             raise ExtractorError(CONTRACT_MESSAGE, expected=True)
-        return sorter, order.index("res") + 1
+        hdr_index = order.index("hdr") if self._prefer_hdr and "hdr" in order else None
+        return sorter, order.index("res") + 1, hdr_index
 
     def run(self, info):
         self._validate()
@@ -120,14 +122,21 @@ class CodecOrderPP(PostProcessor):
         formats = info.get("formats")
         if not isinstance(formats, list) or len(formats) < 2:
             return [], info
-        sorter, prefix = self._sorter(info)
+        sorter, prefix, hdr_index = self._sorter(info)
 
         def key(fmt):
             base = sorter.calculate_preference(fmt)
+            if hdr_index is not None and hdr_index >= prefix:
+                hdr_rank = (base[hdr_index],)
+                tail = base[prefix:hdr_index] + base[hdr_index + 1:]
+            else:
+                hdr_rank = ()
+                tail = base[prefix:]
             return (*base[:prefix],
+                    *hdr_rank,
                     self._rank("video", self._video, fmt.get("vcodec")),
                     self._rank("audio", self._audio, fmt.get("acodec")),
-                    *base[prefix:])
+                    *tail)
 
         info["formats"] = sorted(formats, key=key)
         return [], info

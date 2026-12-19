@@ -95,6 +95,11 @@ defmodule PinchflatWeb.Schemas do
           example: :include
         },
         audio_track: %Schema{type: :string, nullable: true, description: "Preferred audio track", example: nil},
+        prefer_hdr: %Schema{
+          type: :boolean,
+          description: "Prefer HDR video formats ahead of codec preferences at the selected resolution",
+          example: false
+        },
         preferred_resolution: %Schema{
           type: :string,
           enum: [:"4320p", :"2160p", :"1440p", :"1080p", :"720p", :"480p", :"360p", :audio],
@@ -1052,6 +1057,11 @@ defmodule PinchflatWeb.Schemas do
               default: :include
             },
             audio_track: %Schema{type: :string, description: "Preferred audio track"},
+            prefer_hdr: %Schema{
+              type: :boolean,
+              description: "Prefer HDR video formats ahead of codec preferences at the selected resolution",
+              default: false
+            },
             preferred_resolution: %Schema{
               type: :string,
               enum: [:"4320p", :"2160p", :"1440p", :"1080p", :"720p", :"480p", :"360p", :audio],
@@ -1158,6 +1168,10 @@ defmodule PinchflatWeb.Schemas do
               description: "Livestream handling behavior"
             },
             audio_track: %Schema{type: :string, description: "Preferred audio track"},
+            prefer_hdr: %Schema{
+              type: :boolean,
+              description: "Prefer HDR video formats ahead of codec preferences at the selected resolution"
+            },
             preferred_resolution: %Schema{
               type: :string,
               enum: [:"4320p", :"2160p", :"1440p", :"1080p", :"720p", :"480p", :"360p", :audio],
