@@ -55,7 +55,6 @@ defmodule Pinchflat.Pages.JobQueueLive do
           state="scheduled"
           show_cancel={true}
         />
-        <.periodic_jobs_section :if={@periodic_jobs != []} jobs={@periodic_jobs} />
         <.job_section
           :if={@retryable_jobs != []}
           title="Retryable Jobs (will retry)"
@@ -70,6 +69,7 @@ defmodule Pinchflat.Pages.JobQueueLive do
           state="discarded"
           show_cancel={false}
         />
+        <.periodic_jobs_section :if={@periodic_jobs != []} jobs={@periodic_jobs} />
         <.completed_jobs_section :if={@completed_jobs != []} jobs={@completed_jobs} />
         <div
           :if={
@@ -244,7 +244,7 @@ defmodule Pinchflat.Pages.JobQueueLive do
             </div>
             <div class="flex items-start justify-between gap-3">
               <dt class="text-theme-on-surface-muted">Next Run</dt>
-              <dd class="text-right text-theme-on-surface">{format_datetime(entry.next_run_at)}</dd>
+              <dd class="text-right text-theme-on-surface">{format_next_run(entry)}</dd>
             </div>
           </dl>
         </article>
@@ -262,7 +262,7 @@ defmodule Pinchflat.Pages.JobQueueLive do
                 <span :if={entry.timezone} class="ml-1 text-xs text-theme-on-surface-muted">({entry.timezone})</span>
               </:col>
               <:col :let={entry} label="Next Run">
-                {format_datetime(entry.next_run_at)}
+                {format_next_run(entry)}
               </:col>
             </.table>
           </div>
@@ -320,8 +320,8 @@ defmodule Pinchflat.Pages.JobQueueLive do
               <:col :let={row} label="Worker">
                 {worker_to_short_name(row.job.worker)}
               </:col>
-              <:col :let={row} label="Subject" class="w-64 align-top">
-                <div class="w-64 whitespace-normal break-words">
+              <:col :let={row} label="Subject" class="w-48 align-top">
+                <div class="w-48 whitespace-normal break-words">
                   <div class="font-medium">{row_to_subject_label(row)}</div>
                   <div class="text-xs text-theme-on-surface-muted">{row_to_subject_name(row)}</div>
                   <div :if={job_outcome(row.job)} class="mt-0.5 text-xs text-theme-on-surface-muted">
@@ -329,8 +329,8 @@ defmodule Pinchflat.Pages.JobQueueLive do
                   </div>
                 </div>
               </:col>
-              <:col :let={row} label="Source" class="w-64 align-top">
-                <div class="w-64 whitespace-normal break-words">
+              <:col :let={row} label="Source" class="w-48 align-top">
+                <div class="w-48 whitespace-normal break-words">
                   <div class="font-medium">{row_to_source_label(row)}</div>
                   <div class="text-xs text-theme-on-surface-muted">{row_to_source_name(row)}</div>
                 </div>
@@ -537,7 +537,10 @@ defmodule Pinchflat.Pages.JobQueueLive do
     |> Enum.map(&build_periodic_job_entry(&1, now))
     |> Enum.reject(&is_nil/1)
     |> Enum.sort_by(fn entry ->
-      if entry.next_run_at, do: DateTime.to_unix(entry.next_run_at), else: :infinity
+      case entry.next_run_at do
+        %DateTime{} = dt -> {0, DateTime.to_unix(dt)}
+        _ -> {1, 0}
+      end
     end)
   end
 
@@ -552,7 +555,11 @@ defmodule Pinchflat.Pages.JobQueueLive do
       case Oban.Cron.Expression.parse(cron_expr) do
         {:ok, expression} ->
           reference_time = shift_reference_time(now, timezone)
-          Oban.Cron.Expression.next_at(expression, reference_time)
+
+          case Oban.Cron.Expression.next_at(expression, reference_time) do
+            %DateTime{} = dt -> dt
+            _ -> nil
+          end
 
         _ ->
           nil
@@ -599,11 +606,21 @@ defmodule Pinchflat.Pages.JobQueueLive do
   end
 
   defp worker_to_short_name(worker) do
-    worker
-    |> String.split(".")
-    |> Enum.at(-1)
-    |> String.replace("Worker", "")
-    |> String.replace(~r/([a-z])([A-Z])/, "\\1 \\2")
+    parts = worker |> to_string() |> String.split(".")
+    last = Enum.at(parts, -1)
+    short = last |> String.replace("Worker", "") |> String.replace(~r/([a-z])([A-Z])/, "\\1 \\2") |> String.trim()
+
+    cond do
+      short == "" and length(parts) >= 2 ->
+        parts |> Enum.at(-2) |> String.replace(~r/([a-z])([A-Z])/, "\\1 \\2")
+
+      last == "DispatcherWorker" and length(parts) >= 2 ->
+        parent = parts |> Enum.at(-2) |> String.replace(~r/([a-z])([A-Z])/, "\\1 \\2")
+        "#{parent} #{short}"
+
+      true ->
+        short
+    end
   end
 
   defp row_to_subject_label(%{source: source}) when not is_nil(source), do: "Source ##{source.id}"
@@ -631,6 +648,10 @@ defmodule Pinchflat.Pages.JobQueueLive do
       source -> source.custom_name
     end
   end
+
+  defp format_next_run(%{cron: "@reboot", next_run_at: nil}), do: "On startup"
+  defp format_next_run(%{next_run_at: %DateTime{} = dt}), do: format_datetime(dt)
+  defp format_next_run(_entry), do: "Unknown"
 
   defp format_datetime(nil), do: ""
 

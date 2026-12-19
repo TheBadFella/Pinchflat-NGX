@@ -71,7 +71,12 @@ defmodule PinchflatWeb.Pages.JobQueueLiveTest do
 
       updated_oban =
         Keyword.put(original_oban, :plugins, [
-          {Oban.Plugins.Cron, crontab: [{"*/15 * * * *", Pinchflat.SponsorBlock.RefreshDispatcherWorker}]}
+          {Oban.Plugins.Cron,
+           crontab: [
+             {"*/15 * * * *", Pinchflat.SponsorBlock.RefreshDispatcherWorker},
+             {"@reboot", Pinchflat.Discovery.Worker},
+             {"*/10 * * * *", Pinchflat.MediaWatch.DispatcherWorker}
+           ]}
         ])
 
       Application.put_env(:pinchflat, Oban, updated_oban)
@@ -82,6 +87,10 @@ defmodule PinchflatWeb.Pages.JobQueueLiveTest do
       assert html =~ "Periodic Jobs"
       assert html =~ "Refresh Dispatcher"
       assert html =~ "*/15 * * * *"
+      assert html =~ "Discovery"
+      assert html =~ "@reboot"
+      assert html =~ "On startup"
+      assert html =~ "Media Watch Dispatcher"
 
       {:ok, _view, source_html} = live_isolated(conn, JobQueueLive, session: %{"source_id" => 123})
       refute source_html =~ "Periodic Jobs"
