@@ -110,13 +110,27 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
 
             case should_download_media(media_item, should_force, is_quality_upgrade) do
               :ok ->
-                download_media_and_schedule_jobs(
-                  media_item,
-                  is_quality_upgrade,
-                  should_force,
-                  should_reset_last_error,
-                  job
-                )
+                case MediaWatch.ensure_replacement_ready(media_item.id) do
+                  :ok ->
+                    download_media_and_schedule_jobs(
+                      media_item,
+                      is_quality_upgrade,
+                      should_force,
+                      should_reset_last_error,
+                      job
+                    )
+
+                  {:blocked, message} ->
+                    {:ok, _} =
+                      Media.update_media_item(Repo.reload!(media_item), %{
+                        last_error: message,
+                        error_type: :transient
+                      })
+
+                    maybe_update_progress(job_id, %{progress_status: message})
+                    Logger.warning("watched replacement blocked for media item ##{media_item.id}: #{message}")
+                    {:ok, :non_retry}
+                end
 
               {:skip, reason} ->
                 Logger.info(
@@ -173,7 +187,6 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   # Forced downloads retain their explicit override of automatic download restrictions.
   defp should_download_media(media_item, should_force, true = _is_quality_upgrade) do
     cond do
-      MediaWatch.replacement_blocked?(media_item.id) -> {:skip, :watch_guard}
       should_force -> :ok
       !media_item.source.download_media -> {:skip, :source_downloads_disabled}
       media_item.prevent_download -> {:skip, :item_prevented}
@@ -188,7 +201,6 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     is_pending = Media.pending_download?(media_item)
 
     cond do
-      MediaWatch.replacement_blocked?(media_item.id) -> {:skip, :watch_guard}
       should_force -> :ok
       !source.download_media -> {:skip, :source_downloads_disabled}
       media_item.prevent_download -> {:skip, :item_prevented}

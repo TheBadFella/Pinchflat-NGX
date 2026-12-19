@@ -31,21 +31,31 @@ defmodule Pinchflat.Downloading.MediaWatchReplacementTest do
     %{item: Repo.reload(item)}
   end
 
-  test "a quality upgrade of a watched item is skipped before any download", %{item: item} do
-    assert :ok =
+  test "a quality upgrade of a watched item checks first and refuses when unverified", %{item: item} do
+    expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes, _opts, _template, _addl ->
+      {:error, "Sign in to confirm you're not a bot", 1}
+    end)
+
+    assert {:ok, :non_retry} =
              MediaDownloadWorker.perform(%Oban.Job{
                args: %{"id" => item.id, "quality_upgrade?" => true}
              })
 
+    assert Repo.reload!(item).last_error =~ "could not verify this video on YouTube before replacement"
     assert File.read!(item.media_filepath) == "first artifact"
   end
 
-  test "force retry cannot bypass the watched-replacement gate", %{item: item} do
-    assert :ok =
+  test "force retry cannot bypass the watched-replacement gate when verification fails", %{item: item} do
+    expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes, _opts, _template, _addl ->
+      {:error, "Sign in to confirm you're not a bot", 1}
+    end)
+
+    assert {:ok, :non_retry} =
              MediaDownloadWorker.perform(%Oban.Job{
                args: %{"id" => item.id, "force" => true, "reset_last_error" => true}
              })
 
+    assert Repo.reload!(item).last_error =~ "could not verify this video on YouTube before replacement"
     assert File.read!(item.media_filepath) == "first artifact"
   end
 

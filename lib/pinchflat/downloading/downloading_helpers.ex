@@ -277,8 +277,9 @@ defmodule Pinchflat.Downloading.DownloadingHelpers do
   and you've changed the source to download them, you can use this to download all the thumbnails for
   existing media items.
 
-  NOTE: does not delete existing files whatsoever. Does not overwrite the existing media file if it exists
-  at the location it expects. Will cause a full redownload of everything if the output template has changed
+  NOTE: enqueues each downloaded item with `force: true`, which passes `:force_overwrites` to yt-dlp and
+  replaces the existing media file. For Media Watch items, a fresh remote check runs first; if the item is
+  held or cannot be verified, the job records the reason instead of silently skipping.
 
   NOTE: unrelated to the MediaQualityUpgradeWorker, which is for redownloading media items for quality upgrades
   or improved sponsorblock segments
