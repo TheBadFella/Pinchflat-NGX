@@ -1,0 +1,108 @@
+<div class="mb-6 flex flex-row items-center justify-between gap-3">
+  <div class="flex items-center gap-3">
+    <h2 class="text-title-md2 ml-4 font-bold text-theme-on-surface">
+      Duplicate library videos
+    </h2>
+  </div>
+  <.button href={~p"/reconciliation"} variant="outline" size="compact">
+    Back to reconciliation
+  </.button>
+</div>
+
+<div class="theme-surface-raised mb-6 px-5 py-5 sm:px-7.5">
+  <p class="mb-4 text-sm text-theme-on-surface-muted">
+    This read-only preview lists YouTube video IDs recorded under more than one source. No files or database
+    records are changed here. Consolidation policies for differing quality or retention rules are pending design.
+  </p>
+
+  <div :if={@groups == []} class="theme-status-card theme-status-card-info text-sm">
+    No duplicate YouTube video IDs found across sources.
+  </div>
+
+  <div :if={@groups != []} class="space-y-6">
+    <section
+      :for={group <- @groups}
+      id={"duplicate-group-#{group.video_id}"}
+      class="rounded-lg border border-theme-outline/40 p-4"
+    >
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="font-mono text-sm font-semibold text-theme-on-surface">{group.video_id}</h3>
+          <span class="rounded bg-theme-surface-accent px-2 py-0.5 text-xs text-theme-on-surface-muted">
+            {length(group.records)} sources
+          </span>
+          <span
+            :if={group.distinct_media_paths > 1}
+            class="rounded border border-theme-warning/30 bg-theme-warning/20 px-2 py-0.5 text-xs font-medium text-theme-warning"
+          >
+            {group.distinct_media_paths} distinct paths
+          </span>
+          <span
+            :if={group.download_format_differs}
+            class="rounded border border-theme-warning/30 bg-theme-warning/20 px-2 py-0.5 text-xs font-medium text-theme-warning"
+          >
+            Quality profile differs
+          </span>
+          <span
+            :if={group.retention_differs}
+            class="rounded border border-theme-warning/30 bg-theme-warning/20 px-2 py-0.5 text-xs font-medium text-theme-warning"
+          >
+            Retention differs
+          </span>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full border-collapse text-left text-sm">
+          <thead class="border-b border-theme-outline/40 text-xs text-theme-on-surface-muted">
+            <tr>
+              <th scope="col" class="px-2 py-2">Source</th>
+              <th scope="col" class="px-2 py-2">Type</th>
+              <th scope="col" class="px-2 py-2">Format</th>
+              <th scope="col" class="px-2 py-2">Watch</th>
+              <th scope="col" class="px-2 py-2">Playlists</th>
+              <th scope="col" class="px-2 py-2">File path</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-theme-outline/20">
+            <tr :for={record <- group.records}>
+              <td class="px-2 py-2 font-medium text-theme-on-surface">
+                <.link
+                  href={~p"/sources/#{record.source.id}/media/#{record.uuid}"}
+                  class="text-theme-primary underline"
+                >
+                  {record.source.custom_name}
+                </.link>
+              </td>
+              <td class="px-2 py-2 capitalize text-theme-on-surface-muted">{record.source.collection_type}</td>
+              <td class="px-2 py-2 text-theme-on-surface">
+                <%= if record.recorded_format.video_height do %>
+                  {record.recorded_format.video_height}p {record.recorded_format.video_codec || ""}
+                <% else %>
+                  Unknown
+                <% end %>
+              </td>
+              <td class="px-2 py-2 text-theme-on-surface-muted">
+                {if record.watch_records != [], do: "Protected", else: "None"}
+              </td>
+              <td class="px-2 py-2 text-theme-on-surface-muted">{length(record.memberships)}</td>
+              <td class="max-w-xs truncate px-2 py-2 font-mono text-xs text-theme-on-surface-muted">
+                {record.files.media_filepath || "Not downloaded"}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div :if={@next_after_video_id} class="flex justify-end">
+      <.button
+        href={~p"/reconciliation/duplicates?after=#{@next_after_video_id}"}
+        variant="outline"
+        size="compact"
+      >
+        Next page
+      </.button>
+    </div>
+  </div>
+</div>
