@@ -74,6 +74,66 @@ defmodule PinchflatWeb.MediaItems.OriginalController do
     end
   end
 
+  def confirm_promote(conn, params) do
+    {item, watch} = scoped_watch!(params)
+
+    case MediaWatch.promote_current_version_confirmation(watch) do
+      {:ok, token} ->
+        conn
+        |> put_resp_header("cache-control", "private, no-store")
+        |> render(:confirm_promote, media_item: item, token: token)
+
+      {:error, _reason} ->
+        restore_redirect(conn, item, :error, "Unable to promote the current version right now.")
+    end
+  end
+
+  def promote(conn, params) do
+    {item, _watch} = scoped_watch!(params)
+
+    case MediaWatch.promote_current_version(item, params["confirmation"]) do
+      {:ok, _watch} ->
+        restore_redirect(
+          conn,
+          item,
+          :info,
+          "Current version promoted to saved original. Watch protection remains active."
+        )
+
+      {:error, :lease_busy} ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "Another watch operation is running for this video. Try again shortly."
+        )
+
+      {:error, reason} when reason in [:missing_file, :enoent] ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "One or more active files could not be read on disk."
+        )
+
+      {:error, {:enoent, _role}} ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "One or more active files could not be read on disk."
+        )
+
+      {:error, _reason} ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "The confirmation has expired or the watch status has changed. Review the details and try again."
+        )
+    end
+  end
+
   def restore(conn, params) do
     {item, _watch} = scoped_watch!(params)
 

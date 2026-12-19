@@ -10,14 +10,116 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
   `{:error, :file_unavailable}` if either file cannot be read safely.
   """
   def compare(item, watch) do
+    case compare_with_status(item, watch) do
+      {:ok, %{rows: rows}} -> {:ok, rows}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Returns comparison rows plus a classification of how the active file relates
+  to the saved original: `:identical_bytes`, `:equivalent_streams`, or `:different`.
+  """
+  def compare_with_status(item, watch) do
     with {:ok, active} <- probe(item.media_filepath),
          {:ok, original_path} <- OriginalArchive.file(watch, "media", verify_hash: false),
          {:ok, original} <- probe(original_path) do
-      {:ok, rows(active, original)}
+      {:ok,
+       %{
+         rows: rows(active, original),
+         status: classify(item.media_filepath, original_path, active, original)
+       }}
     else
       _ -> {:error, :file_unavailable}
     end
   end
+
+  @doc """
+  Classifies two probed media files as `:identical_bytes`, `:equivalent_streams`,
+  or `:different`.
+  """
+  def classify(active_path, original_path, active, original) do
+    cond do
+      identical_bytes?(active_path, original_path) ->
+        :identical_bytes
+
+      equivalent_streams?(active, original) ->
+        :equivalent_streams
+
+      true ->
+        :different
+    end
+  end
+
+  defp identical_bytes?(path_a, path_b) when is_binary(path_a) and is_binary(path_b) do
+    with {:ok, %{size: size_a}} <- File.stat(path_a),
+         {:ok, %{size: size_b}} <- File.stat(path_b),
+         true <- size_a == size_b,
+         {:ok, digest_a} <- sha256_file(path_a),
+         {:ok, digest_b} <- sha256_file(path_b) do
+      digest_a == digest_b
+    else
+      _ -> false
+    end
+  end
+
+  defp identical_bytes?(_, _), do: false
+
+  defp sha256_file(path) do
+    digest =
+      path
+      |> File.stream!(65_536, [])
+      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+      |> :crypto.hash_final()
+      |> Base.encode16(case: :lower)
+
+    {:ok, digest}
+  rescue
+    _ -> {:error, :read_failed}
+  end
+
+  defp equivalent_streams?(active, original) do
+    exact_fields = [
+      resolution(active) == resolution(original) and not is_nil(resolution(active)),
+      frame_rate(active.video["avg_frame_rate"]) == frame_rate(original.video["avg_frame_rate"]),
+      active.video["codec_name"] == original.video["codec_name"] and not is_nil(active.video["codec_name"]),
+      dynamic_range(active.video["color_transfer"]) == dynamic_range(original.video["color_transfer"]),
+      active.audio["codec_name"] == original.audio["codec_name"],
+      active.audio["channels"] == original.audio["channels"]
+    ]
+
+    Enum.all?(exact_fields) and
+      within_duration_tolerance?(active.format["duration"], original.format["duration"]) and
+      within_bitrate_tolerance?(active.video["bit_rate"], original.video["bit_rate"])
+  end
+
+  defp within_duration_tolerance?(nil, nil), do: true
+
+  defp within_duration_tolerance?(a, b) when is_binary(a) and is_binary(b) do
+    with {da, ""} <- Float.parse(a),
+         {db, ""} <- Float.parse(b) do
+      abs(da - db) <= 1.0
+    else
+      _ -> false
+    end
+  end
+
+  defp within_duration_tolerance?(_, _), do: false
+
+  defp within_bitrate_tolerance?(nil, nil), do: true
+
+  defp within_bitrate_tolerance?(a, b) when is_binary(a) and is_binary(b) do
+    with {ba, ""} <- Float.parse(a),
+         {bb, ""} <- Float.parse(b),
+         max_rate <- max(ba, bb),
+         true <- max_rate > 0 do
+      abs(ba - bb) / max_rate <= 0.05
+    else
+      _ -> false
+    end
+  end
+
+  defp within_bitrate_tolerance?(_, _), do: false
 
   @doc """
   Reads format and primary video/audio stream metadata from a local media file using `ffprobe`.

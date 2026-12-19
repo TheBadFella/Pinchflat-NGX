@@ -92,6 +92,60 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   end
 
   @doc """
+  Atomically replaces an existing published archive with the current active media item
+  files while verifying the new copy before removing the previous archive directory.
+
+  Returns {:ok, %{manifest: map(), manifest_path: binary(), archive_directory: binary()}}
+          | {:error, term()}.
+  """
+  def replace_published(%{id: watch_id} = watcher, %MediaItem{} = media_item, opts \\ [])
+      when is_integer(watch_id) and watch_id > 0 do
+    final_directory = archive_directory(watch_id, opts)
+    temporary_directory = Path.join(root(opts), "#{@temporary_prefix}#{watch_id}-promote-#{Ecto.UUID.generate()}")
+    backup_directory = Path.join(root(opts), "#{@temporary_prefix}#{watch_id}-prev-#{Ecto.UUID.generate()}")
+
+    with {:ok, entries, absent_roles} <- collect_entries(media_item, opts),
+         :ok <- ensure_root(opts),
+         :ok <- File.mkdir(temporary_directory),
+         {:ok, copied} <- copy_entries(entries, temporary_directory),
+         :ok <- verify_copied(copied, temporary_directory),
+         manifest = build_manifest(watcher, media_item, copied, absent_roles),
+         :ok <- write_manifest(Path.join(temporary_directory, @manifest_name), manifest),
+         :ok <- fsync_directory(temporary_directory),
+         :ok <- swap_directory(final_directory, temporary_directory, backup_directory),
+         :ok <- fsync_directory(root(opts)) do
+      _ = File.rm_rf(backup_directory)
+
+      {:ok,
+       %{
+         manifest: manifest,
+         manifest_path: relative_manifest_path(watch_id),
+         archive_directory: final_directory,
+         entries: copied
+       }}
+    else
+      {:error, reason} ->
+        _ = File.rm_rf(temporary_directory)
+        {:error, reason}
+    end
+  end
+
+  defp swap_directory(final_directory, temporary_directory, backup_directory) do
+    had_existing? = match?({:ok, _}, File.lstat(final_directory))
+
+    with :ok <- if(had_existing?, do: File.rename(final_directory, backup_directory), else: :ok) do
+      case File.rename(temporary_directory, final_directory) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          if had_existing?, do: _ = File.rename(backup_directory, final_directory)
+          {:error, reason}
+      end
+    end
+  end
+
+  @doc """
   Describes a published archive after verifying its files and first-original approval.
 
   Returns {:ok, %{bytes: non_neg_integer(), files: non_neg_integer(), entries: list(), manifest_path: binary()}}
