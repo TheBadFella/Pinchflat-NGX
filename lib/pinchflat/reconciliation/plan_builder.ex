@@ -280,7 +280,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
       subtitle_rows(plan, media_item, profile, new_rootname)
   end
 
-  defp thumbnail_rows(plan, media_item, %{download_thumbnail: true}, new_rootname) do
+  defp thumbnail_rows(plan, media_item, %{download_thumbnail: true} = profile, new_rootname) do
     current = media_item.thumbnail_filepath
 
     cond do
@@ -288,7 +288,8 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
         move_or_skip_rows(plan, media_item, "thumbnail", current, new_rootname <> Path.extname(current))
 
       network_mode?(plan) ->
-        [item_row(plan, media_item, :backfill, "thumbnail", to_path: new_rootname <> ".jpg", detail: "Fetch thumbnail")]
+        ext = Pinchflat.Profiles.MediaProfile.thumbnail_extension(profile) || ".%(ext)s"
+        [item_row(plan, media_item, :backfill, "thumbnail", to_path: new_rootname <> ext, detail: "Fetch thumbnail")]
 
       true ->
         [item_row(plan, media_item, :skip, "thumbnail", detail: "Backfill requires Online or Full sync mode")]

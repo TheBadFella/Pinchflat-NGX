@@ -61,6 +61,12 @@ defmodule PinchflatWeb.Schemas do
         sub_langs: %Schema{type: :string, description: "Subtitle languages", example: "en"},
         download_thumbnail: %Schema{type: :boolean, description: "Download thumbnail", example: true},
         embed_thumbnail: %Schema{type: :boolean, description: "Embed thumbnail into media file", example: true},
+        thumbnail_format: %Schema{
+          type: :string,
+          enum: [:jpg, :webp, :native],
+          description: "Output format for downloaded and embedded thumbnails",
+          example: :jpg
+        },
         download_source_images: %Schema{type: :boolean, description: "Download source images", example: false},
         download_metadata: %Schema{type: :boolean, description: "Download metadata", example: true},
         embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", example: true},
@@ -1019,6 +1025,12 @@ defmodule PinchflatWeb.Schemas do
             sub_langs: %Schema{type: :string, description: "Subtitle languages", default: "en"},
             download_thumbnail: %Schema{type: :boolean, description: "Download thumbnail", default: true},
             embed_thumbnail: %Schema{type: :boolean, description: "Embed thumbnail into media file", default: true},
+            thumbnail_format: %Schema{
+              type: :string,
+              enum: [:jpg, :webp, :native],
+              description: "Output format for downloaded and embedded thumbnails",
+              default: :jpg
+            },
             download_source_images: %Schema{type: :boolean, description: "Download source images", default: false},
             download_metadata: %Schema{type: :boolean, description: "Download metadata", default: true},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file", default: true},
@@ -1129,6 +1141,11 @@ defmodule PinchflatWeb.Schemas do
             sub_langs: %Schema{type: :string, description: "Subtitle languages"},
             download_thumbnail: %Schema{type: :boolean, description: "Download thumbnail"},
             embed_thumbnail: %Schema{type: :boolean, description: "Embed thumbnail into media file"},
+            thumbnail_format: %Schema{
+              type: :string,
+              enum: [:jpg, :webp, :native],
+              description: "Output format for downloaded and embedded thumbnails"
+            },
             download_source_images: %Schema{type: :boolean, description: "Download source images"},
             download_metadata: %Schema{type: :boolean, description: "Download metadata"},
             embed_metadata: %Schema{type: :boolean, description: "Embed metadata into media file"},

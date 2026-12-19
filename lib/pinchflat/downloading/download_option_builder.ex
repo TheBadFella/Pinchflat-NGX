@@ -179,16 +179,17 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
   defp thumbnail_options(media_item_with_preloads, override_opts) do
     media_profile = media_item_with_preloads.source.media_profile
     mapped_struct = Map.from_struct(media_profile)
+    convert_opts = Pinchflat.Profiles.MediaProfile.thumbnail_convert_opts(media_profile)
 
     with {:ok, thumbnail_save_location} <- determine_thumbnail_location(media_item_with_preloads, override_opts) do
       options =
         Enum.reduce(mapped_struct, [], fn attr, acc ->
           case attr do
             {:download_thumbnail, true} ->
-              acc ++ [:write_thumbnail, convert_thumbnail: "jpg", output: "thumbnail:#{thumbnail_save_location}"]
+              acc ++ [:write_thumbnail] ++ convert_opts ++ [output: "thumbnail:#{thumbnail_save_location}"]
 
             {:embed_thumbnail, true} ->
-              acc ++ [:embed_thumbnail, convert_thumbnail: "jpg"]
+              acc ++ [:embed_thumbnail] ++ convert_opts
 
             _ ->
               acc

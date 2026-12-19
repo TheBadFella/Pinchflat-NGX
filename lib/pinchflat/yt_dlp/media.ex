@@ -88,7 +88,15 @@ defmodule Pinchflat.YtDlp.Media do
   Returns {:ok, ""} | {:error, any, ...}.
   """
   def download_thumbnail(url, command_opts \\ [], addl_opts \\ []) do
-    all_command_opts = [:no_simulate, :skip_download, :write_thumbnail, convert_thumbnail: "jpg"] ++ command_opts
+    {convert_format, addl_opts} = Keyword.pop(addl_opts, :convert_thumbnail, "jpg")
+
+    convert_opts =
+      case convert_format do
+        val when val in [nil, false, :native, "native"] -> []
+        format -> [convert_thumbnail: to_string(format)]
+      end
+
+    all_command_opts = [:no_simulate, :skip_download, :write_thumbnail] ++ convert_opts ++ command_opts
 
     # NOTE: it doesn't seem like this command actually returns anything in `after_move` since
     # we aren't downloading the main media file
