@@ -1113,7 +1113,11 @@ defmodule Pinchflat.MediaWatch do
   end
 
   defp generated_postprocessing_file?(%{role: "internal-thumbnail", source: path}, updated, _json) do
-    Path.expand(path) == Path.join(MetadataFileHelpers.metadata_directory_for(updated), "thumbnail.jpg")
+    metadata_dir = MetadataFileHelpers.metadata_directory_for(updated)
+    expanded = Path.expand(path)
+
+    Path.dirname(expanded) == metadata_dir and
+      Path.basename(expanded) in ["thumbnail.jpg", "thumbnail.jpeg", "thumbnail.png", "thumbnail.webp"]
   end
 
   defp generated_postprocessing_file?(%{role: "nfo", source: path}, updated, _json) do
