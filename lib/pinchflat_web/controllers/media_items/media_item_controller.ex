@@ -49,7 +49,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
   defp archive_files(_watch, _summary), do: []
 
   defp version_comparison(%{"compare" => "1"}, item, %{archive_state: "published", released_at: nil} = watch) do
-    VersionComparison.compare(item, watch)
+    VersionComparison.compare_with_status(item, watch)
   end
 
   defp version_comparison(_params, _item, _watch), do: nil

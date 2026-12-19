@@ -132,6 +132,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemHTML do
   def watch_event_label("restored"), do: "Visibility restored to public"
   def watch_event_label("visibility"), do: "Visibility changed"
   def watch_event_label("unavailable"), do: "Video unavailable or private"
+  def watch_event_label("original_promoted"), do: "Current version promoted to saved original"
   def watch_event_label(kind), do: "Event: #{kind}"
 
   @doc """
@@ -139,6 +140,7 @@ defmodule PinchflatWeb.MediaItems.MediaItemHTML do
   """
   def watch_event_summary(%{kind: "duration"} = event), do: "#{event.old_value}s → #{event.new_value}s"
   def watch_event_summary(%{kind: "restored"} = event), do: "#{event.old_value} → #{event.new_value}"
+  def watch_event_summary(%{kind: "original_promoted"}), do: "Saved original replaced with verified current copy"
 
   def watch_event_summary(%{old_value: old_val, new_value: new_val}) when not is_nil(old_val) and not is_nil(new_val),
     do: "#{old_val} → #{new_val}"

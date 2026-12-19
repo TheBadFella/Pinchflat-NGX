@@ -1,0 +1,22 @@
+<div class="theme-surface-raised mx-auto max-w-2xl space-y-6 p-6">
+  <h2 class="text-title-md2 font-bold text-theme-on-surface">Promote current version to saved original?</h2>
+  <p class="break-words text-theme-on-surface">{@media_item.title}</p>
+  <div class="theme-status-card theme-status-card-warning space-y-3 text-sm">
+    <p>
+      This replaces the saved original with the current video and its associated files, after verifying the new copy.
+    </p>
+    <p>
+      Your Media Watch protection window stays active. The previous saved original is removed once the replacement is verified.
+    </p>
+  </div>
+  <.form
+    for={%{}}
+    action={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/promote"}
+    method="post"
+    class="flex flex-wrap gap-3"
+  >
+    <input type="hidden" name="confirmation" value={@token} />
+    <.button type="submit" variant="primary">Promote current version</.button>
+    <.button href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}"} variant="outline">Cancel</.button>
+  </.form>
+</div>
