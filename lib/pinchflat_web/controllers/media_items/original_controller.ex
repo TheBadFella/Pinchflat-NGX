@@ -100,6 +100,30 @@ defmodule PinchflatWeb.MediaItems.OriginalController do
           "Current version promoted to saved original. Watch protection remains active."
         )
 
+      {:error, :lease_busy} ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "Another watch operation is running for this video. Try again shortly."
+        )
+
+      {:error, reason} when reason in [:missing_file, :enoent] ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "One or more active files could not be read on disk."
+        )
+
+      {:error, {:enoent, _role}} ->
+        restore_redirect(
+          conn,
+          item,
+          :error,
+          "One or more active files could not be read on disk."
+        )
+
       {:error, _reason} ->
         restore_redirect(
           conn,

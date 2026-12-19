@@ -120,7 +120,8 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
        %{
          manifest: manifest,
          manifest_path: relative_manifest_path(watch_id),
-         archive_directory: final_directory
+         archive_directory: final_directory,
+         entries: copied
        }}
     else
       {:error, reason} ->

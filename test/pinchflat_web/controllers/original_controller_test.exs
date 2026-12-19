@@ -469,4 +469,37 @@ defmodule PinchflatWeb.OriginalControllerTest do
     assert Repo.reload!(item).media_filepath == item.media_filepath
     assert Repo.reload!(item).culled_at == nil
   end
+
+  test "promoting current version with sidecars preserves sidecar paths and allows restore", %{
+    item: item,
+    watch: watch
+  } do
+    File.write!(item.media_filepath, "updated artifact")
+    {:ok, token} = MediaWatch.promote_current_version_confirmation(watch)
+    assert {:ok, updated_watch} = MediaWatch.promote_current_version(Repo.preload(item, :metadata), token)
+    assert Repo.reload!(updated_watch).lease_owner == nil
+
+    approved_entries =
+      updated_watch.approved_active_files
+      |> Map.delete("first")
+      |> Map.values()
+
+    assert length(approved_entries) > 1
+    media_entry = Enum.find(approved_entries, &(&1["role"] == "media"))
+    sidecar_entries = Enum.reject(approved_entries, &(&1["role"] == "media"))
+    assert media_entry["path"] == Path.expand(item.media_filepath)
+    assert Enum.all?(sidecar_entries, &(&1["path"] != Path.expand(item.media_filepath)))
+
+    {:ok, restore_token} = MediaWatch.original_restore_confirmation(updated_watch)
+    assert {:ok, _restored} = MediaWatch.restore_original(item, restore_token)
+  end
+
+  test "promoting without confirmation redirects with an error flash instead of crashing", %{
+    conn: conn,
+    item: item
+  } do
+    conn = post(conn, ~p"/sources/#{item.source_id}/media/#{item}/original/promote", %{})
+    assert redirected_to(conn) == ~p"/sources/#{item.source_id}/media/#{item}"
+    assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "confirmation has expired"
+  end
 end

@@ -1444,7 +1444,9 @@ defmodule Pinchflat.MediaWatch do
   The watch window (`started_at` and `ends_at`) is preserved, and the old archived copy
   is removed only after the new copy is verified and swapped into place.
   """
-  def promote_current_version(%MediaItem{} = item, token, opts \\ []) when is_binary(token) do
+  def promote_current_version(item, token, opts \\ [])
+
+  def promote_current_version(%MediaItem{} = item, token, opts) when is_binary(token) do
     with {:ok, {id, uuid, generation, digest}} <-
            Phoenix.Token.verify(PinchflatWeb.Endpoint, "promote-media-watch-current", token, max_age: 3600),
          %Watch{
@@ -1456,52 +1458,69 @@ defmodule Pinchflat.MediaWatch do
          } =
            watch <- get_watch_for_media_item(item.id),
          {:ok, ^digest} <- OriginalArchive.manifest_digest(watch),
-         {:ok, %{manifest: manifest, manifest_path: manifest_path}} <-
-           OriginalArchive.replace_published(watch, item, opts) do
-      approved_files =
-        manifest["files"]
-        |> Enum.with_index()
-        |> Map.new(fn {entry, index} ->
-          {Integer.to_string(index),
-           %{
-             "role" => entry["role"],
-             "path" => Path.expand(entry["source_path"] || item.media_filepath),
-             "sha256" => entry["sha256"],
-             "size" => entry["size"]
-           }}
-        end)
+         {:ok, lease} <- claim_lease(item.id, "promote_current_version") do
+      result =
+        try do
+          leased_watch = Repo.get!(Watch, watch.id)
 
-      updated_approved = Map.put(approved_files, "first", approved_files)
+          with {:ok, %{manifest_path: manifest_path, entries: copied}} <-
+                 OriginalArchive.replace_published(leased_watch, item, opts),
+               approved_entries =
+                 Enum.map(copied, fn entry ->
+                   %{
+                     "role" => entry.role,
+                     "path" => Path.expand(entry.source),
+                     "sha256" => entry.sha256,
+                     "size" => entry.size
+                   }
+                 end),
+               first_approved =
+                 approved_entries
+                 |> Enum.with_index()
+                 |> Map.new(fn {file, index} -> {Integer.to_string(index), file} end),
+               updated_approved =
+                 approved_entries
+                 |> index_approvals()
+                 |> Map.put("first", first_approved),
+               {:ok, updated_watch} <-
+                 leased_watch
+                 |> Watch.changeset(%{
+                   original_manifest_path: manifest_path,
+                   approved_active_files: updated_approved
+                 })
+                 |> Repo.update() do
+            now = DateTime.utc_now() |> DateTime.truncate(:second)
+            {:ok, new_digest} = OriginalArchive.manifest_digest(updated_watch)
 
-      {:ok, updated_watch} =
-        watch
-        |> Watch.changeset(%{
-          original_manifest_path: manifest_path,
-          approved_active_files: updated_approved
-        })
-        |> Repo.update()
+            %Event{}
+            |> Event.changeset(%{
+              media_watch_id: updated_watch.id,
+              kind: "original_promoted",
+              fingerprint: new_digest || Ecto.UUID.generate(),
+              observed_at: now,
+              old_value: digest,
+              new_value: new_digest,
+              delivery_state: "skipped"
+            })
+            |> Repo.insert(on_conflict: :nothing)
 
-      now = DateTime.utc_now() |> DateTime.truncate(:second)
-      {:ok, new_digest} = OriginalArchive.manifest_digest(updated_watch)
+            {:ok, updated_watch}
+          end
+        after
+          release_lease(lease)
+        end
 
-      %Event{}
-      |> Event.changeset(%{
-        media_watch_id: updated_watch.id,
-        kind: "original_promoted",
-        fingerprint: new_digest || Ecto.UUID.generate(),
-        observed_at: now,
-        old_value: digest,
-        new_value: new_digest,
-        delivery_state: "skipped"
-      })
-      |> Repo.insert(on_conflict: :nothing)
-
-      {:ok, updated_watch}
+      case result do
+        {:ok, updated_watch} -> {:ok, Repo.get!(Watch, updated_watch.id)}
+        other -> other
+      end
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :promote_unavailable}
     end
   end
+
+  def promote_current_version(_item, _token, _opts), do: {:error, :promote_unavailable}
 
   @doc """
   Replaces the current files with the verified saved original using the watched replacement journal.
