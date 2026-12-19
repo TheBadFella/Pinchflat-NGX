@@ -19,6 +19,12 @@
     label="Prevent Automatic Deletion"
     help="Protect this video's files from both cutoff and retention cleanup. Manual deletion is still allowed"
   />
+  <.input
+    field={f[:disable_subtitle_fetching]}
+    type="toggle"
+    label="Disable Subtitle Fetching"
+    help="Skip remote subtitle downloads and reconciliation backfills for this video. Existing local subtitle files are preserved"
+  />
 
   <section>
     <.yt_dlp_options_editor

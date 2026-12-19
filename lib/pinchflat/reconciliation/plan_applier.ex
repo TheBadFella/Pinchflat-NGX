@@ -20,6 +20,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
   alias Pinchflat.Sources.Source
   alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
+  alias Pinchflat.Media.SubtitleAvailability
   alias Pinchflat.Reconciliation
   alias Pinchflat.Metadata.NfoBuilder
   alias Pinchflat.Reconciliation.ReconcilePlan
@@ -434,17 +435,21 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
         case discover_subtitles(rootname) do
           empty when map_size(empty) == 0 ->
             # yt-dlp exits 0 even when the video has no subs in the requested
-            # languages — surface that (with a hint) instead of marking it done
+            # languages — record confirmed unavailability and surface a hint
+            _ = SubtitleAvailability.record_check_result(media_item, profile, :none_matching)
             {:skipped, subtitles_unavailable_detail(profile)}
 
           subtitle_changes ->
+            _ = SubtitleAvailability.record_check_result(media_item, profile, :available)
             {:ok, %{subtitle_changes: subtitle_changes}}
         end
 
       {:error, message, _exit_code} ->
+        _ = SubtitleAvailability.record_check_result(media_item, profile, :unknown)
         {:error, "Subtitle fetch failed: #{inspect(message)}"}
 
       err ->
+        _ = SubtitleAvailability.record_check_result(media_item, profile, :unknown)
         {:error, "Subtitle fetch failed: #{inspect(err)}"}
     end
   end
