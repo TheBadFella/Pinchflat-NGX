@@ -5,6 +5,7 @@ defmodule PinchflatWeb.Settings.ReconciliationController do
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
   alias Pinchflat.Reconciliation
+  alias Pinchflat.Library.MigrationPreview
   alias Pinchflat.Reconciliation.ReconcileWorker
 
   def show(conn, params) do
@@ -12,6 +13,21 @@ defmodule PinchflatWeb.Settings.ReconciliationController do
       sources: list_sources(),
       plans: Repo.preload(Reconciliation.list_plans(), :source),
       preselected_source_id: params["source_id"]
+    )
+  end
+
+  def duplicates(conn, params) do
+    after_video_id =
+      case Map.get(params, "after") do
+        value when is_binary(value) -> value
+        _ -> ""
+      end
+
+    report = MigrationPreview.report(after_video_id, 50)
+
+    render(conn, "duplicates.html",
+      groups: report.groups,
+      next_after_video_id: report.next_after_video_id
     )
   end
 

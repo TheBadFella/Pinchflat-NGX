@@ -113,6 +113,7 @@ defmodule PinchflatWeb.Router do
     get "/download_logs", Settings.SettingController, :download_logs
 
     get "/reconciliation", Settings.ReconciliationController, :show
+    get "/reconciliation/duplicates", Settings.ReconciliationController, :duplicates
     post "/reconciliation", Settings.ReconciliationController, :build
     post "/reconciliation/apply/:plan_id", Settings.ReconciliationController, :apply
 
