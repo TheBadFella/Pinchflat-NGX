@@ -490,7 +490,8 @@ defmodule Pinchflat.Sources do
           title_language: s.title_language,
           title_filter_regex: type(^settings.title_filter_regex, :string),
           description_filter_regex: type(^settings.description_filter_regex, :string),
-          text_filter_operator: type(^to_string(settings.text_filter_operator), :string)
+          text_filter_operator: type(^to_string(settings.text_filter_operator), :string),
+          match_description_hashtags: type(^Map.get(settings, :match_description_hashtags, false), :boolean)
         }
       )
 
@@ -525,7 +526,8 @@ defmodule Pinchflat.Sources do
         title_language: nil,
         title_filter_regex: settings.title_filter_regex,
         description_filter_regex: settings.description_filter_regex,
-        text_filter_operator: to_string(settings.text_filter_operator)
+        text_filter_operator: to_string(settings.text_filter_operator),
+        match_description_hashtags: Map.get(settings, :match_description_hashtags, false)
       }
     ]
 
@@ -534,7 +536,8 @@ defmodule Pinchflat.Sources do
       title_language: :string,
       title_filter_regex: :string,
       description_filter_regex: :string,
-      text_filter_operator: :string
+      text_filter_operator: :string,
+      match_description_hashtags: :boolean
     }
 
     sample = [%{source_id: 0, title: title, translated_title: nil, description: description}]
@@ -2390,7 +2393,8 @@ defmodule Pinchflat.Sources do
         {changes, %{enabled: true, download_media: true}}
         when is_map_key(changes, :download_cutoff_date) or is_map_key(changes, :download_cutoff_days) or
                is_map_key(changes, :title_filter_regex) or is_map_key(changes, :description_filter_regex) or
-               is_map_key(changes, :text_filter_operator) or is_map_key(changes, :min_duration_seconds) or
+               is_map_key(changes, :text_filter_operator) or is_map_key(changes, :match_description_hashtags) or
+               is_map_key(changes, :min_duration_seconds) or
                is_map_key(changes, :max_duration_seconds) ->
           DownloadingHelpers.enqueue_pending_download_tasks(source)
 

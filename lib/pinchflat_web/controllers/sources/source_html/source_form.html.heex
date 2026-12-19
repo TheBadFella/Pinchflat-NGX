@@ -1153,6 +1153,7 @@
               """
               Object.assign(window.pinchflatTitleFilterBuilder(#{title_filter_builder_args(f)}), {
                 titles: '',
+                matchHashtags: #{Phoenix.json_library().encode!(Phoenix.HTML.Form.normalize_value("checkbox", f[:match_description_hashtags].value))},
                 videoTitle: '',
                 videoDescription: '',
                 sourceId: #{Phoenix.json_library().encode!(@changeset.data.id)},
@@ -1171,6 +1172,7 @@
                       regex: this.regexes.title,
                       description_regex: this.regexes.description,
                       operator: this.operator,
+                      hashtags: this.matchHashtags ? 'true' : 'false',
                       titles: this.titles,
                       video_title: this.videoTitle,
                       video_description: this.videoDescription,
@@ -1493,6 +1495,13 @@
                         </button>
                       </:input_action>
                     </.input>
+                    <.input
+                      field={f[:match_description_hashtags]}
+                      type="toggle"
+                      label="Also check description hashtags"
+                      help="The title filter reads the title and the description's hashtags together, so a word can match either and an excluded word blocks both. Links and other description text are ignored."
+                      x-model="matchHashtags"
+                    />
                   </div>
                   <div>
                     <.input

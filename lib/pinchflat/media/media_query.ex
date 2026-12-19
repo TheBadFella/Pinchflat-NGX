@@ -247,14 +247,45 @@ defmodule Pinchflat.Media.MediaQuery do
 
   defp matches_source_title_regex do
     regex = dynamic([_, source], source.title_filter_regex)
-    title_matches = matches_regex(dynamic([mi], mi.title), regex)
-    translated_title_matches = matches_regex(dynamic([mi], mi.translated_title), regex)
+    title_matches = matches_regex(title_filter_text(dynamic([mi], mi.title)), regex)
+    translated_title_matches = matches_regex(title_filter_text(dynamic([mi], mi.translated_title)), regex)
 
     dynamic(
       [mi, source],
       ^title_matches or
         (not is_nil(source.title_language) and not is_nil(mi.translated_title) and ^translated_title_matches)
     )
+  end
+
+  # With hashtag matching on, the title filter reads the title and the description's hashtags as
+  # one text on two lines, so the builder's "all", "any" and "none" lookaheads cover both. Checking
+  # the hashtags separately would let any hashtag bypass a "none" rule.
+  defp title_filter_text(title) do
+    dynamic(
+      [_, source],
+      fragment(
+        "? || COALESCE(CASE WHEN ? THEN ? || NULLIF(?, '') END, '')",
+        ^title,
+        source.match_description_hashtags,
+        type(^"\n", :string),
+        ^description_hashtags()
+      )
+    )
+  end
+
+  # Each match skips text up to the next hashtag and keeps only the hashtag. A # after a word
+  # character or one of /&?= belongs to a URL fragment or an HTML entity, not a hashtag.
+  @hashtag_pattern ~S"(?:[^#]|(?<=[\w/&?=])#|#(?!\w))*(#\w+|$)"
+
+  defp description_hashtags do
+    if Pinchflat.Database.postgres?() do
+      dynamic(
+        [mi],
+        fragment("trim(regexp_replace(?, ?, '\\1 ', 'g'))", mi.description, type(^@hashtag_pattern, :string))
+      )
+    else
+      dynamic([mi], fragment("trim(regexp_replace(?, ?, '$1 '))", mi.description, type(^@hashtag_pattern, :string)))
+    end
   end
 
   # SQLite can evaluate both operands of AND and OR when projecting the exclusion reason, and

@@ -304,6 +304,10 @@ defmodule PinchflatWeb.Schemas do
           description:
             "With both a title and a description filter: and downloads media that matches both, or media that matches either"
         },
+        match_description_hashtags: %Schema{
+          type: :boolean,
+          description: "When true, the title filter reads the title and the description's hashtags as one text"
+        },
         episode_number_regex: %Schema{
           type: :string,
           nullable: true,
@@ -702,6 +706,10 @@ defmodule PinchflatWeb.Schemas do
               description:
                 "With both a title and a description filter: and downloads media that matches both, or media that matches either"
             },
+            match_description_hashtags: %Schema{
+              type: :boolean,
+              description: "When true, the title filter reads the title and the description's hashtags as one text"
+            },
             episode_number_regex: %Schema{
               type: :string,
               nullable: true,
@@ -883,6 +891,10 @@ defmodule PinchflatWeb.Schemas do
               enum: ["and", "or"],
               description:
                 "With both a title and a description filter: and downloads media that matches both, or media that matches either"
+            },
+            match_description_hashtags: %Schema{
+              type: :boolean,
+              description: "When true, the title filter reads the title and the description's hashtags as one text"
             },
             episode_number_regex: %Schema{
               type: :string,

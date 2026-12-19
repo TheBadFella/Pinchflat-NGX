@@ -1542,7 +1542,8 @@ defmodule PinchflatWeb.Sources.SourceController do
     %{
       title_filter_regex: blank_to_nil(params["regex"]),
       description_filter_regex: blank_to_nil(params["description_regex"]),
-      text_filter_operator: if(params["operator"] == "and", do: "and", else: "or")
+      text_filter_operator: if(params["operator"] == "and", do: "and", else: "or"),
+      match_description_hashtags: params["hashtags"] == "true"
     }
   end
 
