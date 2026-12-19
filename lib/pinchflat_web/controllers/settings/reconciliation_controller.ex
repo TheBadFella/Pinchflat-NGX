@@ -17,7 +17,12 @@ defmodule PinchflatWeb.Settings.ReconciliationController do
   end
 
   def duplicates(conn, params) do
-    after_video_id = Map.get(params, "after", "")
+    after_video_id =
+      case Map.get(params, "after") do
+        value when is_binary(value) -> value
+        _ -> ""
+      end
+
     report = MigrationPreview.report(after_video_id, 50)
 
     render(conn, "duplicates.html",

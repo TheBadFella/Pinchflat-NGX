@@ -68,10 +68,16 @@
             <tr :for={record <- group.records}>
               <td class="px-2 py-2 font-medium text-theme-on-surface">
                 <.link
-                  href={~p"/sources/#{record.source.id}/media/#{record.uuid}"}
+                  href={~p"/sources/#{record.source.id}"}
                   class="text-theme-primary underline"
                 >
                   {record.source.custom_name}
+                </.link>
+                <.link
+                  href={~p"/sources/#{record.source.id}/media/#{record.id}"}
+                  class="ml-2 text-xs text-theme-on-surface-muted underline"
+                >
+                  View item
                 </.link>
               </td>
               <td class="px-2 py-2 capitalize text-theme-on-surface-muted">{record.source.collection_type}</td>
@@ -83,7 +89,7 @@
                 <% end %>
               </td>
               <td class="px-2 py-2 text-theme-on-surface-muted">
-                {if record.watch_records != [], do: "Protected", else: "None"}
+                {if Enum.any?(record.watch_records, &is_nil(&1.released_at)), do: "Protected", else: "None"}
               </td>
               <td class="px-2 py-2 text-theme-on-surface-muted">{length(record.memberships)}</td>
               <td class="max-w-xs truncate px-2 py-2 font-mono text-xs text-theme-on-surface-muted">
