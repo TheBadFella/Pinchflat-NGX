@@ -59,6 +59,10 @@ defmodule Pinchflat.Media.MediaItem do
     # These are user or system controlled fields
     :prevent_download,
     :prevent_culling,
+    :disable_subtitle_fetching,
+    :subtitle_availability,
+    :subtitle_checked_at,
+    :subtitle_preferences_fingerprint,
     :culled_at,
     :unavailable_at,
     :unavailable_reason,
@@ -127,6 +131,10 @@ defmodule Pinchflat.Media.MediaItem do
     field :prevent_download, :boolean, default: false
     field :download_prevented_reason, Ecto.Enum, values: [:manual, :policy, :error]
     field :prevent_culling, :boolean, default: false
+    field :disable_subtitle_fetching, :boolean, default: false
+    field :subtitle_availability, Ecto.Enum, values: [:available, :none_matching, :unknown]
+    field :subtitle_checked_at, :utc_datetime
+    field :subtitle_preferences_fingerprint, :string
     field :culled_at, :utc_datetime
     # Set when the item is auto-skipped because it's permanently unavailable
     # (members-only, private, removed) and the `ignore_unavailable_media` setting

@@ -38,7 +38,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
         default_options(override_opts) ++
           other_site_options(media_item_with_preloads.source) ++
           youtube_options ++
-          subtitle_options(media_profile) ++
+          if(media_item_with_preloads.disable_subtitle_fetching, do: [], else: subtitle_options(media_profile)) ++
           thumbnail_options ++
           metadata_options(media_profile) ++
           quality_options(media_profile) ++

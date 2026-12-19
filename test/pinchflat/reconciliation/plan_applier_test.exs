@@ -165,7 +165,11 @@ defmodule Pinchflat.Reconciliation.PlanApplierTest do
       assert {:ok, _} = PlanApplier.apply_plan(plan)
 
       assert [%{status: :done}] = list_rows(plan)
-      assert [["en", srt_path]] = Media.get_media_item!(media_item.id).subtitle_filepaths
+      updated = Media.get_media_item!(media_item.id)
+      assert [["en", srt_path]] = updated.subtitle_filepaths
+      assert updated.subtitle_availability == :available
+      assert updated.subtitle_checked_at != nil
+      assert is_binary(updated.subtitle_preferences_fingerprint)
       assert srt_path =~ ".en.srt"
       assert File.exists?(srt_path)
     end
@@ -184,6 +188,10 @@ defmodule Pinchflat.Reconciliation.PlanApplierTest do
 
       assert [%{status: :skipped, detail: detail}] = list_rows(plan)
       assert detail =~ "auto-generated subtitles"
+      updated = Media.get_media_item!(media_item.id)
+      assert updated.subtitle_availability == :none_matching
+      assert updated.subtitle_checked_at != nil
+      assert is_binary(updated.subtitle_preferences_fingerprint)
     end
 
     test "records failures without aborting the run" do

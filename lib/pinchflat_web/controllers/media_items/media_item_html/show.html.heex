@@ -63,6 +63,34 @@
       <.icon name="hero-shield-check" class="mt-0.5 h-5 w-5 shrink-0" /> Protected from automatic deletion
     </p>
 
+    <p
+      :if={@media_item.disable_subtitle_fetching}
+      id="subtitle-fetching-disabled-status"
+      class="theme-status-card theme-status-card-info mb-6 flex items-start gap-2 text-sm"
+    >
+      <.icon name="hero-language" class="mt-0.5 h-5 w-5 shrink-0" />
+      Subtitle fetching disabled for this video. Existing local subtitles are preserved.
+    </p>
+
+    <p
+      :if={
+        not @media_item.disable_subtitle_fetching and
+          @media_item.subtitle_filepaths in [nil, []] and
+          Pinchflat.Media.SubtitleAvailability.confirmed_unavailable?(
+            @media_item,
+            @media_item.source.media_profile
+          )
+      }
+      id="subtitle-unavailable-status"
+      class="theme-status-card theme-status-card-info mb-6 flex items-start gap-2 text-sm"
+    >
+      <.icon name="hero-language" class="mt-0.5 h-5 w-5 shrink-0" />
+      {Pinchflat.Media.SubtitleAvailability.unavailable_skip_detail(
+        @media_item,
+        @media_item.source.media_profile
+      )}
+    </p>
+
     <section
       :if={@watch}
       id="watch-window"

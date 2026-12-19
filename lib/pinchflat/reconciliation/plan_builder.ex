@@ -15,6 +15,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
   alias Pinchflat.Media.MediaItem
+  alias Pinchflat.Media.SubtitleAvailability
   alias Pinchflat.Media.MediaQuery
   alias Pinchflat.Profiles.MediaProfile
   alias Pinchflat.Reconciliation
@@ -359,15 +360,43 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   end
 
   defp subtitle_backfill_rows(plan, media_item, profile, new_rootname) do
-    if network_mode?(plan) do
-      [
-        item_row(plan, media_item, :backfill, "subtitles",
-          to_path: "#{new_rootname}.#{profile.sub_langs}.srt",
-          detail: "Fetch subtitles (#{profile.sub_langs})"
-        )
-      ]
-    else
-      [item_row(plan, media_item, :skip, "subtitles", detail: "Backfill requires Online or Full sync mode")]
+    source = media_item.source
+
+    cond do
+      media_item.disable_subtitle_fetching ->
+        [item_row(plan, media_item, :skip, "subtitles", detail: "Subtitle fetching is disabled for this video")]
+
+      not is_nil(source.archived_at) ->
+        [
+          item_row(plan, media_item, :skip, "subtitles",
+            detail: "Source is archived; skipping remote subtitle backfill"
+          )
+        ]
+
+      not is_nil(media_item.unavailable_at) ->
+        [
+          item_row(plan, media_item, :skip, "subtitles",
+            detail: "Video is permanently unavailable; skipping remote subtitle backfill"
+          )
+        ]
+
+      SubtitleAvailability.confirmed_unavailable?(media_item, profile) ->
+        [
+          item_row(plan, media_item, :skip, "subtitles",
+            detail: SubtitleAvailability.unavailable_skip_detail(media_item, profile)
+          )
+        ]
+
+      network_mode?(plan) ->
+        [
+          item_row(plan, media_item, :backfill, "subtitles",
+            to_path: "#{new_rootname}.#{profile.sub_langs}.srt",
+            detail: "Fetch subtitles (#{profile.sub_langs})"
+          )
+        ]
+
+      true ->
+        [item_row(plan, media_item, :skip, "subtitles", detail: "Backfill requires Online or Full sync mode")]
     end
   end
 
