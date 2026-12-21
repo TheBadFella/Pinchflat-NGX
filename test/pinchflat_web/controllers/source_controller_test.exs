@@ -1454,20 +1454,47 @@ defmodule PinchflatWeb.SourceControllerTest do
   end
 
   describe "cookie file actions" do
+    test "rejects malformed pasted and uploaded cookies", %{conn: conn, extras_directory: extras_directory} do
+      path = Path.join(extras_directory, "cookies.txt")
+      existing = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"
+      File.write!(path, existing)
+
+      pasted =
+        post(conn, ~p"/sources/cookies/save", %{
+          "cookies" => %{"contents" => existing <> "malformed row\n"},
+          "return_to" => "/sources/new"
+        })
+
+      assert Phoenix.Flash.get(pasted.assigns.flash, :error) =~ "Netscape"
+      assert File.read!(path) == existing
+
+      upload_path = Path.join(extras_directory, "invalid-cookies.txt")
+      File.write!(upload_path, "malformed file")
+      upload = %Plug.Upload{path: upload_path, filename: "cookies.txt", content_type: "text/plain"}
+
+      uploaded =
+        post(conn, ~p"/sources/cookies/upload", %{"cookies" => %{"file" => upload}, "return_to" => "/sources/new"})
+
+      assert Phoenix.Flash.get(uploaded.assigns.flash, :error) =~ "Netscape"
+      assert File.read!(path) == existing
+    end
+
     test "save_cookies writes cookie contents and redirects back", %{conn: conn, extras_directory: extras_directory} do
       conn =
         post(conn, ~p"/sources/cookies/save", %{
-          "cookies" => %{"contents" => "youtube-cookie-data"},
+          "cookies" => %{"contents" => "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"},
           "return_to" => "/sources/new"
         })
 
       assert redirected_to(conn) == "/sources/new"
-      assert File.read!(Path.join(extras_directory, "cookies.txt")) == "youtube-cookie-data"
+
+      assert File.read!(Path.join(extras_directory, "cookies.txt")) ==
+               "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"
     end
 
     test "upload_cookies copies the uploaded file and redirects back", %{conn: conn, extras_directory: extras_directory} do
       upload_path = Path.join(extras_directory, "uploaded-cookies.txt")
-      File.write!(upload_path, "uploaded-youtube-cookie-data")
+      File.write!(upload_path, "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n")
 
       upload = %Plug.Upload{
         path: upload_path,
@@ -1478,7 +1505,9 @@ defmodule PinchflatWeb.SourceControllerTest do
       conn = post(conn, ~p"/sources/cookies/upload", %{"cookies" => %{"file" => upload}, "return_to" => "/sources/new"})
 
       assert redirected_to(conn) == "/sources/new"
-      assert File.read!(Path.join(extras_directory, "cookies.txt")) == "uploaded-youtube-cookie-data"
+
+      assert File.read!(Path.join(extras_directory, "cookies.txt")) ==
+               "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"
     end
   end
 

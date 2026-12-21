@@ -29,10 +29,11 @@ defmodule Pinchflat.YtDlp.CommandRunnerTest do
       end)
     end
 
-    test "includes the media url as the first argument" do
+    test "passes the media URL after the end of options" do
       assert {:ok, output} = Runner.run(@media_url, :foo, [:ignore_errors], "")
 
-      assert String.contains?(output, "#{@media_url} --ignore-errors")
+      assert String.starts_with?(output, "--ignore-errors ")
+      assert String.ends_with?(String.trim_trailing(output), " -- #{@media_url}")
     end
 
     test "automatically includes the --print-to-file flag" do
