@@ -3,6 +3,8 @@ defmodule Pinchflat.Settings.CookieFileTest do
 
   alias Pinchflat.Settings.CookieFile
 
+  @cookie_jar "# Netscape HTTP Cookie File\r\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\r\n"
+
   setup do
     base_dir =
       Path.join([System.tmp_dir!(), "cookie_file_test", Integer.to_string(:erlang.unique_integer([:positive]))])
@@ -46,12 +48,23 @@ defmodule Pinchflat.Settings.CookieFileTest do
   describe "save_from_path/1 and clear/0" do
     test "save_from_path copies the source file into place" do
       source = Path.join(System.tmp_dir!(), "uploaded_cookies_#{:erlang.unique_integer([:positive])}.txt")
-      File.write!(source, "some-cookie-contents")
+      on_exit(fn -> File.rm(source) end)
+      File.write!(source, @cookie_jar)
 
       assert :ok = CookieFile.save_from_path(source)
-      assert {:ok, "some-cookie-contents"} = CookieFile.read()
+      assert {:ok, @cookie_jar} = CookieFile.read()
+    end
 
-      File.rm!(source)
+    test "rejects malformed rows and preserves the previous jar" do
+      write_cookies(@cookie_jar)
+
+      for invalid <- ["", "  ", "arbitrary text", @cookie_jar <> "malformed row\n", @cookie_jar <> <<0>>] do
+        assert {:error, :invalid_cookie_file} = CookieFile.save(invalid)
+        assert {:ok, @cookie_jar} = CookieFile.read()
+      end
+
+      assert :ok = CookieFile.save("  \n", allow_blank: true)
+      assert {:ok, ""} = CookieFile.read()
     end
 
     test "clear blanks the file but keeps it present on disk" do

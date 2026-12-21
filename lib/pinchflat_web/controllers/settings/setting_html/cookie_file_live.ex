@@ -72,6 +72,7 @@ defmodule Pinchflat.Settings.CookieFileLive do
       </form>
 
       <.error :for={err <- upload_errors(@uploads.cookies)}>{error_to_string(err)}</.error>
+      <.error :if={@cookie_file_error}>{@cookie_file_error}</.error>
 
       <!-- Cookie Health & Truthful Monitoring Card -->
       <div class="mt-6 rounded-m3-md border border-theme-outline/60 bg-theme-surface-2 p-5 shadow-m3-1">
@@ -200,7 +201,8 @@ defmodule Pinchflat.Settings.CookieFileLive do
         validate_tooltip: "Validate cookies file",
         checking: false,
         config_saved: false,
-        config_error: nil
+        config_error: nil,
+        cookie_file_error: nil
       })
       |> assign_from_setting(Settings.record())
       |> allow_upload(:cookies, accept: ~w(.txt), max_entries: 1, max_file_size: 5_000_000)
@@ -213,31 +215,45 @@ defmodule Pinchflat.Settings.CookieFileLive do
   end
 
   def handle_event("upload_cookies", _params, socket) do
-    consume_uploaded_entries(socket, :cookies, fn %{path: path}, _entry ->
-      {:ok, CookieFile.save_from_path(path)}
-    end)
+    case consume_uploaded_entries(socket, :cookies, fn %{path: path}, _entry ->
+           {:ok, CookieFile.save_from_path(path)}
+         end) do
+      [:ok] ->
+        CookieHealth.perform_check_and_update()
 
-    CookieHealth.perform_check_and_update()
+        {:noreply,
+         socket
+         |> assign(present: CookieFile.present?(), cookie_file_error: nil)
+         |> assign_from_setting(Settings.record())}
 
-    {:noreply,
-     socket
-     |> assign(present: CookieFile.present?())
-     |> assign_from_setting(Settings.record())}
+      [{:error, :invalid_cookie_file}] ->
+        {:noreply, assign(socket, cookie_file_error: "Choose a valid Netscape cookies.txt file.")}
+
+      [{:error, _reason}] ->
+        {:noreply, assign(socket, cookie_file_error: "Cookie file upload failed.")}
+
+      [] ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("clear_cookies", _params, socket) do
-    CookieFile.clear()
+    case CookieFile.clear() do
+      :ok ->
+        Settings.update_setting(Settings.record(), %{
+          cookie_health_status: "not_configured",
+          cookie_health_last_error: nil,
+          cookie_health_cookie_digest: nil
+        })
 
-    Settings.update_setting(Settings.record(), %{
-      cookie_health_status: "not_configured",
-      cookie_health_last_error: nil,
-      cookie_health_cookie_digest: nil
-    })
+        {:noreply,
+         socket
+         |> assign(present: false, cookie_file_error: nil)
+         |> assign_from_setting(Settings.record())}
 
-    {:noreply,
-     socket
-     |> assign(present: false)
-     |> assign_from_setting(Settings.record())}
+      {:error, _reason} ->
+        {:noreply, assign(socket, cookie_file_error: "Cookie file clear failed.")}
+    end
   end
 
   def handle_event("validate_cookies", _params, socket) do
