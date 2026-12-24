@@ -9,7 +9,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   alias Pinchflat.Utils.NumberUtils
 
   @limit 20
-  @filters ~w(all move backfill delete redownload skip collision)
+  @filters ~w(all move adopt backfill delete redownload skip collision)
   # No Oban job:state broadcasts fire while a build or apply job runs, so poll
   # the DB-backed progress ourselves while a plan is in progress.
   @poll_interval_ms 2_000
@@ -69,7 +69,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
       <div class="grid grid-cols-2 md:grid-cols-6 gap-4 mb-4">
         <div class="theme-surface-accent p-4">
-          <p class="text-sm text-theme-on-surface-muted">Moves</p>
+          <p class="text-sm text-theme-on-surface-muted">Moves and relinks</p>
 
           <p class="text-2xl font-bold text-theme-on-surface">{@plan.move_count}</p>
         </div>
@@ -242,6 +242,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   defp filter_to_action("all"), do: nil
   defp filter_to_action("move"), do: :move
+  defp filter_to_action("adopt"), do: :adopt
   defp filter_to_action("backfill"), do: :backfill
   defp filter_to_action("delete"), do: :delete
   defp filter_to_action("redownload"), do: :redownload
@@ -250,6 +251,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   defp filter_label("all"), do: "All"
   defp filter_label("move"), do: "Moves"
+  defp filter_label("adopt"), do: "Use destination"
   defp filter_label("backfill"), do: "Backfills"
   defp filter_label("delete"), do: "Deletions"
   defp filter_label("redownload"), do: "Re-downloads"
@@ -270,7 +272,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   defp apply_confirmation(plan) do
     base =
-      "Apply this plan? #{plan.move_count} file move(s) and #{plan.backfill_count} backfill(s) will run. " <>
+      "Apply this plan? #{plan.move_count} move(s) or relink(s) and #{plan.backfill_count} backfill(s) will run. " <>
         "Job queues are paused while running jobs finish, then files are moved and the queues resume on their own."
 
     base
@@ -320,7 +322,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   defp status_class(%{status: :failed}), do: "theme-status-error"
   defp status_class(_plan), do: "text-theme-on-surface-muted"
 
-  defp action_class(:move), do: "text-theme-primary"
+  defp action_class(action) when action in [:move, :adopt], do: "text-theme-primary"
   defp action_class(:backfill), do: "theme-status-success"
   defp action_class(:delete), do: "theme-status-error"
   defp action_class(:redownload), do: "theme-status-warning"

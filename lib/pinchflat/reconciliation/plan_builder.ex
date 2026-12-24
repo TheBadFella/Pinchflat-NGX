@@ -14,6 +14,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   alias Pinchflat.Repo
   alias Pinchflat.Sources
   alias Pinchflat.Sources.Source
+  alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Media.SubtitleAvailability
   alias Pinchflat.Media.MediaQuery
@@ -30,7 +31,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
 
   Returns {:ok, %ReconcilePlan{}} | {:error, binary()}
   """
-  def build_plan_items(%ReconcilePlan{} = plan) do
+  def build_plan_items(%ReconcilePlan{} = plan, opts \\ []) do
     sources = sources_in_scope(plan)
 
     with {:ok, prepared} <- prepare_sources(plan, sources) do
@@ -43,7 +44,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
           source_rows = rows_for_source_artifacts(source_plan, source, series_dir_result, ownership_map)
           preserve_archived_files(item_rows ++ source_rows, source)
         end)
-        |> detect_collisions()
+        |> detect_collisions(Keyword.get(opts, :adopt_source_artifacts, false))
 
       Reconciliation.create_plan_items(rows)
       Reconciliation.refresh_plan_counts(plan)
@@ -734,7 +735,7 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
   # target with another row, becomes a collision (both sides). A target occupied
   # by a file that this same plan would move away still counts — applying the
   # plan and re-running reconcile resolves those chains one step at a time.
-  defp detect_collisions(rows) do
+  defp detect_collisions(rows, adopt_source_artifacts?) do
     duplicate_targets =
       rows
       |> Enum.filter(&(&1.action in [:move, :backfill] && &1.to_path))
@@ -750,6 +751,13 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
         MapSet.member?(duplicate_targets, row.to_path) ->
           %{row | action: :collision, detail: "Multiple files resolve to this target path"}
 
+        adopt_source_artifacts? and adoptable_source_artifact?(row) ->
+          %{
+            row
+            | action: :adopt,
+              detail: "Use the file already at the destination. Keep any differing or shared old copy."
+          }
+
         # Applies to moves and backfills alike: an occupied target would be
         # clobbered by the rename/copy or the write, so never touch it
         File.exists?(row.to_path) ->
@@ -764,4 +772,12 @@ defmodule Pinchflat.Reconciliation.PlanBuilder do
       end
     end)
   end
+
+  defp adoptable_source_artifact?(%{action: :move, media_item_id: nil, attribute: attribute} = row)
+       when attribute in ~w(source_nfo source_poster source_fanart source_banner) do
+    match?({:ok, %{type: :regular}}, File.lstat(row.to_path)) and
+      not FileReferences.shared?(row.to_path, source_id: row.source_id)
+  end
+
+  defp adoptable_source_artifact?(_row), do: false
 end

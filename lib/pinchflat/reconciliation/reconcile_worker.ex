@@ -33,7 +33,7 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
 
   Returns {:ok, %Oban.Job{} | %Task{}} | {:error, :duplicate_job} | {:error, %Ecto.Changeset{}}
   """
-  def kickoff_build(mode, source \\ nil) do
+  def kickoff_build(mode, source \\ nil, opts \\ []) do
     Reconciliation.mark_ready_plans_stale()
 
     {:ok, plan} =
@@ -43,7 +43,11 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
         status: :building
       })
 
-    args = %{"op" => "build", "plan_id" => plan.id}
+    args = %{
+      "op" => "build",
+      "plan_id" => plan.id,
+      "adopt_source_artifacts" => Keyword.get(opts, :adopt_source_artifacts, false)
+    }
 
     result =
       if source do
@@ -102,10 +106,12 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   Returns :ok | {:cancel, binary()} | {:error, any()}
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"op" => "build", "plan_id" => plan_id}}) do
+  def perform(%Oban.Job{args: %{"op" => "build", "plan_id" => plan_id} = args}) do
     plan = Reconciliation.get_plan!(plan_id)
 
-    case run_supervised_task(fn -> PlanBuilder.build_plan_items(plan) end) do
+    opts = [adopt_source_artifacts: args["adopt_source_artifacts"] == true]
+
+    case run_supervised_task(fn -> PlanBuilder.build_plan_items(plan, opts) end) do
       {:ok, {:ok, built_plan}} ->
         {:ok, _} = Reconciliation.update_plan(built_plan, %{status: :ready})
         :ok
