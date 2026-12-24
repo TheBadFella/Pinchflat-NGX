@@ -37,6 +37,12 @@
         value={@preselected_source_id || "all"}
         help="Choose one source or all sources."
       />
+      <.input
+        field={f[:adopt_source_artifacts]}
+        type="checkbox"
+        label="Use artwork and NFO files already at the destination"
+        help="Review these changes before applying. Identical old copies may be removed. Differing or shared copies are kept."
+      />
       <div>
         <.button variant="primary">
           <.icon name="hero-magnifying-glass" class="h-4 w-4 mr-1" /> Scan and Build Plan
@@ -92,7 +98,7 @@
       <:col :let={plan} label="Status">
         <span class={plan_status_class(plan.status)}>{plan.status}</span>
       </:col>
-      <:col :let={plan} label="Moves">{plan.move_count}</:col>
+      <:col :let={plan} label="Moves and relinks">{plan.move_count}</:col>
       <:col :let={plan} label="Backfills">{plan.backfill_count}</:col>
       <:col :let={plan} label="Deletions">{plan.delete_count}</:col>
       <:col :let={plan} label="Re-downloads">{plan.redownload_count}</:col>

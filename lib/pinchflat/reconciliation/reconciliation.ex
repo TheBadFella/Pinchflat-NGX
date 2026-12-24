@@ -136,7 +136,7 @@ defmodule Pinchflat.Reconciliation do
     counts = count_plan_items_by_action(plan)
 
     update_plan(plan, %{
-      move_count: Map.get(counts, :move, 0),
+      move_count: Map.get(counts, :move, 0) + Map.get(counts, :adopt, 0),
       backfill_count: Map.get(counts, :backfill, 0),
       delete_count: Map.get(counts, :delete, 0),
       redownload_count: Map.get(counts, :redownload, 0),
@@ -147,7 +147,7 @@ defmodule Pinchflat.Reconciliation do
 
   # Rows that `PlanApplier` actually executes (skip/collision rows are reported
   # only), so apply progress is measured against these.
-  @applyable_actions ~w(move backfill delete redownload)a
+  @applyable_actions ~w(move adopt backfill delete redownload)a
 
   @doc """
   Apply progress for a plan: how many applyable rows have been processed

@@ -34,7 +34,9 @@ defmodule PinchflatWeb.Settings.ReconciliationController do
   def build(conn, %{"plan" => %{"mode" => mode} = plan_params}) when mode in ~w(local online full) do
     source = find_scope_source(plan_params["source_id"])
 
-    case ReconcileWorker.kickoff_build(String.to_existing_atom(mode), source) do
+    opts = [adopt_source_artifacts: plan_params["adopt_source_artifacts"] == "true"]
+
+    case ReconcileWorker.kickoff_build(String.to_existing_atom(mode), source, opts) do
       {:ok, _} ->
         conn
         |> put_flash(

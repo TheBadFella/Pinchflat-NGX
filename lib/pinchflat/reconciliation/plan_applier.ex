@@ -42,7 +42,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     rows =
       ReconcilePlanItem
       |> where(reconcile_plan_id: ^plan.id, status: :planned)
-      |> where([rpi], rpi.action in [:move, :backfill, :delete, :redownload])
+      |> where([rpi], rpi.action in [:move, :adopt, :backfill, :delete, :redownload])
       |> order_by(asc: :id)
       |> Repo.all()
 
@@ -532,7 +532,9 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
     case db_result do
       :ok ->
-        Enum.each(applied_rows, fn {row, status} -> mark_row(row, status) end)
+        Enum.each(applied_rows, fn {row, status} ->
+          mark_row(row, status, cleanup_adopted_artifact(source, row))
+        end)
 
       {:error, %Ecto.Changeset{} = changeset} ->
         rollback_applied_moves(applied_rows)
@@ -612,8 +614,20 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     end
   end
 
+  defp apply_source_row(source, %{action: :adopt} = row) do
+    current = Map.get(source, source_attribute_column(row.attribute))
+
+    with true <- current in [row.from_path, row.to_path],
+         {:ok, %{type: :regular}} <- File.lstat(row.to_path),
+         false <- FileReferences.shared?(row.to_path, source_id: source.id) do
+      {:ok, source_change_for_attribute(row.attribute, row.to_path)}
+    else
+      _ -> {:skipped, "Source path or destination changed. Run a fresh scan to review it."}
+    end
+  end
+
   defp apply_source_row(source, %{action: :delete} = row) do
-    with :ok <- verify_current_source_path_for_delete(source, row) do
+    with :ok <- verify_recorded_source_path(source, row) do
       if FileReferences.shared?(row.from_path, source_id: source.id, active_sources_only: true) do
         {:ok, source_change_for_attribute(row.attribute, nil)}
       else
@@ -653,6 +667,39 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     {:error, "Unknown source action/attribute: #{row.action}/#{row.attribute}"}
   end
 
+  defp cleanup_adopted_artifact(%Source{archived_at: nil}, %{action: :adopt} = row) do
+    with false <- FileReferences.shared?(row.from_path, []),
+         {:ok, %{type: :regular, size: size} = old} <- File.lstat(row.from_path),
+         {:ok, %{type: :regular, size: ^size} = target} <- File.lstat(row.to_path),
+         true <- old.inode != target.inode or old.major_device != target.major_device,
+         true <- identical_artifact_contents?(row.from_path, row.to_path),
+         true <- artifact_unchanged?(row.from_path, old) and artifact_unchanged?(row.to_path, target),
+         :ok <- FSUtils.delete_file_and_remove_empty_directories(row.from_path) do
+      "Using the destination file. Removed the identical old copy."
+    else
+      _ -> "Using the destination file. Any old copy was retained."
+    end
+  rescue
+    File.Error -> "Using the destination file. The old copy could not be checked for cleanup."
+  end
+
+  defp cleanup_adopted_artifact(_source, %{action: :adopt}), do: "Using the destination file. Archived files were kept."
+  defp cleanup_adopted_artifact(_source, _row), do: nil
+
+  defp artifact_unchanged?(path, before) do
+    case File.lstat(path) do
+      {:ok, current} -> %{current | atime: before.atime} == before
+      _ -> false
+    end
+  end
+
+  defp identical_artifact_contents?(from_path, to_path) do
+    from_path
+    |> File.stream!(64_000)
+    |> Stream.zip(File.stream!(to_path, 64_000))
+    |> Enum.all?(fn {left, right} -> left == right end)
+  end
+
   defp check_interrupted_source_move(source, row) do
     current = Map.get(source, source_attribute_column(row.attribute))
 
@@ -664,7 +711,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
     end
   end
 
-  defp verify_current_source_path_for_delete(source, row) do
+  defp verify_recorded_source_path(source, row) do
     current = Map.get(source, source_attribute_column(row.attribute))
 
     if current != row.from_path do
@@ -695,7 +742,7 @@ defmodule Pinchflat.Reconciliation.PlanApplier do
 
   defp rollback_applied_moves(applied_rows) do
     Enum.each(applied_rows, fn {row, _status} ->
-      if row.action == :move and not is_nil(row.from_path) and not is_nil(row.to_path) do
+      if (row.action == :move and row.attribute != "series_directory" and row.from_path) && row.to_path do
         from_exists = File.exists?(row.from_path)
         to_exists = File.exists?(row.to_path)
 
