@@ -67,11 +67,29 @@ jobs:
         run: |
           docker compose exec -T phx mix deps.get && yarn install && cd assets && yarn install && cd ..
 
+      # Mix compares file contents, so a build from the base branch only recompiles
+      # what the pull request changed. Pushes never restore one: they compile
+      # everything again and save the result for pull requests to start from.
+      - name: Restore the base branch build
+        id: compiled
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mix-build
+          key: mix-build-${{ matrix.database }}-${{ hashFiles('mix.lock', 'docker/dev.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            mix-build-${{ matrix.database }}-${{ hashFiles('mix.lock', 'docker/dev.Dockerfile') }}-
+
       # On PostgreSQL, PostgresTransferTest migrates its SQLite fixture with a
-      # SQLite-adapter build of the app. Compiling that build alongside mix check
-      # keeps about a minute of compiling out of the test partitions.
-      - name: Run code checks
+      # SQLite-adapter build of the app. Compiling that build here keeps about a
+      # minute of compiling out of the test partitions.
+      - name: Compile with warnings as errors
+        env:
+          RESTORED: ${{ steps.compiled.outputs.cache-matched-key }}
         run: |
+          if [ -n "$RESTORED" ]; then
+            docker compose cp "${RUNNER_TEMP}/mix-build/." phx:/app/_build/
+          fi
           fixture_build=""
           if [ "${{ matrix.database }}" = "postgres" ]; then
             docker compose exec -T -e MIX_ENV=test -e DATABASE_ADAPTER=sqlite \
@@ -80,12 +98,27 @@ jobs:
             fixture_build=$!
           fi
           status=0
-          docker compose exec -T phx mix check --no-fix --no-retry --except ex_unit || status=$?
+          docker compose exec -T phx mix compile --warnings-as-errors ${{ github.event_name != 'pull_request' && '--force' || '' }} || status=$?
           if [ -n "$fixture_build" ] && ! wait "$fixture_build"; then
             echo "::warning::The SQLite fixture build failed; PostgresTransferTest will compile it itself."
             cat "${RUNNER_TEMP}/sqlite-fixture-build.log"
           fi
           exit "$status"
+
+      # These tools read the source and mix.lock, which are the same for both
+      # databases, so one job runs them.
+      - name: Run code checks
+        if: ${{ matrix.database == 'sqlite' && !cancelled() }}
+        run: docker compose exec -T phx mix check --no-fix --no-retry --except ex_unit --except compiler
+
+      - name: Copy the build for the cache
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/mix-build/test/lib"
+          docker compose cp phx:/app/_build/test/lib/pinchflat "${RUNNER_TEMP}/mix-build/test/lib/"
+          if [ "${{ matrix.database }}" = "postgres" ]; then
+            docker compose cp phx:/app/_build/sqlite_transfer_fixture "${RUNNER_TEMP}/mix-build/"
+          fi
 
       # The suite runs as parallel partitions, each in its own container with a
       # private /tmp and its own database. The mix test alias creates and
@@ -116,6 +149,14 @@ jobs:
           docker compose exec -T phx python3 -c 'import yaml'
           docker compose run --rm --no-deps --entrypoint python3 phx -m unittest discover -s test/tooling -p 'test_*.py' -v
 
+      - name: Save the build for pull requests
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/mix-build
+          key: mix-build-${{ matrix.database }}-${{ hashFiles('mix.lock', 'docker/dev.Dockerfile') }}-${{ github.sha }}
+
+      # `tail` ignores the stop signal, so waiting for it only adds ten seconds.
       - name: Cleanup
         if: always()
-        run: docker compose down --volumes --remove-orphans
+        run: docker compose down --volumes --remove-orphans --timeout 0
