@@ -142,6 +142,13 @@ jobs:
           test/pinchflat/database/source_description_migration_postgres_test.exs
           test/pinchflat/database/media_size_migration_postgres_test.exs
           test/pinchflat/sources/directory_move_test.exs
+          test/pinchflat/downloading/media_watch_claim_concurrency_test.exs
+
+      - name: Test container install and runtime scripts
+        if: matrix.database == 'sqlite' && !cancelled()
+        run: |
+          docker compose exec -T phx sh test/support/scripts/runtime_setup_test.sh
+          docker compose exec -T phx sh test/support/scripts/install_quickjs_ng_test.sh
 
       - name: Test release automation offline
         if: matrix.database == 'sqlite'

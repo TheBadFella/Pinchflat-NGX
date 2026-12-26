@@ -16,6 +16,12 @@ defmodule Pinchflat.Downloading.MediaWatchClaimConcurrencyTest do
   alias Pinchflat.MediaWatch.ReplacementIntent
   alias Pinchflat.Repo
 
+  # Another test usually creates this directory. CI runs this file in a separate
+  # step, so it has to create it too.
+  setup do
+    File.mkdir_p!(Application.fetch_env!(:pinchflat, :media_directory))
+  end
+
   test "independent connections claim a pending first completion and event fingerprint only once" do
     Ecto.Adapters.SQL.Sandbox.unboxed_run(Repo, fn ->
       profile = media_profile_fixture()
