@@ -88,7 +88,8 @@ jobs:
           RESTORED: ${{ steps.compiled.outputs.cache-matched-key }}
         run: |
           if [ -n "$RESTORED" ]; then
-            docker compose cp "${RUNNER_TEMP}/mix-build/." phx:/app/_build/
+            tar -C "${RUNNER_TEMP}/mix-build" -cf - . |
+              docker compose exec -T phx tar --no-same-owner -C /app/_build -xf -
           fi
           fixture_build=""
           if [ "${{ matrix.database }}" = "postgres" ]; then
@@ -111,14 +112,19 @@ jobs:
         if: ${{ matrix.database == 'sqlite' && !cancelled() }}
         run: docker compose exec -T phx mix check --no-fix --no-retry --except ex_unit --except compiler
 
+      # Mix links priv and src with relative symlinks that point outside these
+      # folders. `docker compose cp` rejects those, and tar keeps them as they are.
       - name: Copy the build for the cache
         if: github.event_name != 'pull_request'
         run: |
-          mkdir -p "${RUNNER_TEMP}/mix-build/test/lib"
-          docker compose cp phx:/app/_build/test/lib/pinchflat "${RUNNER_TEMP}/mix-build/test/lib/"
+          set -o pipefail
+          paths=test/lib/pinchflat
           if [ "${{ matrix.database }}" = "postgres" ]; then
-            docker compose cp phx:/app/_build/sqlite_transfer_fixture "${RUNNER_TEMP}/mix-build/"
+            paths="$paths sqlite_transfer_fixture"
           fi
+          mkdir -p "${RUNNER_TEMP}/mix-build"
+          docker compose exec -T phx tar -C /app/_build -cf - $paths |
+            tar -C "${RUNNER_TEMP}/mix-build" -xf -
 
       # The suite runs as parallel partitions, each in its own container with a
       # private /tmp and its own database. The mix test alias creates and
