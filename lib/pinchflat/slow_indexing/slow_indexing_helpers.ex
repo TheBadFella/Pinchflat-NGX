@@ -345,15 +345,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
     {successes, errors} = Enum.split_with(results, &match?({:ok, _}, &1))
 
-    # Missing channel tabs are normal; real errors must not mark a partial index complete.
-    case {successes, Enum.reject(errors, &missing_channel_tab?/1)} do
-      {_, [first_error | _]} ->
+    # Real errors must not mark a partial index complete.
+    case errors do
+      [first_error | _] ->
         first_error
 
-      {[], []} ->
-        hd(errors)
-
-      {successes, []} ->
+      [] ->
         media_attributes =
           successes
           |> Enum.flat_map(fn {:ok, media_attributes} -> media_attributes end)
@@ -469,7 +466,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
       err ->
         log_indexing_failure(url, err)
-        err
+
+        if content_type in [:videos, :shorts, :streams] and missing_channel_tab?(err) do
+          {:ok, []}
+        else
+          err
+        end
     end
   end
 

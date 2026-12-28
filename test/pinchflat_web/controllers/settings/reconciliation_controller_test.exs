@@ -171,6 +171,72 @@ defmodule PinchflatWeb.Settings.ReconciliationControllerTest do
   end
 
   describe "ReconcilePlanLive" do
+    @tag :tmp_dir
+    test "shows the blocking worker during a Local only apply and the final file result", %{
+      conn: conn,
+      tmp_dir: tmp_dir
+    } do
+      source = source_fixture()
+      from_path = Path.join(tmp_dir, "old.jpg")
+      to_path = Path.join(tmp_dir, "new.jpg")
+      File.write!(from_path, "poster")
+
+      {:ok, source} =
+        Pinchflat.Sources.update_source(source, %{poster_filepath: from_path}, run_post_commit_tasks: false)
+
+      {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :ready, source_id: source.id, move_count: 1})
+
+      assert 1 =
+               Reconciliation.create_plan_items([
+                 %{
+                   reconcile_plan_id: plan.id,
+                   source_id: source.id,
+                   action: :move,
+                   attribute: "source_poster",
+                   status: :planned,
+                   from_path: from_path,
+                   to_path: to_path
+                 }
+               ])
+
+      prior_timeout = Application.fetch_env!(:pinchflat, :reconcile_wait_timeout_ms)
+      Application.put_env(:pinchflat, :reconcile_wait_timeout_ms, 5_000)
+      on_exit(fn -> Application.put_env(:pinchflat, :reconcile_wait_timeout_ms, prior_timeout) end)
+
+      {:ok, blocker} = Oban.insert(Pinchflat.JobFixtures.TestJobWorker.new(%{}))
+      blocker = Repo.update!(Ecto.Changeset.change(blocker, state: "executing"))
+
+      conn = post(conn, ~p"/reconciliation/apply/#{plan.id}")
+      assert redirected_to(conn) == ~p"/reconciliation"
+      [job] = all_enqueued(worker: ReconcileWorker)
+      job = Repo.update!(Ecto.Changeset.change(job, state: "executing", attempted_at: DateTime.utc_now()))
+      task = Task.async(fn -> ReconcileWorker.perform(job) end)
+
+      try do
+        assert {:ok, view, _html} = live_isolated(recycle(conn), Pinchflat.Settings.ReconcilePlanLive)
+
+        assert eventually(fn ->
+                 send(view.pid, :tick)
+                 render(view) =~ "Waiting for running jobs to finish: TestJobWorker"
+               end)
+
+        refute has_element?(view, "[role=progressbar]")
+        assert File.exists?(from_path)
+        refute File.exists?(to_path)
+
+        Repo.update!(Ecto.Changeset.change(blocker, state: "completed"))
+        assert :ok = Task.await(task)
+        send(view.pid, :tick)
+
+        assert has_element?(view, "#reconcile-plan-status", "Applied")
+        assert Repo.reload!(source).poster_filepath == to_path
+        assert File.read!(to_path) == "poster"
+        refute File.exists?(from_path)
+      after
+        Task.shutdown(task, :brutal_kill)
+      end
+    end
+
     test "keeps refreshing via tick while a plan is building", %{conn: conn} do
       original_interval = Application.get_env(:pinchflat, :reconcile_poll_interval_ms)
       Application.put_env(:pinchflat, :reconcile_poll_interval_ms, 20)
@@ -219,7 +285,47 @@ defmodule PinchflatWeb.Settings.ReconciliationControllerTest do
       applying_html = render(view)
 
       refute applying_html =~ timeout_message
-      assert applying_html =~ "Applying"
+      assert applying_html =~ "Preparing to apply"
+    end
+
+    test "shows completed actions only once the worker is processing files", %{conn: conn} do
+      {:ok, plan} = Reconciliation.create_plan(%{mode: :local, status: :ready, move_count: 2})
+      {:ok, job} = ReconcileWorker.kickoff_apply(plan)
+
+      {:ok, _plan} = Reconciliation.update_plan(plan, %{status: :applying})
+
+      Repo.update!(
+        Ecto.Changeset.change(job,
+          state: "executing",
+          attempted_at: DateTime.add(DateTime.utc_now(), -64),
+          meta: %{"reconcile_stage" => "processing"}
+        )
+      )
+
+      assert 2 =
+               Reconciliation.create_plan_items(
+                 Enum.map([:done, :planned], fn status ->
+                   %{reconcile_plan_id: plan.id, action: :move, attribute: "media", status: status}
+                 end)
+               )
+
+      assert {:ok, view, html} = live_isolated(conn, Pinchflat.Settings.ReconcilePlanLive)
+      assert has_element?(view, "#reconcile-plan-status", "Processing files")
+      assert html =~ "Elapsed time: 1m"
+      assert html =~ "1 of 2 actions finished (50%)"
+      assert has_element?(view, ~s([role="progressbar"][aria-valuenow="50"]))
+    end
+  end
+
+  defp eventually(check, attempts \\ 50)
+  defp eventually(check, 0), do: check.()
+
+  defp eventually(check, attempts) do
+    if check.() do
+      true
+    else
+      Process.sleep(20)
+      eventually(check, attempts - 1)
     end
   end
 end
