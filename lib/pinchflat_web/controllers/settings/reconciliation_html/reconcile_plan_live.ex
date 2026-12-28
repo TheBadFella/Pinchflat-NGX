@@ -6,6 +6,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   alias Pinchflat.Repo
   alias Pinchflat.Reconciliation
+  alias Pinchflat.Reconciliation.ReconcileWorker
   alias Pinchflat.Utils.NumberUtils
 
   @limit 20
@@ -49,20 +50,28 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
         </div>
       </div>
 
-      <p class="text-sm mb-4">
-        <span class="text-theme-on-surface-muted">Status:</span>
-        <span class={status_class(@plan)}>{status_line(@plan)}</span>
-      </p>
+      <div class="text-sm mb-4">
+        <p id="reconcile-plan-status" role="status" class="break-words">
+          <span class="text-theme-on-surface-muted">Status:</span>
+          <span class={status_class(@plan)}>{status_line(@plan, @apply_run)}</span>
+        </p>
 
-      <div :if={@plan.status == :applying && @progress.total > 0} class="mb-4">
-        <div class="flex justify-between text-sm mb-1">
-          <span class="text-theme-on-surface-muted">Progress</span>
-          <span class="text-theme-on-surface font-medium">
-            {@progress.processed} of {@progress.total} finished ({@progress.percent}%)
-          </span>
-        </div>
+        <p :if={@apply_run && @apply_run.started_at} class="text-theme-on-surface-muted mt-1">
+          Elapsed time: {elapsed_time(@apply_run.started_at)}
+        </p>
+      </div>
 
-        <div class="w-full bg-theme-surface-4 rounded-full h-2.5">
+      <div :if={@progress} class="mb-4">
+        <p class="text-sm text-theme-on-surface font-medium mb-1">
+          {@progress.processed} of {@progress.total} actions finished ({@progress.percent}%)
+        </p>
+
+        <div
+          class="w-full bg-theme-surface-4 rounded-full h-2.5"
+          role="progressbar"
+          aria-label="Reconciliation actions finished"
+          aria-valuenow={@progress.percent}
+        >
           <div class="bg-theme-primary h-2.5 rounded-full transition-all" style={"width: #{@progress.percent}%"}></div>
         </div>
       </div>
@@ -207,6 +216,7 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
         total_pages = max(ceil(total_record_count / @limit), 1)
         page = NumberUtils.clamp(page, 1, total_pages)
         records = query |> limit(^@limit) |> offset(^((page - 1) * @limit)) |> Repo.all()
+        apply_run = if plan.status == :applying, do: ReconcileWorker.running_apply(plan.id)
 
         socket
         |> assign(
@@ -215,11 +225,21 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
           page: page,
           records: records,
           total_pages: total_pages,
-          progress: Reconciliation.apply_progress(plan)
+          apply_run: apply_run,
+          progress: apply_progress(plan, apply_run)
         )
         |> maybe_schedule_tick()
     end
   end
+
+  defp apply_progress(plan, %{stage: "processing"}) do
+    case Reconciliation.apply_progress(plan) do
+      %{total: 0} -> nil
+      progress -> progress
+    end
+  end
+
+  defp apply_progress(_plan, _apply_run), do: nil
 
   # Schedules one progress-poll tick while a plan is building or applying,
   # guarding against stacking timers (job:state reloads and ticks both flow through load_assigns)
@@ -295,6 +315,13 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   defp maybe_append_redownload_warning(text, _plan), do: text
 
+  defp status_line(%{status: :applying}, %{stage: "waiting", blockers: workers}),
+    do: "Waiting for running jobs to finish: #{workers}"
+
+  defp status_line(%{status: :applying}, %{stage: "processing"}), do: "Processing files"
+  defp status_line(%{status: :applying}, _apply_run), do: "Preparing to apply"
+  defp status_line(plan, _apply_run), do: status_line(plan)
+
   defp status_line(%{status: :building}), do: "Scan in progress — this report fills in as it builds"
 
   defp status_line(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
@@ -302,7 +329,6 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
   end
 
   defp status_line(%{status: :ready}), do: "Ready to review — nothing has been changed yet"
-  defp status_line(%{status: :applying}), do: "Applying — waiting for running jobs, then moving files"
 
   defp status_line(%{status: :applied} = plan) do
     error_suffix = if plan.error_count > 0, do: " (#{plan.error_count} row(s) failed — see details below)", else: ""
@@ -312,6 +338,11 @@ defmodule Pinchflat.Settings.ReconcilePlanLive do
 
   defp status_line(%{status: :failed} = plan), do: "Failed: #{plan.error_message}"
   defp status_line(%{status: :stale}), do: "Stale — superseded by a newer run or a settings change"
+
+  defp elapsed_time(started_at) do
+    seconds = max(DateTime.diff(DateTime.utc_now(), started_at), 0)
+    "#{div(seconds, 60)}m #{rem(seconds, 60)}s"
+  end
 
   defp status_class(%{status: :ready, error_message: message}) when is_binary(message) and message != "" do
     "theme-status-warning"
