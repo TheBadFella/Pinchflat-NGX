@@ -7,7 +7,7 @@
 set -eu
 
 # renovate: datasource=github-releases depName=quickjs-ng/quickjs extractVersion=^v(?<version>.+)$
-QUICKJS_NG_VERSION="0.18.0"
+QUICKJS_NG_VERSION="0.19.0"
 DOWNLOAD_PREFIX="${QUICKJS_NG_DOWNLOAD_PREFIX:-https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_NG_VERSION}}"
 LICENSE_URL="${QUICKJS_NG_LICENSE_URL:-https://raw.githubusercontent.com/quickjs-ng/quickjs/v${QUICKJS_NG_VERSION}/LICENSE}"
 LICENSE_SHA256="96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171"
