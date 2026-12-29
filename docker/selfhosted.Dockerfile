@@ -78,7 +78,10 @@ COPY lib lib
 COPY assets assets
 
 # Compile assets
-RUN yarn --cwd assets install && mix assets.deploy && mix compile
+COPY docker/install-tailwind.exs /tmp/install-tailwind.exs
+RUN yarn --cwd assets install && \
+    mix run --no-start /tmp/install-tailwind.exs && \
+    mix assets.deploy
 
 # Changes to config/runtime.exs don't require recompiling the code
 COPY config/runtime.exs config/
