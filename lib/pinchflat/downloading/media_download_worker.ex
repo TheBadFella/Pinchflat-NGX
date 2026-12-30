@@ -728,10 +728,41 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         {:ok, :non_retry}
 
       :transient ->
-        persist_download_failure(media_item, :transient, should_force)
-        {:error, :download_failed}
+        case upcoming_delay(message) do
+          nil ->
+            persist_download_failure(media_item, :transient, should_force)
+            {:error, :download_failed}
+
+          seconds ->
+            next_check = DateTime.add(DateTime.utc_now(), seconds, :second)
+
+            maybe_update_progress(job_id, %{
+              progress_status: "Waiting for broadcast. Next check at #{format_utc_datetime(next_check)} UTC"
+            })
+
+            {:snooze, seconds}
+        end
     end
   end
+
+  # YouTube rounds its countdowns. Leave time for the broadcast to start,
+  # but recheck distant events daily in case the schedule changes.
+  @countdown_units %{"second" => 1, "minute" => 60, "hour" => 3600, "day" => 86_400, "week" => 604_800}
+  @countdown ~r/This live event will begin in (\d{1,5}) (second|minute|hour|day|week)s?\.?\s*\z/
+
+  defp upcoming_delay(message) when is_binary(message) do
+    case Regex.run(@countdown, message) do
+      [_, value, unit] ->
+        interval = String.to_integer(value) * Map.fetch!(@countdown_units, unit)
+        min(interval + @post_live_recheck_seconds, 86_400)
+
+      nil ->
+        if Regex.match?(~r/This live event will begin in a few moments\.?\s*\z/, message),
+          do: @post_live_recheck_seconds
+    end
+  end
+
+  defp upcoming_delay(_), do: nil
 
   defp persist_download_failure(media_item, error_type, should_force) do
     current_media_item = Repo.reload!(media_item)

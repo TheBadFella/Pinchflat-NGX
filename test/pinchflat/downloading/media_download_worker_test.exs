@@ -776,6 +776,32 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
     end
   end
 
+  describe "perform/1 for scheduled YouTube broadcasts" do
+    test "snoozes a countdown without permanently blocking the recording" do
+      item = media_item_fixture(%{media_filepath: nil, livestream: true})
+
+      expect(YtDlpRunnerMock, :run, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl ->
+          {:error, "ERROR: [youtube] example: This live event will begin in 5 hours.\n", 1}
+      end)
+
+      {:ok, task} = MediaDownloadWorker.kickoff_with_task(item)
+      job = Repo.get!(Oban.Job, task.job_id)
+
+      assert {:snooze, 19_800} = MediaDownloadWorker.perform(job)
+      assert Repo.reload!(task).progress_status =~ "Waiting for broadcast"
+      refute Repo.reload!(item).prevent_download
+    end
+
+    test "caps distant countdowns at one day", %{media_item: item} do
+      expect(YtDlpRunnerMock, :run, fn
+        _url, :download, _opts, _ot, _addl -> {:error, "This live event will begin in 2 days.", 1}
+      end)
+
+      assert {:snooze, 86_400} = perform_job(MediaDownloadWorker, %{id: item.id})
+    end
+  end
+
   describe "perform/1 when testing non-downloadable media" do
     test "does not retry the job if the media is currently not downloadable" do
       media_item = media_item_fixture(%{media_filepath: nil, livestream: true})
