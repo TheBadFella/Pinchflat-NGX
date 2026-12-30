@@ -29,11 +29,11 @@ fi
 case "$target_platform" in
   "linux/amd64")
     asset="qjs-linux-x86_64"
-    sha256="85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d"
+    sha256="a3ccc5e977de30b9441a9100fa07479f2e307330d9df6cd62dec0ea7e14393cb"
     ;;
   "linux/arm64")
     asset="qjs-linux-aarch64"
-    sha256="2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c"
+    sha256="c2169b136a273bd2663285eced4f6a192ed2d1786bc29e3e24b723dbd4ddbf12"
     ;;
   *)
     echo "Unsupported platform for QuickJS-NG ${QUICKJS_NG_VERSION}: ${target_platform}" >&2
