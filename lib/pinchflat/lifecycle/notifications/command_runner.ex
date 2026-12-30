@@ -25,11 +25,41 @@ defmodule Pinchflat.Lifecycle.Notifications.CommandRunner do
   def run([], _), do: {:error, :no_servers}
 
   def run(endpoints, command_opts) do
-    endpoints =
+    {markdown, plain} =
       endpoints
       |> List.wrap()
       |> Enum.map(&normalize_endpoint/1)
+      |> Enum.split_with(&discord_markdown?/1)
 
+    # Apprise's text-to-Markdown conversion backslash-escapes every punctuation mark,
+    # which breaks links. Send Discord embeds Markdown that we escape ourselves.
+    markdown_opts =
+      if Keyword.has_key?(command_opts, :body),
+        do: [input_format: "markdown"] ++ Keyword.update!(command_opts, :body, &escape_markdown/1),
+        else: command_opts
+
+    [{plain, command_opts}, {markdown, markdown_opts}]
+    |> Enum.reject(fn {servers, _} -> servers == [] end)
+    |> Enum.map(fn {servers, opts} -> run_apprise(servers, opts) end)
+    |> then(fn results -> Enum.find(results, List.first(results), &match?({:error, _}, &1)) end)
+  end
+
+  # Escapes everything except links, so names and titles stay literal
+  defp escape_markdown(text) do
+    ~r{https?://[^\s<>\[\]()*`|\\]+}
+    |> Regex.split(text, include_captures: true)
+    |> Enum.map_every(2, &String.replace(&1, ~r/[[:punct:]]/, "\\\\\\0"))
+    |> Enum.join()
+  end
+
+  defp discord_markdown?(endpoint) when is_binary(endpoint) do
+    uri = URI.parse(endpoint)
+    discord_webhook?(uri) and URI.decode_query(uri.query || "")["format"] == "markdown"
+  end
+
+  defp discord_markdown?(_), do: false
+
+  defp run_apprise(endpoints, command_opts) do
     default_opts = [:verbose]
     parsed_opts = CliUtils.parse_options(default_opts ++ command_opts)
 

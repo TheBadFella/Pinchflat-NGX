@@ -93,6 +93,17 @@ defmodule Pinchflat.Lifecycle.Notifications.CommandRunnerTest do
     end
   end
 
+  describe "run/2 with Discord" do
+    test "escapes text but leaves links intact" do
+      args =
+        record_arguments(fn ->
+          assert {:ok, ""} = Runner.run("discord://123/abc", body: "A_B.\n\nhttps://sub.example.com/sources/1")
+        end)
+
+      assert Enum.join(args, "\n") =~ "A\\_B\\.\nhttps://sub.example.com/sources/1"
+    end
+  end
+
   describe "normalize_endpoint/1" do
     test "appends format=markdown to discord webhook URLs without query params" do
       assert Runner.normalize_endpoint("https://discord.com/api/webhooks/123/abc") ==
@@ -146,7 +157,11 @@ defmodule Pinchflat.Lifecycle.Notifications.CommandRunnerTest do
                    Runner.run(["json://receiver.invalid", "discord://123/abc"], body: body)
         end)
 
-      assert args == ["--verbose", "--body", body, "json://receiver.invalid", "discord://123/abc?format=markdown"]
+      escaped = "\\*unmatched \\_underscore \\[link\\]\\( \\`code \\<tag\\> \\& text"
+
+      assert args ==
+               ["--verbose", "--body", body, "json://receiver.invalid"] ++
+                 ["--verbose", "--input-format", "markdown", "--body", escaped, "discord://123/abc?format=markdown"]
     end
 
     test "installed Apprise CLI sends embeds only for Discord endpoints" do
@@ -158,11 +173,13 @@ defmodule Pinchflat.Lifecycle.Notifications.CommandRunnerTest do
         "explicit_text" => "https://discord.com/api/webhooks/123/abc?format=text"
       }
 
+      body = "*unmatched _underscore https://a.example.com/sources/1"
+
       cases =
         Map.new(endpoints, fn {name, endpoint} ->
           argv =
             record_arguments(fn ->
-              assert {:ok, ""} = Runner.run(endpoint, title: "New media found", body: "*unmatched _underscore")
+              assert {:ok, ""} = Runner.run(endpoint, title: "New media found", body: body)
             end)
 
           {name, argv}
@@ -194,7 +211,7 @@ defmodule Pinchflat.Lifecycle.Notifications.CommandRunnerTest do
     File.mkdir_p!(directory)
     script = Path.join(directory, "record.sh")
     output = Path.join(directory, "arguments.txt")
-    File.write!(script, "#!/bin/sh\nprintf '%s\\n' \"$@\" > '#{output}'\nprintf '%s\\n' \"$@\"\nexit #{exit_status}\n")
+    File.write!(script, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '#{output}'\nprintf '%s\\n' \"$@\"\nexit #{exit_status}\n")
     File.chmod!(script, 0o700)
 
     try do
