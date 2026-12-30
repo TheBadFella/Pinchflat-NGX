@@ -46,14 +46,20 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
 
   Returns `{short_label, full_label}`.
   """
-  def index_frequency_labels(%{fast_index: true, index_frequency_minutes: minutes}) do
+  def index_frequency_labels(%{fast_index: true, index_frequency_minutes: minutes} = source) do
+    fast_minutes = source.fast_index_frequency_minutes
+
     full_index =
       if minutes > 0,
         do: "a full index every #{index_frequency_phrase(minutes)}",
         else: "a full index when the source is added"
 
     {full_interval, _} = index_frequency_labels(%{index_frequency_minutes: minutes})
-    {"10 Min · #{full_interval}", "Fast indexing checks for new uploads every 10 minutes, with #{full_index}"}
+    {fast_short, _} = index_frequency_labels(%{index_frequency_minutes: fast_minutes})
+    fast_phrase = index_frequency_phrase(fast_minutes)
+
+    {"#{fast_short} · #{full_interval}",
+     "Fast indexing checks for new uploads every #{fast_phrase}, with #{full_index}"}
   end
 
   def index_frequency_labels(%{index_frequency_minutes: minutes}) when is_integer(minutes) and minutes > 0 do

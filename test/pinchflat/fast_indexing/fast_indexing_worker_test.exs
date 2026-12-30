@@ -12,6 +12,20 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorkerTest do
   alias Pinchflat.Sources.Source
 
   describe "kickoff_with_task/2" do
+    test "uses the source's fast index frequency and reschedules when it changes" do
+      expect(HTTPClientMock, :get, fn _url -> {:ok, ""} end)
+      source = source_fixture(%{fast_index: true, fast_index_frequency_minutes: 180})
+
+      perform_job(FastIndexingWorker, %{id: source.id})
+
+      assert_enqueued(worker: FastIndexingWorker, args: %{"id" => source.id}, scheduled_at: now_plus(180, :minutes))
+
+      assert {:ok, _} = Pinchflat.Sources.update_source(source, %{fast_index_frequency_minutes: 60})
+      assert [%{scheduled_at: scheduled_at}] = all_enqueued(worker: FastIndexingWorker)
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) <= 5
+      assert {:error, _} = Pinchflat.Sources.update_source(source, %{fast_index_frequency_minutes: 1})
+    end
+
     test "starts the worker" do
       source = source_fixture(fast_index: true)
 
@@ -44,7 +58,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorkerTest do
       assert_enqueued(
         worker: FastIndexingWorker,
         args: %{"id" => source.id},
-        scheduled_at: now_plus(Source.fast_index_frequency(), :minutes)
+        scheduled_at: now_plus(10, :minutes)
       )
     end
 
@@ -74,7 +88,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorkerTest do
       assert_enqueued(
         worker: FastIndexingWorker,
         args: %{"id" => source.id},
-        scheduled_at: now_plus(Source.fast_index_frequency(), :minutes)
+        scheduled_at: now_plus(10, :minutes)
       )
     end
 

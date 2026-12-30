@@ -161,7 +161,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorker do
     if source.fast_index do
       Tasks.delete_pending_tasks_for(source, "FastIndexingWorker")
 
-      next_run_in = Source.fast_index_frequency() * 60
+      next_run_in = source.fast_index_frequency_minutes * 60
 
       %{id: source.id}
       |> FastIndexingWorker.new(schedule_in: next_run_in)

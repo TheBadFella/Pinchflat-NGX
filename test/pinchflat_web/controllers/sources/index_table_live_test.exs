@@ -795,10 +795,18 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLiveTest do
       assert {"Monthly", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: 43_200})
 
       assert {"10 Min · Monthly", _} =
-               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: 43_200})
+               IndexTableLive.index_frequency_labels(%{
+                 fast_index: true,
+                 fast_index_frequency_minutes: 10,
+                 index_frequency_minutes: 43_200
+               })
 
       assert {"10 Min · Once", _} =
-               IndexTableLive.index_frequency_labels(%{fast_index: true, index_frequency_minutes: -1})
+               IndexTableLive.index_frequency_labels(%{
+                 fast_index: true,
+                 fast_index_frequency_minutes: 10,
+                 index_frequency_minutes: -1
+               })
 
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{fast_index: false, index_frequency_minutes: 0})
       assert {"Once", _} = IndexTableLive.index_frequency_labels(%{index_frequency_minutes: -1})

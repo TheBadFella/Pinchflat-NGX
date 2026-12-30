@@ -1148,6 +1148,15 @@ defmodule PinchflatWeb.Sources.SourceHTML do
     ]
   end
 
+  def friendly_fast_index_frequencies do
+    frequencies =
+      for {label, minutes} <- friendly_index_frequencies(), minutes > 0 do
+        {String.replace(label, " (recommended)", ""), minutes}
+      end
+
+    [{"10 minutes (default)", 10} | frequencies]
+  end
+
   def friendly_cookie_behaviours do
     [
       {"Disabled", :disabled},
@@ -1275,7 +1284,12 @@ defmodule PinchflatWeb.Sources.SourceHTML do
         index_frequency_label(source.index_frequency_minutes),
         "How often the full channel or playlist is re-read"
       ),
-      field("Fast indexing", yes_no(source.fast_index), "Checks the RSS feed every 10 minutes for brand-new uploads"),
+      field("Fast indexing", yes_no(source.fast_index), "Checks the RSS feed for brand-new uploads"),
+      field(
+        "Fast Index Frequency",
+        source.fast_index && fast_index_frequency_label(source.fast_index_frequency_minutes),
+        nil
+      ),
       field(
         "Index cutoff date",
         format_date(source.index_cutoff_date),
@@ -1675,6 +1689,13 @@ defmodule PinchflatWeb.Sources.SourceHTML do
   end
 
   defp sponsorblock_categories_label(_categories), do: "none"
+
+  defp fast_index_frequency_label(minutes) do
+    case Enum.find(friendly_fast_index_frequencies(), fn {_label, value} -> value == minutes end) do
+      {label, _value} -> label
+      nil -> "Every #{minutes} minutes"
+    end
+  end
 
   defp index_frequency_label(nil), do: nil
 

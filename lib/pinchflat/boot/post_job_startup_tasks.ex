@@ -91,7 +91,7 @@ defmodule Pinchflat.Boot.PostJobStartupTasks do
     if source.fast_index && !pending_task?(source, "FastIndexingWorker") do
       Logger.info("Rescheduling missing fast indexing job for source ##{source.id}")
 
-      FastIndexingWorker.kickoff_with_task(source, schedule_in: Source.fast_index_frequency() * 60)
+      FastIndexingWorker.kickoff_with_task(source, schedule_in: source.fast_index_frequency_minutes * 60)
     end
   end
 

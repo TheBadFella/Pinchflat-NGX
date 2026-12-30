@@ -2564,6 +2564,9 @@ defmodule Pinchflat.Sources do
       {%{enabled: true}, %{fast_index: true}} ->
         FastIndexingHelpers.kickoff_indexing_task(source)
 
+      {%{fast_index_frequency_minutes: _}, %{enabled: true, fast_index: true}} ->
+        FastIndexingHelpers.kickoff_indexing_task(source)
+
       {%{fast_index: false}, _} ->
         Tasks.delete_pending_tasks_for(source, "FastIndexingWorker", include_executing: true)
 

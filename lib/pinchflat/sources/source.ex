@@ -59,6 +59,7 @@ defmodule Pinchflat.Sources.Source do
     series_directory
     index_frequency_minutes
     fast_index
+    fast_index_frequency_minutes
     cookie_behaviour
     cookie_site
     player_client
@@ -245,6 +246,7 @@ defmodule Pinchflat.Sources.Source do
     field :source_type, Ecto.Enum, values: [:automatic, :channel, :playlist, :video], virtual: true, default: :automatic
     field :index_frequency_minutes, :integer, default: 60 * 24
     field :fast_index, :boolean, default: false
+    field :fast_index_frequency_minutes, :integer, default: 10
     field :cookie_behaviour, Ecto.Enum, values: [:disabled, :when_needed, :all_operations], default: :disabled
     field :cookie_site, :string
     field :player_client, Ecto.Enum, values: @player_client_values
@@ -515,6 +517,7 @@ defmodule Pinchflat.Sources.Source do
     |> validate_download_subdirectory()
     |> validate_min_and_max_durations()
     |> validate_number(:download_cutoff_days, greater_than: 0)
+    |> validate_number(:fast_index_frequency_minutes, greater_than_or_equal_to: 10)
     |> validate_download_cutoff_exclusivity()
     |> validate_index_cutoff_date()
     |> normalize_player_client_fallbacks()
@@ -633,12 +636,6 @@ defmodule Pinchflat.Sources.Source do
   collection_type, which is populated from inspected source metadata.
   """
   def source_type_options, do: @source_type_options
-
-  @doc false
-  def fast_index_frequency do
-    # minutes
-    10
-  end
 
   @doc false
   def filepath_attributes do

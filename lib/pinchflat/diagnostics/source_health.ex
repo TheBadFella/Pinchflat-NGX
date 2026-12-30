@@ -19,7 +19,16 @@ defmodule Pinchflat.Diagnostics.SourceHealth do
     sources =
       Repo.all(
         from s in Source,
-          select: map(s, [:id, :custom_name, :enabled, :fast_index, :index_frequency_minutes, :last_indexed_at])
+          select:
+            map(s, [
+              :id,
+              :custom_name,
+              :enabled,
+              :fast_index,
+              :fast_index_frequency_minutes,
+              :index_frequency_minutes,
+              :last_indexed_at
+            ])
       )
 
     evidence =
@@ -66,7 +75,7 @@ defmodule Pinchflat.Diagnostics.SourceHealth do
 
   def classify(source, evidence, now, queues, hold) do
     queue = if source.fast_index, do: :fast_indexing, else: :media_collection_indexing
-    minutes = if source.fast_index, do: Source.fast_index_frequency(), else: source.index_frequency_minutes
+    minutes = if source.fast_index, do: source.fast_index_frequency_minutes, else: source.index_frequency_minutes
     completed = evidence |> Enum.filter(&(&1.state == "completed")) |> Enum.map(& &1.completed_at) |> latest()
     success = if source.fast_index, do: completed, else: latest([source.last_indexed_at, completed])
 
