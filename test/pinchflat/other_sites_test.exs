@@ -40,6 +40,13 @@ defmodule Pinchflat.OtherSitesTest do
     {:ok, base_dir: base_dir}
   end
 
+  test "drops the Bilibili English site prefix that yt-dlp does not recognise" do
+    assert OtherSites.validate_url("https://www.bilibili.com/en/video/BV1cSUDzQEVo/") ==
+             {:ok, "https://www.bilibili.com/video/BV1cSUDzQEVo/"}
+
+    assert OtherSites.validate_url("https://example.com/en/video/1") == {:ok, "https://example.com/en/video/1"}
+  end
+
   test "inspect_url and download use the site cookie snapshot and never the global file" do
     profile =
       media_profile_fixture(%{

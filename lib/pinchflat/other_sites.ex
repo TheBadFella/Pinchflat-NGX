@@ -28,7 +28,8 @@ defmodule Pinchflat.OtherSites do
           {:error, :youtube_url}
 
         true ->
-          {:ok, URI.to_string(%{uri | host: String.downcase(uri.host), fragment: nil})}
+          uri = %{uri | host: String.downcase(uri.host), fragment: nil}
+          {:ok, URI.to_string(normalize_site_path(uri))}
       end
     else
       false -> {:error, :url_too_long}
@@ -37,6 +38,13 @@ defmodule Pinchflat.OtherSites do
   end
 
   def validate_url(_), do: {:error, :invalid_url}
+
+  # yt-dlp only recognises Bilibili videos without the English site's /en prefix
+  defp normalize_site_path(%URI{host: host, path: "/en/video/" <> rest} = uri)
+       when host in ["bilibili.com", "www.bilibili.com"],
+       do: %{uri | path: "/video/" <> rest}
+
+  defp normalize_site_path(uri), do: uri
 
   @doc "Fetches a single video's details without downloading it. Returns {:ok, map} | {:error, reason}."
   def inspect_url(url, site \\ nil) do
