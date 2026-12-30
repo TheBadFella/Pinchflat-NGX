@@ -516,7 +516,6 @@ defmodule Pinchflat.Sources.Source do
     |> validate_min_and_max_durations()
     |> validate_number(:download_cutoff_days, greater_than: 0)
     |> validate_download_cutoff_exclusivity()
-    |> validate_index_cutoff_date()
     |> normalize_player_client_fallbacks()
     |> validate_player_client_fallbacks()
     |> validate_player_client_cookie_compatibility()
@@ -988,9 +987,6 @@ defmodule Pinchflat.Sources.Source do
     end
   end
 
-  # An indexing cutoff after the download cutoff would stop indexing before
-  # reaching media the download cutoff still allows — that media would never be
-  # indexed, so it could never be downloaded
   # Cutoffs and download filters choose media from a channel or playlist. On a
   # single video source they can only block the one video the user asked for,
   # and the form hides them, so a value left over from another source type is cleared.
@@ -1047,19 +1043,6 @@ defmodule Pinchflat.Sources.Source do
     case get_field(changeset, :collection_type) do
       nil -> get_field(changeset, :source_type) == :video
       collection_type -> collection_type == :video
-    end
-  end
-
-  defp validate_index_cutoff_date(changeset) do
-    video_source? = video_source_changeset?(changeset)
-
-    index_cutoff = get_field(changeset, :index_cutoff_date)
-    download_cutoff = effective_download_cutoff_date(changeset)
-
-    if not video_source? && index_cutoff && download_cutoff && Date.compare(index_cutoff, download_cutoff) == :gt do
-      add_error(changeset, :index_cutoff_date, "must be on or before the download cutoff date")
-    else
-      changeset
     end
   end
 

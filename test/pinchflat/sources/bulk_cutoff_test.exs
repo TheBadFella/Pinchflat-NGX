@@ -110,10 +110,8 @@ defmodule Pinchflat.Sources.BulkCutoffTest do
     assert is_nil(updated.download_cutoff_days)
   end
 
-  test "invalid dates, invalid selections and indexing conflicts change nothing" do
+  test "invalid dates and invalid selections change nothing" do
     valid = source_fixture()
-    conflict = source_fixture(index_cutoff_date: ~D[2026-02-01], download_cutoff_date: ~D[2026-03-01])
-    assert {:error, _} = BulkCutoff.preview(["#{valid.id}", "#{conflict.id}"], "2026-01-01")
 
     for value <- [nil, "bad", "2026-02-30", %{}] do
       assert {:error, _} = BulkCutoff.preview(["#{valid.id}"], value)

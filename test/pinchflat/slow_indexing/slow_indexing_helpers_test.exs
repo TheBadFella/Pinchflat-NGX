@@ -839,44 +839,6 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       end
     end
 
-    test "real yt-dlp stops at the download cutoff date without an indexing cutoff" do
-      today = Date.utc_today()
-      download_cutoff = Date.add(today, -30)
-      profile = media_profile_fixture(%{download_source_images: false})
-
-      for was_forced <- [false, true] do
-        source =
-          source_fixture(%{
-            original_url: "https://www.youtube.com/@fixture/videos",
-            index_cutoff_date: nil,
-            download_cutoff_date: download_cutoff,
-            media_profile_id: profile.id,
-            download_media: false
-          })
-
-        expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes_for_collection, opts, template, _runner_opts ->
-          filepath = Pinchflat.Utils.FilesystemUtils.generate_metadata_tmpfile(:json)
-          on_exit(fn -> File.rm(filepath) end)
-
-          args =
-            ["test/support/scripts/index_cutoff_fixture.py"] ++
-              Pinchflat.Utils.CliUtils.parse_options(opts) ++ ["--print-to-file", template, filepath]
-
-          {output, 0} = System.cmd("python3", args)
-          assert %{"visited" => ["undated", "recent", "old"], "status" => 101} = Jason.decode!(output)
-
-          File.read(filepath)
-        end)
-
-        items = SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source, was_forced: was_forced)
-
-        assert Enum.sort(Enum.map(items, & &1.media_id)) == ["recent", "undated"]
-
-        assert Enum.sort(Enum.map(Pinchflat.Repo.preload(source, :media_items).media_items, & &1.media_id)) ==
-                 ["recent", "undated"]
-      end
-    end
-
     test "a channel with an indexing cutoff date passes break filters to every tab" do
       source =
         source_fixture(%{
@@ -1144,9 +1106,9 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
   end
 
   describe "index_and_enqueue_download_for_media_items when testing dateafter options" do
-    test "uses dateafter when download_cutoff_date is set" do
+    test "uses dateafter when index_cutoff_date is set" do
       cutoff_date = Date.utc_today() |> Date.add(-10)
-      source = source_fixture(%{download_cutoff_date: cutoff_date})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: cutoff_date})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         expected_dateafter = Date.to_iso8601(cutoff_date, :basic)
@@ -1158,12 +1120,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
     end
 
-    test "uses the effective rolling cutoff for dateafter" do
-      source = source_fixture(%{download_cutoff_days: 30})
-      expected_dateafter = Date.utc_today() |> Date.add(-30) |> Date.to_iso8601(:basic)
+    test "a download cutoff does not limit how far back indexing looks" do
+      source = source_fixture(%{collection_type: :channel, download_cutoff_days: 30})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
-        assert Keyword.get(opts, :dateafter) == expected_dateafter
+        refute Keyword.has_key?(opts, :dateafter)
+        refute :break_on_reject in opts
 
         {:ok, source_attributes_return_fixture()}
       end)
@@ -1196,7 +1158,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       # Old cutoff date (30 days ago)
       old_cutoff = Date.utc_today() |> Date.add(-30)
       # Retention of 5 days means we only need to scan ~8 days (5 + 3 buffer)
-      source = source_fixture(%{download_cutoff_date: old_cutoff, retention_period_days: 5})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: old_cutoff, retention_period_days: 5})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         {:dateafter, dateafter_value} = Enum.find(opts, fn opt -> match?({:dateafter, _}, opt) end)
@@ -1216,7 +1178,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       # Recent cutoff date (2 days ago)
       recent_cutoff = Date.utc_today() |> Date.add(-2)
       # Retention of 30 days would mean scanning 33 days (30 + 3 buffer)
-      source = source_fixture(%{download_cutoff_date: recent_cutoff, retention_period_days: 30})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: recent_cutoff, retention_period_days: 30})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         expected_dateafter = Date.to_iso8601(recent_cutoff, :basic)
@@ -1229,7 +1191,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
     end
 
     test "does not use dateafter when neither cutoff nor retention is set" do
-      source = source_fixture(%{download_cutoff_date: nil, retention_period_days: nil})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: nil, retention_period_days: nil})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         refute Keyword.has_key?(opts, :dateafter)
@@ -1241,7 +1203,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
     end
 
     test "does not use dateafter when retention is 0 (keep forever) and no cutoff" do
-      source = source_fixture(%{download_cutoff_date: nil, retention_period_days: 0})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: nil, retention_period_days: 0})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         refute Keyword.has_key?(opts, :dateafter)
@@ -1254,7 +1216,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
 
     test "uses cutoff date when retention is 0 (keep forever)" do
       cutoff_date = Date.utc_today() |> Date.add(-10)
-      source = source_fixture(%{download_cutoff_date: cutoff_date, retention_period_days: 0})
+      source = source_fixture(%{collection_type: :channel, index_cutoff_date: cutoff_date, retention_period_days: 0})
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         expected_dateafter = Date.to_iso8601(cutoff_date, :basic)
@@ -1266,14 +1228,13 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
     end
 
-    test "a channel download cutoff stops every tab's crawl at that date" do
+    test "a channel indexing cutoff stops every tab's crawl at that date" do
       cutoff_date = Date.utc_today() |> Date.add(-10)
 
       source =
         source_fixture(%{
           collection_type: :channel,
-          download_cutoff_date: cutoff_date,
-          index_cutoff_date: nil
+          index_cutoff_date: cutoff_date
         })
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
@@ -1281,7 +1242,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
 
         assert Keyword.get(opts, :dateafter) == expected_dateafter
         assert :break_on_reject in opts
-        refute Keyword.has_key?(opts, :break_match_filters)
+        assert Keyword.has_key?(opts, :break_match_filters)
 
         {:ok, source_attributes_return_fixture()}
       end)
@@ -1296,9 +1257,9 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
         source_fixture(%{
           collection_type: :channel,
           media_profile_id: profile.id,
-          download_cutoff_date: nil,
-          retention_period_days: nil,
-          index_cutoff_date: nil
+          collection_type: :channel,
+          index_cutoff_date: nil,
+          retention_period_days: nil
         })
 
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
@@ -1331,17 +1292,17 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
       SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
     end
 
-    test "a download cutoff does not stop the crawl for playlists or non-YouTube channels" do
+    test "an indexing cutoff does not stop the crawl for playlists or non-YouTube channels" do
       cutoff_date = Date.utc_today() |> Date.add(-10)
 
       for attrs <- [
             %{collection_type: :playlist},
             %{collection_type: :channel, original_url: "https://example.com/some-channel"}
           ] do
-        source = source_fixture(Map.merge(attrs, %{download_cutoff_date: cutoff_date}))
+        source = source_fixture(Map.merge(attrs, %{index_cutoff_date: cutoff_date}))
 
         expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
-          assert Keyword.has_key?(opts, :dateafter)
+          assert Keyword.has_key?(opts, :dateafter) == (source.collection_type == :channel)
           refute :break_on_reject in opts
 
           {:ok, source_attributes_return_fixture()}

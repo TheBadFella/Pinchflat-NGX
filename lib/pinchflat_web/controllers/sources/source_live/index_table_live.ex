@@ -611,7 +611,7 @@ defmodule PinchflatWeb.Sources.SourceLive.IndexTableLive do
         {:noreply, socket |> assign(:cutoff_confirm, nil) |> put_notice({:error, message})}
 
       {:error, _reason} ->
-        message = "Could not save the download cutoff. Check the source settings and its indexing cutoff."
+        message = "Could not save the download cutoff. Check the source settings."
         {:noreply, socket |> assign(:cutoff_confirm, nil) |> put_notice({:error, message})}
     end
   end

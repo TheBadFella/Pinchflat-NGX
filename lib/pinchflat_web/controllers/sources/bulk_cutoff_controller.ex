@@ -115,11 +115,8 @@ defmodule PinchflatWeb.Sources.BulkCutoffController do
         :missing_cutoff_date ->
           "Pick a cutoff date, or choose No cutoff to remove the cutoff. No sources were changed."
 
-        {:index_cutoff_after, conflicts} ->
-          index_cutoff_message(conflicts)
-
         :invalid_source ->
-          "The cutoff conflicts with a selected source's indexing cutoff or settings. Review the sources and try again."
+          "The cutoff conflicts with a selected source's settings. Review the sources and try again."
 
         :invalid_selection ->
           "Select between 1 and #{Pinchflat.Sources.selection_limit()} available sources " <>
@@ -130,20 +127,5 @@ defmodule PinchflatWeb.Sources.BulkCutoffController do
       end
 
     conn |> put_flash(:error, message) |> redirect(to: SourceHTML.source_list_path(params["return_to"]))
-  end
-
-  # A download cutoff earlier than a source's index cutoff would never be reached, so name those sources and dates.
-  defp index_cutoff_message(conflicts) do
-    latest = conflicts |> Enum.map(fn {_name, date} -> date end) |> Enum.max(Date)
-
-    listed =
-      conflicts
-      |> Enum.take(3)
-      |> Enum.map_join(", ", fn {name, date} -> "#{name} (#{Date.to_iso8601(date)})" end)
-
-    more = if length(conflicts) > 3, do: " and #{length(conflicts) - 3} more", else: ""
-
-    "Nothing changed. The download cutoff can't be earlier than a source's index cutoff: " <>
-      "#{listed}#{more}. Choose #{Date.to_iso8601(latest)} or later, or change those index cutoffs first."
   end
 end

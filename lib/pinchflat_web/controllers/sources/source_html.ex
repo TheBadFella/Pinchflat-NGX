@@ -1279,7 +1279,7 @@ defmodule PinchflatWeb.Sources.SourceHTML do
       field(
         "Index cutoff date",
         format_date(source.index_cutoff_date),
-        "Indexing stops at media published before this date, and that media does not download automatically"
+        "Indexing stops at media published before this date"
       )
     ]
   end

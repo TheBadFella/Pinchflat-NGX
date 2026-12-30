@@ -133,14 +133,13 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       perform_job(MediaCollectionIndexingWorker, %{id: source.id, force: true})
     end
 
-    test "stops a channel tab crawl at the download cutoff date without an indexing cutoff" do
-      download_cutoff = Date.utc_today() |> Date.add(-30)
+    test "stops a channel tab crawl at the indexing cutoff date" do
+      index_cutoff = Date.utc_today() |> Date.add(-30)
 
       source =
         source_fixture(%{
           original_url: "https://www.youtube.com/@fixture/videos",
-          index_cutoff_date: nil,
-          download_cutoff_date: download_cutoff,
+          index_cutoff_date: index_cutoff,
           index_frequency_minutes: 0,
           last_indexed_at: nil,
           download_media: false

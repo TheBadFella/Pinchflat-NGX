@@ -163,24 +163,6 @@ defmodule PinchflatWeb.BulkSourceCutoffTest do
     assert Repo.reload!(rolling).download_cutoff_days == 7
   end
 
-  test "a cutoff earlier than a source's index cutoff names the source and changes nothing", %{conn: conn} do
-    fine = source_fixture(custom_name: "Fine source")
-    conflict = source_fixture(custom_name: "Indexed later", index_cutoff_date: ~D[2026-02-01])
-
-    response =
-      post(conn, "/sources/cutoff/apply_now", %{
-        "source_ids" => ["#{fine.id}", "#{conflict.id}"],
-        "cutoff_date" => "2026-01-01"
-      })
-
-    assert Phoenix.Flash.get(response.assigns.flash, :error) ==
-             "Nothing changed. The download cutoff can't be earlier than a source's index cutoff: " <>
-               "Indexed later (2026-02-01). Choose 2026-02-01 or later, or change those index cutoffs first."
-
-    assert is_nil(Repo.reload!(fine).download_cutoff_date)
-    assert is_nil(Repo.reload!(conflict).download_cutoff_date)
-  end
-
   test "unsigned or expired confirmations cannot update sources", %{conn: conn} do
     source = source_fixture()
 

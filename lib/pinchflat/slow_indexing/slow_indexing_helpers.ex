@@ -734,7 +734,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
   # Builds the --dateafter option for yt-dlp to skip videos older than a calculated
   # effective scan date. This is determined by taking the most recent of:
-  # 1. The source's download_cutoff_date
+  # 1. A channel source's index_cutoff_date
   # 2. Today minus effective source/profile retention minus a buffer
   #
   # The buffer (3 days) accounts for upload delays and timezone differences.
@@ -756,11 +756,12 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     end
   end
 
-  # Calculates the effective scan date by comparing the download_cutoff_date
+  # Calculates the effective scan date by comparing the index_cutoff_date
   # with a retention-based date (if applicable). Returns the more recent of the two,
   # since there's no point scanning videos older than either threshold.
   defp calculate_effective_scan_date(%Source{} = source) do
-    cutoff_date = Source.effective_download_cutoff_date(source)
+    # Playlists aren't ordered by upload date, so the cutoff only applies to channels
+    cutoff_date = if source.collection_type == :channel, do: source.index_cutoff_date
     retention_date = calculate_retention_based_date(source)
 
     case {cutoff_date, retention_date} do

@@ -133,19 +133,9 @@ defmodule Pinchflat.Sources.BulkCutoff do
   defp rolling_days(_setting), do: nil
 
   defp validate_sources(sources, setting) do
-    cutoff = cutoff_date(setting)
-    invalid = Enum.reject(sources, &Source.changeset(&1, cutoff_attrs(setting)).valid?)
-
-    index_conflicts =
-      for source <- invalid,
-          source.index_cutoff_date && cutoff && Date.compare(source.index_cutoff_date, cutoff) == :gt,
-          do: {source.custom_name, source.index_cutoff_date}
-
-    cond do
-      invalid == [] -> :ok
-      length(index_conflicts) == length(invalid) -> {:error, {:index_cutoff_after, index_conflicts}}
-      true -> {:error, :invalid_source}
-    end
+    if Enum.all?(sources, &Source.changeset(&1, cutoff_attrs(setting)).valid?),
+      do: :ok,
+      else: {:error, :invalid_source}
   end
 
   defp fingerprint(sources) do
