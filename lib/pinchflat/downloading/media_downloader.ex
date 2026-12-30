@@ -6,6 +6,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   """
 
   require Logger
+  import Ecto.Query, only: [from: 2]
 
   alias Pinchflat.Downloading.DownloadError
   alias Pinchflat.Downloading.DownloadOptionBuilder
@@ -113,7 +114,10 @@ defmodule Pinchflat.Downloading.MediaDownloader do
       case DownloadStaging.prepare(media_with_preloads.id, staging_opts) do
         {:ok, staging_directory} ->
           try do
-            download_override_opts = maybe_add_staging_directory(override_opts, staging_directory)
+            download_override_opts =
+              override_opts
+              |> maybe_disambiguate_filename(media_with_preloads)
+              |> maybe_add_staging_directory(staging_directory)
 
             result =
               download_with_client_fallback_chain(
@@ -201,6 +205,54 @@ defmodule Pinchflat.Downloading.MediaDownloader do
         {:error, reason} ->
           {:error, :staging_unavailable, staging_error_message(reason)}
       end
+    end
+  end
+
+  # Two videos can render the same filename (eg: a deleted video re-uploaded under the
+  # same title and date). yt-dlp would skip the download and still write the new video's
+  # metadata into the old file, so the new one gets its video ID appended instead.
+  # shortcut: only items with the same title are compared, to avoid an extra yt-dlp call
+  # per download. Templates without the title can still collide.
+  defp maybe_disambiguate_filename(override_opts, media_item) do
+    title = media_item.title || ""
+
+    other_paths =
+      Repo.all(
+        from(m in MediaItem,
+          where: m.id != ^media_item.id and not is_nil(m.media_filepath),
+          where: fragment("lower(?) = lower(?)", m.title, ^title),
+          select: m.media_filepath
+        )
+      )
+
+    if other_paths != [] and filename_taken?(media_item, override_opts, other_paths) do
+      Keyword.put(override_opts, :disambiguate_filename, true)
+    else
+      override_opts
+    end
+  end
+
+  defp filename_taken?(media_item, override_opts, other_paths) do
+    source = media_item.source
+    client = Keyword.get(override_opts, :player_client, source.player_client)
+    cookie_context = [cookie_compatible?: client not in Source.cookie_incompatible_player_clients()]
+
+    with {:ok, options} <- DownloadOptionBuilder.build(media_item),
+         {:ok, predicted} <-
+           Sources.with_cookie_options(source, :downloading, cookie_context, fn runner_opts ->
+             YtDlpMedia.predict_filepath(
+               media_item.original_url,
+               Enum.filter(options, &match?({:output, _}, &1)) ++
+                 DownloadOptionBuilder.build_quality_options_for(media_item) ++
+                 DownloadOptionBuilder.build_youtube_options_for(media_item, client),
+               runner_opts
+             )
+           end) do
+      # The extension can change after remuxing, so compare without it
+      Enum.any?(other_paths, &(Path.rootname(&1) == Path.rootname(predicted)))
+    else
+      # Unknown name: adding the ID is harmless, overwriting another video is not
+      _ -> true
     end
   end
 

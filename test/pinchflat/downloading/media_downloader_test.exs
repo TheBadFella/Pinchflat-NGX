@@ -21,6 +21,43 @@ defmodule Pinchflat.Downloading.MediaDownloaderTest do
   end
 
   describe "download_for_media_item/3" do
+    test "adds the video ID when another video already uses the filename", %{media_item: media_item} do
+      media_item_fixture(%{title: "something", media_filepath: "/videos/Something.mkv"})
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :predict_filepath, opts, _ot, _addl ->
+          assert opts[:output]
+          {:ok, Phoenix.json_library().encode!(%{"filename" => "/videos/Something.webm"})}
+
+        _url, :download, opts, _ot, _addl ->
+          assert opts[:output] =~ " [#{media_item.media_id |> String.replace("/", "_")}].%(ext)S"
+          {:ok, render_metadata(:media_metadata)}
+
+        _url, _action, _opts, _ot, _addl ->
+          {:ok, "{}"}
+      end)
+
+      assert {:ok, _} = MediaDownloader.download_for_media_item(media_item)
+    end
+
+    test "keeps the filename when the matching title renders elsewhere", %{media_item: media_item} do
+      media_item_fixture(%{title: "Something", media_filepath: "/other/Something.mkv"})
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :predict_filepath, _opts, _ot, _addl ->
+          {:ok, Phoenix.json_library().encode!(%{"filename" => "/videos/Something.mkv"})}
+
+        _url, :download, opts, _ot, _addl ->
+          refute opts[:output] =~ " [#{media_item.media_id}]"
+          {:ok, render_metadata(:media_metadata)}
+
+        _url, _action, _opts, _ot, _addl ->
+          {:ok, "{}"}
+      end)
+
+      assert {:ok, _} = MediaDownloader.download_for_media_item(media_item)
+    end
+
     test "calls the backend runner", %{media_item: media_item} do
       expect(YtDlpRunnerMock, :run, 3, fn
         _url, :get_downloadable_status, _opts, _ot, _addl ->
