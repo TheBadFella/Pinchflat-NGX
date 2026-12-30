@@ -40,7 +40,6 @@
       cutoffDays: '#{to_string(f[:download_cutoff_days].value || "")}',
       cutoffToday: '#{cutoff_today_iso()}',
       cutoffDownloadedItems: #{Jason.encode!(@cutoff_downloaded_items)},
-      indexCutoffDate: '#{f[:index_cutoff_date].value}',
       isPlaylist: #{Ecto.Changeset.get_field(@changeset, :collection_type) == :playlist},
       get sourceTypeLabel() {
         return {
@@ -89,9 +88,6 @@
         this.cutoffMode = mode;
         if (mode !== 'date') this.cutoffDate = '';
         if (mode !== 'days') this.cutoffDays = '';
-      },
-      get indexCutoffAfterDownloadCutoff() {
-        return !!(this.indexCutoffDate && this.effectiveCutoffDate && this.indexCutoffDate > this.effectiveCutoffDate)
       }
     }
     """
@@ -385,27 +381,18 @@
                 timezone={Application.fetch_env!(:pinchflat, :timezone)}
                 required={false}
                 x-modelable="value"
-                x-model="indexCutoffDate"
               />
               <.error :for={error <- f[:index_cutoff_date].errors}>{translate_error(error)}</.error>
               <.help>
-                Stop indexing a channel when it reaches videos whose publication date is before this date, and don't
-                download videos published before it automatically, including ones already in the list. This saves time
-                on channels with a large back catalog. Unlike the Download Cutoff Date, it never deletes files you
-                already have. A video published before this date shows under Excluded as Indexing cutoff; use
-                <strong>Force Download</strong> on it to download it anyway. It only applies to YouTube channels and
-                is ignored for playlists. Leave blank to index everything.
+                Stop indexing a channel when it reaches videos whose publication date is before this date. This saves time on
+                channels with a large back catalog. It only limits how far back indexing looks: whether an indexed video
+                downloads is decided by the Download Cutoff Date and your other download rules. It only applies to YouTube
+                channels and is ignored for playlists. Leave blank to index everything.
               </.help>
             </div>
             <p x-cloak x-show="looksLikePlaylist" class="mt-1 text-sm text-theme-warning">
               The Indexing Cutoff Date doesn't apply to playlists — they aren't ordered by upload date, so
               indexing can't safely stop early.
-            </p>
-
-            <p x-cloak x-show="indexCutoffAfterDownloadCutoff" class="mt-1 text-sm text-theme-warning">
-              The Indexing Cutoff Date is after the Download Cutoff Date — media between the two dates would
-              never be indexed, so it could never be downloaded. Set it on or before the Download Cutoff
-              Date.
             </p>
           </fieldset>
         </section>

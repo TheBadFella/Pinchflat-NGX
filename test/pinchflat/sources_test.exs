@@ -1670,7 +1670,7 @@ defmodule Pinchflat.SourcesTest do
       assert %{errors: []} = Sources.change_source(source, %{download_cutoff_date: ~D[2026-07-01]})
     end
 
-    test "succeeds if the index cutoff is on or before the download cutoff" do
+    test "allows an index cutoff on or before the download cutoff" do
       source = source_fixture()
 
       assert %{errors: []} =
@@ -1686,16 +1686,14 @@ defmodule Pinchflat.SourcesTest do
                })
     end
 
-    test "fails if the index cutoff is after the download cutoff" do
+    test "allows an index cutoff after the download cutoff" do
       source = source_fixture()
 
-      changeset =
-        Sources.change_source(source, %{
-          index_cutoff_date: ~D[2026-07-15],
-          download_cutoff_date: ~D[2026-07-01]
-        })
-
-      assert "must be on or before the download cutoff date" in errors_on(changeset).index_cutoff_date
+      assert %{errors: []} =
+               Sources.change_source(source, %{
+                 index_cutoff_date: ~D[2026-07-15],
+                 download_cutoff_date: ~D[2026-07-01]
+               })
     end
   end
 
@@ -1748,24 +1746,6 @@ defmodule Pinchflat.SourcesTest do
       source = source_fixture()
 
       assert %{errors: []} = Sources.change_source(source, %{download_cutoff_days: 30})
-    end
-
-    test "rejects an index cutoff after the rolling download cutoff" do
-      source = source_fixture()
-      today = Date.utc_today()
-
-      changeset = Sources.change_source(source, %{index_cutoff_date: today, download_cutoff_days: 30})
-
-      assert "must be on or before the download cutoff date" in errors_on(changeset).index_cutoff_date
-    end
-
-    test "accepts an index cutoff on the rolling download cutoff" do
-      source = source_fixture()
-      effective_cutoff = Date.utc_today() |> Date.add(-30)
-
-      changeset = Sources.change_source(source, %{index_cutoff_date: effective_cutoff, download_cutoff_days: 30})
-
-      assert %{errors: []} = changeset
     end
   end
 

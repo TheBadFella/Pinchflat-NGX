@@ -1197,24 +1197,14 @@ defmodule PinchflatWeb.SourceControllerTest do
       assert html =~ "Download cutoffs don't apply to a single video source"
     end
 
-    test "still rejects conflicting cutoff dates when an existing channel update sends source_type: :video", %{
-      conn: conn
-    } do
+    test "keeps a channel's cutoffs when an update sends source_type: :video", %{conn: conn} do
       channel = source_fixture(collection_type: :channel)
 
-      response =
-        conn
-        |> put(~p"/sources/#{channel}",
-          source: %{
-            source_type: :video,
-            download_cutoff_date: "2026-10-10",
-            index_cutoff_date: "2026-10-20"
-          }
-        )
-        |> html_response(200)
+      put(conn, ~p"/sources/#{channel}",
+        source: %{source_type: :video, download_cutoff_date: "2026-10-10", index_cutoff_date: "2026-10-20"}
+      )
 
-      assert response =~ "must be on or before the download cutoff date"
-      assert is_nil(Repo.reload!(channel).index_cutoff_date)
+      assert Repo.reload!(channel).index_cutoff_date == ~D[2026-10-20]
     end
   end
 
