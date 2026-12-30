@@ -91,12 +91,12 @@ defmodule Pinchflat.YtDlp.MediaTest do
       assert {:ok, :downloadable} = Media.get_downloadable_status(@media_url)
     end
 
-    test "returns :ignorable if the media is currently live" do
+    test "handles a live stream without a release timestamp" do
       expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
         {:ok, Phoenix.json_library().encode!(%{"live_status" => "is_live"})}
       end)
 
-      assert {:ok, :ignorable} = Media.get_downloadable_status(@media_url)
+      assert {:ok, {:live, nil}} = Media.get_downloadable_status(@media_url)
     end
 
     test "returns :upcoming if the media is scheduled to be live" do

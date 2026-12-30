@@ -64,7 +64,7 @@ defmodule Pinchflat.YtDlp.Media do
   Determines if the media at the given URL is ready to be downloaded.
   Common examples of non-downloadable media are upcoming or in-progress live streams.
 
-  Returns {:ok, :downloadable | :ignorable | :upcoming | :post_live} | {:error, any}
+  Returns {:ok, :downloadable | {:live, timestamp} | :upcoming | :post_live} | {:error, any}
   """
   def get_downloadable_status(url, addl_opts \\ []) do
     get_downloadable_status(url, [], addl_opts)
@@ -75,7 +75,8 @@ defmodule Pinchflat.YtDlp.Media do
     action = :get_downloadable_status
     command_opts = [:simulate, :skip_download] ++ command_opts
 
-    with {:ok, output} <- backend_runner().run(url, action, command_opts, "%(.{live_status})j", addl_opts),
+    with {:ok, output} <-
+           backend_runner().run(url, action, command_opts, "%(.{live_status,release_timestamp})j", addl_opts),
          {:ok, parsed_json} <- ResponseDecoder.decode(output, action) do
       parse_downloadable_status(parsed_json)
     end
@@ -316,7 +317,7 @@ defmodule Pinchflat.YtDlp.Media do
   defp parse_downloadable_status(response) do
     case response["live_status"] do
       "is_upcoming" -> {:ok, :upcoming}
-      "is_live" -> {:ok, :ignorable}
+      "is_live" -> {:ok, {:live, response["release_timestamp"]}}
       "post_live" -> {:ok, :post_live}
       status when status in ["was_live", "not_live"] -> {:ok, :downloadable}
       # This preserves my tenuous support for non-youtube sources.

@@ -803,7 +803,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
   end
 
   describe "perform/1 for live broadcasts" do
-    test "rechecks an upcoming event even if it was announced a week ago" do
+    test "an old announcement starts its retry window only when it goes live" do
       item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: hours_ago(168)})
 
       expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
@@ -811,14 +811,23 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       end)
 
       assert {:snooze, 1800} = perform_job(MediaDownloadWorker, %{id: item.id})
+      assert is_nil(Repo.reload!(item).last_error)
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, template, _addl ->
+        assert template =~ "release_timestamp"
+        {:ok, Jason.encode!(%{"live_status" => "is_live", "release_timestamp" => DateTime.to_unix(hours_ago(1))})}
+      end)
+
+      assert {:snooze, 1800} = perform_job(MediaDownloadWorker, %{id: item.id})
       refute Repo.reload!(item).prevent_download
+      assert is_nil(Repo.reload!(item).last_error)
     end
 
     test "a new job for an old active stream stops automatic retries" do
-      item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: hours_ago(73)})
+      item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: now()})
 
       expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
-        {:ok, Jason.encode!(%{"live_status" => "is_live"})}
+        {:ok, Jason.encode!(%{"live_status" => "is_live", "release_timestamp" => DateTime.to_unix(hours_ago(73))})}
       end)
 
       assert {:ok, :non_retry} = perform_job(MediaDownloadWorker, %{id: item.id})

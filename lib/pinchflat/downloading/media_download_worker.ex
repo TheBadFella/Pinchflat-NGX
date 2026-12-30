@@ -259,8 +259,8 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:error, :upcoming, _message} ->
         defer_stream(job_id, @post_live_recheck_seconds)
 
-      {:error, :unsuitable_for_download, _message} when media_item.livestream == true ->
-        handle_active_stream(media_item, job_id, should_force)
+      {:error, :active_stream, timestamp} ->
+        handle_active_stream(media_item, job_id, should_force, timestamp)
 
       {:error, :unsuitable_for_download, _message} ->
         persist_download_failure(media_item, :transient, should_force)
@@ -316,10 +316,17 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
-  # Reindexing can enqueue a fresh job. Keep the deadline on the media item.
-  defp handle_active_stream(item, job_id, should_force) do
-    reference = item.uploaded_at || item.inserted_at
-    remaining = @post_live_give_up_hours * 3600 - DateTime.diff(DateTime.utc_now(), reference, :second)
+  # An announcement can predate the broadcast by weeks. Without a start time
+  # keep checking rather than permanently blocking a newly live recording.
+  defp live_delay(started, now) when is_integer(started) and started > 0 do
+    remaining = started + @post_live_give_up_hours * 3600 - now
+    remaining |> max(0) |> min(@post_live_recheck_seconds)
+  end
+
+  defp live_delay(_, _), do: @post_live_recheck_seconds
+
+  defp handle_active_stream(item, job_id, should_force, timestamp) do
+    remaining = live_delay(timestamp, System.system_time(:second))
 
     if remaining > 0 do
       defer_stream(job_id, min(remaining, @post_live_recheck_seconds))

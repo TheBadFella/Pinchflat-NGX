@@ -39,6 +39,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   This may change in the future but I'm not stressed.
 
   Returns {:ok, %MediaItem{}} | {:error, atom(), String.t()} | {:recovered, %MediaItem{}, String.t()}
+  Active streams return {:error, :active_stream, release_timestamp} with Unix seconds or nil.
   """
   def download_for_media_item(%MediaItem{} = media_item, override_opts \\ []) do
     case attempt_download_and_update_for_media_item(media_item, override_opts) do
@@ -52,6 +53,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
              :migration_hold,
              :insufficient_storage,
              :codec_plugin_unavailable,
+             :upcoming,
+             :active_stream,
              :post_live_processing
            ] ->
         {:error, guard_reason, message}
@@ -148,6 +151,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                   {:error, reason} ->
                     {:error, :watch_hold, watch_hold_message(reason)}
                 end
+
+              {:error, {:active_stream, timestamp}} ->
+                {:error, :active_stream, timestamp}
 
               {:error, :upcoming} ->
                 {:error, :upcoming, "Waiting for broadcast"}
@@ -558,7 +564,10 @@ defmodule Pinchflat.Downloading.MediaDownloader do
         {{:ok, :upcoming}, _} ->
           {:error, :upcoming}
 
-        {{:ok, :ignorable}, _} ->
+        {{:ok, {:live, timestamp}}, _} when item_with_preloads.livestream == true ->
+          {:error, {:active_stream, timestamp}}
+
+        {{:ok, {:live, _}}, _} ->
           {:error, :unsuitable_for_download}
 
         {{:ok, :post_live}, _} ->
@@ -666,6 +675,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     case download_with_options(url, item_with_preloads, output_filepath, client_opts) do
       {:ok, _parsed_json} = success ->
         success
+
+      {:error, {:active_stream, _timestamp}} = err ->
+        err
 
       {:error, :upcoming} = err ->
         err
