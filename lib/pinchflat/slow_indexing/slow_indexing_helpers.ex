@@ -82,12 +82,10 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   Indexing each tab separately (with an archive filtered to that tab's content type) lets
   the early-abort optimization work per-tab without starving the others.
 
-  Additionally, in the case of a repeat index we create a download archive file that
-  contains some media IDs that we've indexed in the past. Note that this archive doesn't
-  contain the most recent IDs but rather a subset of IDs that are offset by some amount.
-  Practically, this means that we'll re-index a small handful of media that we've recently
-  indexed, but this is a good thing since it'll let us pick up on any recent changes to the
-  most recent media items.
+  Additionally, in the case of a repeat index we create a download archive file of
+  media IDs we've already indexed that were published before the last successful index
+  (less a small overlap). yt-dlp stops at the first of those, so a scheduled run only
+  reads what was published since the previous one.
 
   We don't create a download archive for playlists (only channels), nor do we create one if
   the indexing was forced by the user.
@@ -618,12 +616,11 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   end
 
   # The download archive file works in tandem with --break-on-existing to stop
-  # yt-dlp once we've hit media items we've already indexed. But we generate
-  # this list with a bit of an offset so we do intentionally re-scan some media
-  # items to pick up any recent changes (see `get_media_items_for_download_archive`).
-  # The archive only contains media matching the content tab being indexed —
-  # a short in the videos tab's archive would never match anything and would
-  # eat into the re-scan buffer.
+  # yt-dlp at the first video we already know that was published before the last
+  # successful index (see `get_media_items_for_download_archive`). Newer videos are
+  # never in the archive, so they're always read. The archive only contains media
+  # matching the content tab being indexed — a short in the videos tab's archive
+  # would never match anything.
   #
   # From there, we format the media IDs in the way that yt-dlp expects (ie: "<extractor> <media_id>")
   # and return the filepath to the caller.
@@ -641,23 +638,19 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
     end
   end
 
-  # Sorting by `uploaded_at` is important because we want to re-index the most recent
-  # media items first but there is no guarantee of any correlation between ID and uploaded_at.
-  #
-  # The offset is important because we want to re-index some media items that we've
-  # recently indexed to pick up on any changes. The limit is because we want this mechanism
-  # to work even if, for example, the video we were using as a stopping point was deleted.
-  # It's not a perfect system, but it should do well enough.
-  #
-  # The chosen limit and offset are arbitary, independent, and vibes-based. Feel free to
-  # tweak as-needed
+  # The overlap re-reads videos published shortly before the last index. It covers
+  # videos that only have an upload day, and listings that show up late. The limit
+  # keeps a stopping point even if some of the newest candidates were deleted.
+  @incremental_overlap_days 2
   defp get_media_items_for_download_archive(source, content_type) do
+    boundary = DateTime.add(source.last_indexed_at, -@incremental_overlap_days, :day)
+
     MediaQuery.new()
     |> where(^MediaQuery.for_source(source))
     |> where(^content_type_filter(content_type))
+    |> where([mi], mi.uploaded_at < ^boundary)
     |> order_by(desc: :uploaded_at)
     |> limit(50)
-    |> offset(20)
     |> Repo.all()
   end
 
