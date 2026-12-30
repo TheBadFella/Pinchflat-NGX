@@ -149,6 +149,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                     {:error, :watch_hold, watch_hold_message(reason)}
                 end
 
+              {:error, :upcoming} ->
+                {:error, :upcoming, "Waiting for broadcast"}
+
               {:error, :unsuitable_for_download} ->
                 message =
                   "Media item ##{media_with_preloads.id} isn't suitable for download yet. May be an active or processing live stream"
@@ -552,6 +555,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
 
           run_download.()
 
+        {{:ok, :upcoming}, _} ->
+          {:error, :upcoming}
+
         {{:ok, :ignorable}, _} ->
           {:error, :unsuitable_for_download}
 
@@ -660,6 +666,9 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     case download_with_options(url, item_with_preloads, output_filepath, client_opts) do
       {:ok, _parsed_json} = success ->
         success
+
+      {:error, :upcoming} = err ->
+        err
 
       {:error, :unsuitable_for_download} = err ->
         err

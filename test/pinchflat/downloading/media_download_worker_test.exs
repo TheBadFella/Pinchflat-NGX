@@ -802,23 +802,32 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
     end
   end
 
-  describe "perform/1 when testing non-downloadable media" do
-    test "does not retry the job if the media is currently not downloadable" do
-      media_item = media_item_fixture(%{media_filepath: nil, livestream: true})
+  describe "perform/1 for live broadcasts" do
+    test "rechecks an upcoming event even if it was announced a week ago" do
+      item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: hours_ago(168)})
 
-      stub(YtDlpRunnerMock, :run, fn
-        _url, :get_downloadable_status, _opts, _ot, _addl ->
-          {:ok, Phoenix.json_library().encode!(%{"live_status" => "is_live"})}
-
-        _url, :download_thumbnail, _opts, _ot, _addl ->
-          {:ok, ""}
+      expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
+        {:ok, Jason.encode!(%{"live_status" => "is_upcoming"})}
       end)
 
-      Oban.Testing.with_testing_mode(:inline, fn ->
-        {:ok, job} = Oban.insert(MediaDownloadWorker.new(%{id: media_item.id}))
+      assert {:snooze, 1800} = perform_job(MediaDownloadWorker, %{id: item.id})
+      refute Repo.reload!(item).prevent_download
+    end
 
-        assert job.state == "completed"
+    test "a new job for an old active stream stops automatic retries" do
+      item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: hours_ago(73)})
+
+      expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
+        {:ok, Jason.encode!(%{"live_status" => "is_live"})}
       end)
+
+      assert {:ok, :non_retry} = perform_job(MediaDownloadWorker, %{id: item.id})
+      blocked = Repo.reload!(item)
+      assert blocked.prevent_download
+      assert blocked.download_prevented_reason == :error
+      assert blocked.last_error =~ "72 hours"
+      assert is_nil(blocked.media_filepath)
+      assert :ok = perform_job(MediaDownloadWorker, %{id: item.id})
     end
   end
 
@@ -931,24 +940,6 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
 
       media_item = Repo.reload!(media_item)
       assert is_nil(media_item.last_error)
-    end
-
-    test "is_live keeps today's behavior and does not snooze or wait" do
-      media_item = media_item_fixture(%{media_filepath: nil, livestream: true, uploaded_at: now()})
-
-      expect(YtDlpRunnerMock, :run, fn
-        _url, :get_downloadable_status, _opts, _ot, _addl ->
-          {:ok, Phoenix.json_library().encode!(%{"live_status" => "is_live"})}
-      end)
-
-      assert {:ok, :non_retry} = perform_job(MediaDownloadWorker, %{id: media_item.id})
-
-      media_item = Repo.reload!(media_item)
-      assert media_item.error_type == :transient
-      refute media_item.prevent_download
-      # Unchanged precheck behavior: the item is recorded as unsuitable, not waited on.
-      assert media_item.last_error =~ "isn't suitable for download yet"
-      assert is_nil(media_item.media_filepath)
     end
   end
 
