@@ -7,7 +7,7 @@
 set -eu
 
 # renovate: datasource=github-releases depName=quickjs-ng/quickjs extractVersion=^v(?<version>.+)$
-QUICKJS_NG_VERSION="0.18.0"
+QUICKJS_NG_VERSION="0.19.0"
 DOWNLOAD_PREFIX="${QUICKJS_NG_DOWNLOAD_PREFIX:-https://github.com/quickjs-ng/quickjs/releases/download/v${QUICKJS_NG_VERSION}}"
 LICENSE_URL="${QUICKJS_NG_LICENSE_URL:-https://raw.githubusercontent.com/quickjs-ng/quickjs/v${QUICKJS_NG_VERSION}/LICENSE}"
 LICENSE_SHA256="96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171"
@@ -29,11 +29,11 @@ fi
 case "$target_platform" in
   "linux/amd64")
     asset="qjs-linux-x86_64"
-    sha256="85ded23b9fabe8c1644fc40a8d2bbdd71157affcbd807359c618cc717ee24d7d"
+    sha256="a3ccc5e977de30b9441a9100fa07479f2e307330d9df6cd62dec0ea7e14393cb"
     ;;
   "linux/arm64")
     asset="qjs-linux-aarch64"
-    sha256="2c005c7171424a598d31c53c8dc4a0ae2e4958eb6fbb37908c885a307c78187c"
+    sha256="c2169b136a273bd2663285eced4f6a192ed2d1786bc29e3e24b723dbd4ddbf12"
     ;;
   *)
     echo "Unsupported platform for QuickJS-NG ${QUICKJS_NG_VERSION}: ${target_platform}" >&2
