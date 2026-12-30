@@ -730,18 +730,14 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
     test "the download archive is formatted correctly and contains the right video" do
       source = source_fixture(%{collection_type: :channel, last_indexed_at: now()})
 
-      media_items =
-        1..21
-        |> Enum.map(fn n ->
-          media_item_fixture(%{source_id: source.id, uploaded_at: now_minus(n, :days)})
-        end)
+      media_item_fixture(%{source_id: source.id, uploaded_at: now_minus(1, :days)})
+      older = media_item_fixture(%{source_id: source.id, uploaded_at: now_minus(3, :days)})
 
       expect(YtDlpRunnerMock, :run, 3, fn url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         archive_file = Keyword.get(opts, :download_archive)
-        last_media_item = List.last(media_items)
 
         if String.ends_with?(url, "/videos") do
-          assert File.read!(archive_file) == "youtube #{last_media_item.media_id}"
+          assert File.read!(archive_file) == "youtube #{older.media_id}"
         else
           # The seeded media items are all regular videos, so the shorts and
           # streams archives have nothing to hold
@@ -757,7 +753,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
     test "each tab's download archive only contains media of that tab's content type" do
       source = source_fixture(%{collection_type: :channel, last_indexed_at: now()})
 
-      [oldest_video, oldest_short, oldest_stream] =
+      [older_video, older_short, older_stream] =
         Enum.map(
           [
             %{short_form_content: false, livestream: false},
@@ -765,11 +761,8 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
             %{short_form_content: false, livestream: true}
           ],
           fn content_attrs ->
-            1..21
-            |> Enum.map(fn n ->
-              media_item_fixture(Map.merge(content_attrs, %{source_id: source.id, uploaded_at: now_minus(n, :days)}))
-            end)
-            |> List.last()
+            media_item_fixture(Map.merge(content_attrs, %{source_id: source.id, uploaded_at: now_minus(1, :days)}))
+            media_item_fixture(Map.merge(content_attrs, %{source_id: source.id, uploaded_at: now_minus(3, :days)}))
           end
         )
 
@@ -778,12 +771,28 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
 
         expected_media_item =
           case Regex.run(~r{/(videos|shorts|streams)$}, url) do
-            [_, "videos"] -> oldest_video
-            [_, "shorts"] -> oldest_short
-            [_, "streams"] -> oldest_stream
+            [_, "videos"] -> older_video
+            [_, "shorts"] -> older_short
+            [_, "streams"] -> older_stream
           end
 
         assert archive_contents == "youtube #{expected_media_item.media_id}"
+
+        {:ok, source_attributes_return_fixture()}
+      end)
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
+    end
+
+    test "the boundary follows the last successful index, not a fixed number of videos" do
+      source = source_fixture(%{collection_type: :channel, last_indexed_at: now_minus(30, :days)})
+      media_item_fixture(%{source_id: source.id, uploaded_at: now_minus(10, :days)})
+      older = media_item_fixture(%{source_id: source.id, uploaded_at: now_minus(40, :days)})
+
+      expect(YtDlpRunnerMock, :run, 3, fn url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
+        if String.ends_with?(url, "/videos") do
+          assert opts |> Keyword.get(:download_archive) |> File.read!() == "youtube #{older.media_id}"
+        end
 
         {:ok, source_attributes_return_fixture()}
       end)
@@ -972,17 +981,13 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
           original_url: "https://www.youtube.com/@foo/shorts"
         })
 
-      oldest_short =
-        1..21
-        |> Enum.map(fn n ->
-          media_item_fixture(%{source_id: source.id, short_form_content: true, uploaded_at: now_minus(n, :days)})
-        end)
-        |> List.last()
+      older_short =
+        media_item_fixture(%{source_id: source.id, short_form_content: true, uploaded_at: now_minus(3, :days)})
 
       expect(YtDlpRunnerMock, :run, fn _url, :get_media_attributes_for_collection, opts, _ot, _addl_opts ->
         archive_contents = opts |> Keyword.get(:download_archive) |> File.read!()
 
-        assert archive_contents == "youtube #{oldest_short.media_id}"
+        assert archive_contents == "youtube #{older_short.media_id}"
 
         {:ok, source_attributes_return_fixture()}
       end)
