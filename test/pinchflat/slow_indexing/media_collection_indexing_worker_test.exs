@@ -402,7 +402,7 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       assert_enqueued(
         worker: FastIndexingWorker,
         args: %{"id" => source.id},
-        scheduled_at: now_plus(Source.fast_index_frequency(), :minutes)
+        scheduled_at: now_plus(10, :minutes)
       )
     end
 

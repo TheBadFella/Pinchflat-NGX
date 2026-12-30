@@ -16,6 +16,7 @@ defmodule Pinchflat.Diagnostics.SourceHealthTest do
           custom_name: "Owned",
           enabled: true,
           fast_index: true,
+          fast_index_frequency_minutes: 10,
           index_frequency_minutes: 43_200,
           last_indexed_at: ~U[2026-10-01 12:00:00Z]
         },

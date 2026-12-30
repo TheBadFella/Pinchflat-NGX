@@ -226,6 +226,11 @@ defmodule PinchflatWeb.Schemas do
         },
         index_frequency_minutes: %Schema{type: :integer, description: "Indexing frequency in minutes", example: 1440},
         fast_index: %Schema{type: :boolean, description: "Use fast indexing", example: false},
+        fast_index_frequency_minutes: %Schema{
+          type: :integer,
+          minimum: 10,
+          description: "Minutes between fast indexing checks"
+        },
         player_client: %Schema{
           type: :string,
           nullable: true,
@@ -650,6 +655,11 @@ defmodule PinchflatWeb.Schemas do
               default: false
             },
             fast_index: %Schema{type: :boolean, description: "Use fast indexing", default: false},
+            fast_index_frequency_minutes: %Schema{
+              type: :integer,
+              minimum: 10,
+              description: "Minutes between fast indexing checks"
+            },
             player_client: %Schema{
               type: :string,
               nullable: true,
@@ -845,6 +855,11 @@ defmodule PinchflatWeb.Schemas do
               description: "Download subscriber-only, premium-only, and authentication-required media"
             },
             fast_index: %Schema{type: :boolean, description: "Use fast indexing"},
+            fast_index_frequency_minutes: %Schema{
+              type: :integer,
+              minimum: 10,
+              description: "Minutes between fast indexing checks"
+            },
             player_client: %Schema{
               type: :string,
               nullable: true,

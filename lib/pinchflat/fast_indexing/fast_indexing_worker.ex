@@ -9,6 +9,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
   require Logger
 
   alias __MODULE__
+  alias Pinchflat.Repo
   alias Pinchflat.Tasks
   alias Pinchflat.Media
   alias Pinchflat.Sources
@@ -76,7 +77,8 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
   end
 
   defp reschedule_indexing(source) do
-    next_run_in = Source.fast_index_frequency() * 60
+    # Reload so a frequency saved during this run applies to the next one
+    next_run_in = Repo.reload!(source).fast_index_frequency_minutes * 60
 
     # The worker dedupes new jobs against the `:incomplete` states, which include
     # `:executing`, to prevent concurrent indexing of the same source. This reschedule,

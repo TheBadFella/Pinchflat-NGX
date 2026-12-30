@@ -361,9 +361,16 @@
                   type="toggle"
                   label="Use Fast Indexing"
                   label_suffix="(pro)"
-                  help="Checks for new channel uploads every 10 minutes. Read 'What is fast indexing?' below before turning this on."
+                  help="Checks for new channel uploads on its own schedule. Read 'What is fast indexing?' below before turning this on."
                 />
               </div>
+              <.input
+                field={f[:fast_index_frequency_minutes]}
+                options={friendly_fast_index_frequencies()}
+                type="select"
+                label="Fast Index Frequency"
+                help="How often Fast Indexing checks for new uploads. Only used while Fast Indexing is on."
+              />
               <.form_disclosure title="What is fast indexing?" data-setting>
                 <.fast_indexing_help />
               </.form_disclosure>
