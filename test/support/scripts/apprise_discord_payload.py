@@ -10,7 +10,7 @@ import requests
 
 
 cases = json.loads(sys.argv[1])
-body = "*unmatched _underscore"
+body = "*unmatched _underscore https://a.example.com/sources/1"
 
 
 def capture_request(session, method, url, **kwargs):
@@ -48,7 +48,7 @@ for name, argv in cases.items():
             assert "embeds" not in data, (name, data)
             assert body in data["content"], (name, data)
         else:
-            assert data["embeds"][0]["description"] == r"\*unmatched \_underscore", (name, data)
+            assert data["embeds"][0]["description"] == r"\*unmatched \_underscore https://a.example.com/sources/1", (name, data)
             assert data["embeds"][0]["title"] == "New media found", (name, data)
 
 print("Installed Apprise CLI produced Discord embeds and plain text")
