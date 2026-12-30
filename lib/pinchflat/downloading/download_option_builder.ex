@@ -324,8 +324,21 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
     |> Enum.map(fn filepath -> {:config_locations, filepath} end)
   end
 
+  defp maybe_disambiguate(path, media_item, override_opts) do
+    if Keyword.get(override_opts, :disambiguate_filename, false) do
+      {:literal, id} = OutputPathBuilder.literal_component(media_item.media_id)
+      # A function replacement keeps any backslashes in the ID literal
+      Regex.replace(~r/(\.%\(ext\)[Ss])?\z/, path, fn match, _ -> " [#{id}]" <> match end, global: false)
+    else
+      path
+    end
+  end
+
   defp output_options(media_item_with_preloads, override_opts) do
-    relative_output_path = build_relative_output_path(media_item_with_preloads)
+    relative_output_path =
+      media_item_with_preloads
+      |> build_relative_output_path()
+      |> maybe_disambiguate(media_item_with_preloads, override_opts)
 
     case Keyword.get(override_opts, :staging_directory) do
       nil ->
@@ -455,10 +468,16 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
     if media_item_with_preloads.source.media_profile.download_thumbnail do
       case Keyword.get(override_opts, :staging_directory) do
         nil ->
-          {:ok, build_output_path_for(media_item_with_preloads)}
+          path = build_output_path_for(media_item_with_preloads)
+          {:ok, maybe_disambiguate(path, media_item_with_preloads, override_opts)}
 
         staging_directory ->
-          DownloadStaging.output_path(staging_directory, build_relative_output_path(media_item_with_preloads))
+          relative_path = build_relative_output_path(media_item_with_preloads)
+
+          DownloadStaging.output_path(
+            staging_directory,
+            maybe_disambiguate(relative_path, media_item_with_preloads, override_opts)
+          )
       end
     else
       {:ok, nil}

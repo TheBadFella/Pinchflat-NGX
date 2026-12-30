@@ -82,6 +82,24 @@ defmodule Pinchflat.YtDlp.Media do
   end
 
   @doc """
+  Returns the filepath a download with these options would use, without downloading.
+
+  Returns {:ok, binary()} | {:error, any, ...}.
+  """
+  def predict_filepath(url, command_opts, addl_opts) do
+    action = :predict_filepath
+    all_command_opts = [:simulate, :skip_download] ++ command_opts
+
+    with {:ok, output} <- backend_runner().run(url, action, all_command_opts, "%(.{filename})j", addl_opts),
+         {:ok, %{"filename" => filename}} when is_binary(filename) <- ResponseDecoder.decode(output, action) do
+      {:ok, filename}
+    else
+      {:ok, _} -> {:error, :missing_filename}
+      error -> error
+    end
+  end
+
+  @doc """
   Downloads a thumbnail for a single piece of media. Usually used for
   downloading thumbnails for internal use
 
