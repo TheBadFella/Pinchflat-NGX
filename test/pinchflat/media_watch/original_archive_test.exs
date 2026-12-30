@@ -44,6 +44,35 @@ defmodule Pinchflat.MediaWatch.OriginalArchiveTest do
     assert verified["watch_id"] == watch.id
   end
 
+  test "editing the media in place leaves the saved original alone", %{watch: watch, directory: directory} do
+    main = write!(Path.join(directory, "talk.mkv"), "original media bytes")
+    assert {:ok, _} = OriginalArchive.publish(watch, media_item(%{media_filepath: main}))
+    archived = Path.join(OriginalArchive.archive_directory(watch.id), "media.mkv")
+
+    {:ok, device} = File.open(main, [:read, :write])
+    IO.binwrite(device, "EDITED")
+    File.close(device)
+
+    assert File.read!(archived) == "original media bytes"
+  end
+
+  test "uses the clone when the filesystem can make one", %{watch: watch, directory: directory, tmp_dir: tmp_dir} do
+    bin = Path.join(tmp_dir, "bin")
+    File.mkdir_p!(bin)
+    log = Path.join(tmp_dir, "cp.log")
+    fake_cp = write!(Path.join(bin, "cp"), "#!/bin/sh\necho \"$1\" >> #{log}\nshift 2\nexec /bin/cp \"$1\" \"$2\"\n")
+    File.chmod!(fake_cp, 0o755)
+    path = System.get_env("PATH")
+    System.put_env("PATH", bin <> ":" <> path)
+    on_exit(fn -> System.put_env("PATH", path) end)
+
+    main = write!(Path.join(directory, "talk.mkv"), "original media bytes")
+    assert {:ok, %{manifest_path: manifest_path}} = OriginalArchive.publish(watch, media_item(%{media_filepath: main}))
+
+    assert File.read!(log) == "--reflink=always\n"
+    assert {:ok, _} = OriginalArchive.verify_relative(manifest_path, watch_id: watch.id)
+  end
+
   test "a retry keeps the published archive instead of overwriting it", %{watch: watch, directory: directory} do
     main = write!(Path.join(directory, "talk.mkv"), "first artifact")
     item = media_item(%{media_filepath: main})

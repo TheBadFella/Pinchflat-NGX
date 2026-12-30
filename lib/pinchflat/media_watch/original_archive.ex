@@ -7,7 +7,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   in a directory named after the immutable watch ID. A JSON manifest records
   the role, size and SHA-256 of every copied file, and absent optional sidecars.
 
-  Publication is copy-first: files are streamed into a private temporary
+  Publication is copy-first: files are cloned or streamed into a private temporary
   directory on the same filesystem, verified, fsynced, then the directory is
   renamed into place. An existing published archive is never replaced. These
   helpers do not delete or mutate active media; callers own the guarded
@@ -677,7 +677,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
     with :ok <- validate_no_symlink_path(entry.source),
          {:ok, before_stat} <- File.lstat(entry.source),
          :ok <- validate_regular_file(before_stat),
-         {:ok, checksum, size} <- stream_copy(entry.source, destination),
+         {:ok, checksum, size} <- clone_or_copy(entry.source, destination),
          :ok <- validate_no_symlink_path(entry.source),
          {:ok, after_stat} <- File.lstat(entry.source),
          :ok <- ensure_source_unchanged(before_stat, after_stat),
@@ -687,6 +687,32 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
       {:error, reason} ->
         _ = File.rm(destination)
         {:error, {reason, entry.role}}
+    end
+  end
+
+  # A copy-on-write clone shares disk blocks with the source until either file
+  # changes, so identical versions take the space of one (Btrfs, XFS with
+  # reflink, ZFS with block cloning). Elsewhere this is an ordinary copy. Never
+  # a hard link: editing the active file in place must not change the original.
+  defp clone_or_copy(source, destination) do
+    with cp when is_binary(cp) <- System.find_executable("cp"),
+         {_output, 0} <- System.cmd(cp, ["--reflink=always", "--", source, destination], stderr_to_stdout: true),
+         :ok <- sync_file(destination) do
+      hash_file(destination)
+    else
+      _ ->
+        _ = File.rm(destination)
+        stream_copy(source, destination)
+    end
+  end
+
+  defp sync_file(path) do
+    with {:ok, device} <- File.open(path, [:read, :write, :binary]) do
+      try do
+        :file.sync(device)
+      after
+        File.close(device)
+      end
     end
   end
 
