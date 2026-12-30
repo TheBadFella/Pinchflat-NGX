@@ -87,6 +87,14 @@ defmodule Pinchflat.Media.LocalImportTest do
     assert {:ok, %{entries: [%{status: :invalid_metadata}]}} = LocalImport.preview(ctx.source.id, "")
   end
 
+  test "accepts large metadata and names the limit when a file is over it", ctx do
+    File.write!(ctx.info, Jason.encode!(Map.put(ctx.metadata, :padding, String.duplicate("a", 6_000_000))))
+    assert {:ok, %{entries: [%{status: :ready}]}} = LocalImport.preview(ctx.source.id, "")
+
+    File.write!(ctx.info, String.duplicate(" ", 25_000_001))
+    assert {:ok, %{entries: [%{status: :metadata_over_25_mb}]}} = LocalImport.preview(ctx.source.id, "")
+  end
+
   test "does not guess source ownership or overwrite already downloaded items", ctx do
     File.write!(ctx.info, Jason.encode!(%{ctx.metadata | channel_id: "different-channel"}))
     assert {:ok, %{entries: [%{status: :source_mismatch}]}} = LocalImport.preview(ctx.source.id, "")

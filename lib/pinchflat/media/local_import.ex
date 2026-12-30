@@ -15,7 +15,8 @@ defmodule Pinchflat.Media.LocalImport do
 
   @extensions ~w(.mp4 .mkv .webm .m4a .mp3 .opus .ogg .flac .wav .aac .mov .avi .m4v)
   @max_files 5_000
-  @max_metadata_size 5_000_000
+  # Auto-generated caption lists can push a YouTube info.json past 5 MB
+  @max_metadata_size 25_000_000
 
   @doc """
   Scans a directory relative to the configured downloads mount without changing data.
@@ -185,6 +186,7 @@ defmodule Pinchflat.Media.LocalImport do
       }
     else
       false -> %{status: :source_mismatch, info_path: info_path}
+      {:ok, %{type: :regular}} -> %{status: :metadata_over_25_mb, info_path: info_path}
       {:error, reason} when is_atom(reason) -> %{status: reason, info_path: info_path}
       _ -> %{status: :invalid_metadata, info_path: info_path}
     end
