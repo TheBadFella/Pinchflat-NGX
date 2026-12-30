@@ -48,12 +48,13 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
   Returns :ok | {:ok, :job_exists} | {:ok, %Task{}}
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"id" => source_id}}) do
+  def perform(%Oban.Job{meta: meta, args: %{"id" => source_id}}) do
     source = Sources.get_source!(source_id)
 
     if source.fast_index and not Source.archived?(source) do
-      perform_indexing_and_send_notification(source)
-      reschedule_indexing(source)
+      pending = Map.get(meta || %{}, "upcoming_checks", %{})
+      next_checks = perform_indexing_and_send_notification(source, pending)
+      enqueue_next_index(source, next_checks)
     else
       :ok
     end
@@ -62,19 +63,20 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
     Ecto.StaleEntryError -> Logger.info("#{__MODULE__} discarded: source #{source_id} stale")
   end
 
-  defp perform_indexing_and_send_notification(source) do
+  defp perform_indexing_and_send_notification(source, pending) do
     apprise_server = Settings.get!(:apprise_server)
 
-    new_media_items =
-      source
-      |> FastIndexingHelpers.index_and_kickoff_downloads()
-      |> Enum.filter(&Media.pending_download?(&1))
+    {items, next_checks} = FastIndexingHelpers.index_and_kickoff_downloads(source, pending)
+    new_media_items = Enum.filter(items, &Media.pending_download?(&1))
 
     if source.download_media do
       SourceNotifications.send_new_media_notification(apprise_server, source, length(new_media_items), new_media_items)
     end
+
+    next_checks
   end
 
+  # Scheduling options are independent of the per-video deadlines.
   defp reschedule_indexing(source) do
     next_run_in = Source.fast_index_frequency() * 60
 
@@ -86,7 +88,14 @@ defmodule Pinchflat.FastIndexing.FastIndexingWorker do
     # next run is always enqueued (while still preventing duplicate pending jobs).
     unique_opts = [period: :infinity, states: [:available, :scheduled, :retryable]]
 
-    case kickoff_with_task(source, schedule_in: next_run_in, unique: unique_opts) do
+    [schedule_in: next_run_in, unique: unique_opts]
+  end
+
+  defp enqueue_next_index(source, next_checks) do
+    # Metadata survives restarts without changing the source job's unique args.
+    opts = Keyword.put(reschedule_indexing(source), :meta, %{"upcoming_checks" => next_checks})
+
+    case kickoff_with_task(source, opts) do
       {:ok, task} -> {:ok, task}
       {:error, :duplicate_job} -> {:ok, :job_exists}
     end
