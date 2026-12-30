@@ -22,6 +22,7 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.Media.FileReferences
   alias Pinchflat.Media.MediaItem
   alias Pinchflat.Profiles.MediaProfile
+  alias Pinchflat.Settings.CookieFile
   alias Pinchflat.YtDlp.MediaCollection
   alias Pinchflat.Metadata.SourceMetadata
   alias Pinchflat.Utils.FilesystemUtils
@@ -368,7 +369,7 @@ defmodule Pinchflat.Sources do
   Returns binary()
   """
   def cookie_file_path do
-    Path.join(Application.get_env(:pinchflat, :extras_directory), "cookies.txt")
+    CookieFile.filepath()
   end
 
   @doc """
@@ -386,7 +387,7 @@ defmodule Pinchflat.Sources do
   Returns boolean()
   """
   def cookie_file_configured? do
-    FilesystemUtils.exists_and_nonempty?(cookie_file_path())
+    CookieFile.present?()
   end
 
   @doc """
@@ -395,7 +396,7 @@ defmodule Pinchflat.Sources do
   Returns {:ok, binary()} | {:error, any()}
   """
   def read_cookie_file do
-    File.read(cookie_file_path())
+    CookieFile.read()
   end
 
   @doc """
@@ -562,7 +563,7 @@ defmodule Pinchflat.Sources do
   Returns :ok | {:error, any()}
   """
   def write_cookie_file(contents) when is_binary(contents) do
-    FilesystemUtils.write_p(cookie_file_path(), contents)
+    CookieFile.save(contents, allow_blank: true)
   end
 
   @doc """
@@ -571,10 +572,7 @@ defmodule Pinchflat.Sources do
   Returns :ok | {:error, any()}
   """
   def save_uploaded_cookie_file(%Plug.Upload{path: source_path}) do
-    case File.read(source_path) do
-      {:ok, contents} -> write_cookie_file(contents)
-      {:error, _reason} = err -> err
-    end
+    CookieFile.save_from_path(source_path)
   end
 
   @doc """

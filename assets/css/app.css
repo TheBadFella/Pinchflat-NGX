@@ -358,6 +358,49 @@
     @apply hover:bg-theme-primary hover:text-theme-on-primary;
   }
 
+  .theme-dropdown-menu {
+    @apply overflow-y-auto bg-theme-surface-2;
+
+    /* The scrolling background covers each edge shadow when that end is reached. */
+    --menu-surface: rgb(var(--theme-surface-2));
+    --menu-shadow: rgb(var(--theme-on-surface) / 0.26);
+    background-image:
+      linear-gradient(var(--menu-surface) 40%, transparent),
+      linear-gradient(transparent, var(--menu-surface) 60%),
+      linear-gradient(var(--menu-shadow), transparent),
+      linear-gradient(transparent, var(--menu-shadow));
+    background-position: top, bottom, top, bottom;
+    background-size:
+      100% 18px,
+      100% 18px,
+      100% 8px,
+      100% 8px;
+    background-repeat: no-repeat;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  @media not (forced-colors: active) {
+    @supports selector(::-webkit-scrollbar) {
+      .theme-dropdown-menu {
+        scrollbar-color: auto;
+      }
+
+      .theme-dropdown-menu::-webkit-scrollbar {
+        width: 12px;
+      }
+
+      .theme-dropdown-menu::-webkit-scrollbar-track {
+        background: rgb(var(--theme-surface-3));
+      }
+
+      .theme-dropdown-menu::-webkit-scrollbar-thumb {
+        border: 2px solid rgb(var(--theme-surface-3));
+        border-radius: 999px;
+        background: rgb(var(--theme-outline));
+      }
+    }
+  }
+
   .theme-dropdown-option > a,
   .theme-dropdown-option > button,
   .theme-dropdown-option > form > button {

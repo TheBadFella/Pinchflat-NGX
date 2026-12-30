@@ -159,7 +159,8 @@ defmodule Pinchflat.YtDlp.CommandRunner do
 
     # These must stay in exactly this order, hence why I'm giving it its own variable.
     all_opts = command_opts ++ print_to_file_opts ++ user_configured_opts ++ global_options(addl_opts)
-    formatted_command_opts = [url] ++ CliUtils.parse_options(all_opts)
+    # A source URL is positional input even when it starts with a dash.
+    formatted_command_opts = CliUtils.parse_options(all_opts) ++ ["--", url]
     expected_exit_codes = [101] ++ Keyword.get(addl_opts, :expected_exit_codes, [])
 
     wrap_cmd_opts =

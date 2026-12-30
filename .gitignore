@@ -58,10 +58,10 @@ build.log
 /.gitattributes
 /.ai/mcp/mcp.json
 
-# SQLean SQLite extensions — fetched by tooling/fetch-sqlean.sh (pinned version),
-# not committed. Loaded at runtime via config/runtime.exs.
-/priv/repo/extensions/sqlean-linux-x86/
-/priv/repo/extensions/sqlean-linux-arm/
+# SQLean SQLite extension: only the all-in-one sqlean.so is committed and loaded
+# (config/runtime.exs). The release archive also holds one file per module.
+/priv/repo/extensions/sqlean-linux-*/*
+!/priv/repo/extensions/sqlean-linux-*/sqlean.so
 
 # Local clone of the GitHub wiki (documentation source of truth is the wiki remote).
 /.wiki-tmp/

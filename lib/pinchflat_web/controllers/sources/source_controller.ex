@@ -395,6 +395,11 @@ defmodule PinchflatWeb.Sources.SourceController do
         |> put_flash(:info, "Cookie file uploaded successfully.")
         |> redirect(to: return_to)
 
+      {:error, :invalid_cookie_file} ->
+        conn
+        |> put_flash(:error, "Choose a valid Netscape cookies.txt file.")
+        |> redirect(to: return_to)
+
       {:error, _reason} ->
         conn
         |> put_flash(:error, "Cookie file upload failed.")
@@ -413,6 +418,11 @@ defmodule PinchflatWeb.Sources.SourceController do
       :ok ->
         conn
         |> put_flash(:info, "Cookie file saved successfully.")
+        |> redirect(to: return_to)
+
+      {:error, :invalid_cookie_file} ->
+        conn
+        |> put_flash(:error, "Enter cookies in Netscape cookies.txt format.")
         |> redirect(to: return_to)
 
       {:error, _reason} ->

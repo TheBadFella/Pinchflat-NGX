@@ -19,7 +19,6 @@ defmodule Pinchflat.Application do
       Pinchflat.PromEx,
       PinchflatWeb.Telemetry,
       Pinchflat.Repo,
-      Pinchflat.Diagnostics.MigrationRepair.TokenStore,
       Pinchflat.YtDlp.PluginAlertCooldown,
       {Task.Supervisor, name: Pinchflat.LegacyMigration.ScanSupervisor},
       # Must be before startup tasks

@@ -13,8 +13,9 @@ if "--cookies" not in args:
     sys.exit(1)
 
 cookie_path = Path(args[args.index("--cookies") + 1])
+url = args[args.index("--") + 1]
 result = {
-    "id": parse_qs(urlsplit(args[0]).query)["v"][0],
+    "id": parse_qs(urlsplit(url).query)["v"][0],
     "availability": "needs_auth",
     "cookie_path": str(cookie_path),
     "cookie_contents": cookie_path.read_text(),
@@ -24,4 +25,4 @@ cookie_path.write_text("# Authentication cookies removed by the server\n")
 output = json.dumps(result)
 Path(args[args.index("--print-to-file") + 2]).write_text(output)
 print(output)
-sys.exit(1 if "cookie_failure" in args[0] else 0)
+sys.exit(1 if "cookie_failure" in url else 0)

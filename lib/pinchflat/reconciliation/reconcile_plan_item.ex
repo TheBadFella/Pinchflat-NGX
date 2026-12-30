@@ -27,7 +27,7 @@ defmodule Pinchflat.Reconciliation.ReconcilePlanItem do
   @required_fields ~w(reconcile_plan_id action attribute)a
 
   schema "reconcile_plan_items" do
-    field :action, Ecto.Enum, values: ~w(move backfill delete redownload skip collision)a
+    field :action, Ecto.Enum, values: ~w(move adopt backfill delete redownload skip collision)a
     # e.g. "media", "thumbnail", "nfo", "metadata", "subtitle:en",
     # "source_nfo", "source_poster", "source_fanart", "source_banner"
     field :attribute, :string

@@ -464,7 +464,7 @@ defmodule Pinchflat.YoutubeBrowser.ScopedIntakeWorkflowTest do
   end
 
   test "B14: cookie_behaviour flows from intake through indexing, download, and final file" do
-    assert :ok = Sources.write_cookie_file("fixture-cookie-data")
+    assert :ok = Sources.write_cookie_file("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n")
 
     cases = [
       {:all_operations, true, true},

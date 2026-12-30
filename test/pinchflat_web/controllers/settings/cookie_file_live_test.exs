@@ -87,6 +87,23 @@ defmodule PinchflatWeb.Settings.CookieFileLiveTest do
   end
 
   describe "uploading cookies" do
+    test "displays a validation error and keeps the existing file", %{conn: conn} do
+      existing = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"
+      File.write!(CookieFile.filepath(), existing)
+      {:ok, view, _html} = live_isolated(conn, CookieFileLive)
+
+      cookies =
+        file_input(view, "#cookie-file-form", :cookies, [
+          %{name: "cookies.txt", content: existing <> "malformed row\n", type: "text/plain"}
+        ])
+
+      render_upload(cookies, "cookies.txt")
+      html = view |> element("#cookie-file-form") |> render_submit()
+
+      assert html =~ "Choose a valid Netscape cookies.txt file."
+      assert {:ok, ^existing} = CookieFile.read()
+    end
+
     test "saves the uploaded file and marks it populated and updates health status", %{conn: conn} do
       {:ok, view, _html} = live_isolated(conn, CookieFileLive)
 
@@ -94,7 +111,7 @@ defmodule PinchflatWeb.Settings.CookieFileLiveTest do
         file_input(view, "#cookie-file-form", :cookies, [
           %{
             name: "cookies.txt",
-            content: ".youtube.com\tTRUE\t/\tTRUE\t9999999999\tNAME\tvalue",
+            content: "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n",
             type: "text/plain"
           }
         ])

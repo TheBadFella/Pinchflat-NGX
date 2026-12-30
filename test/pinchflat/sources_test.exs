@@ -259,19 +259,28 @@ defmodule Pinchflat.SourcesTest do
     end
 
     test "write_cookie_file/1 creates the cookie file and stores the contents", %{extras_directory: extras_directory} do
-      assert :ok = Sources.write_cookie_file("youtube-cookie-data")
-      assert File.read!(Path.join(extras_directory, "cookies.txt")) == "youtube-cookie-data"
+      assert :ok =
+               Sources.write_cookie_file("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n")
+
+      assert File.read!(Path.join(extras_directory, "cookies.txt")) ==
+               "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"
     end
 
     test "cookie_file_configured?/0 returns true only when the cookie file has content" do
       refute Sources.cookie_file_configured?()
-      assert :ok = Sources.write_cookie_file("youtube-cookie-data")
+
+      assert :ok =
+               Sources.write_cookie_file("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n")
+
       assert Sources.cookie_file_configured?()
     end
 
     test "read_cookie_file/0 returns the current cookie file contents" do
-      assert :ok = Sources.write_cookie_file("youtube-cookie-data")
-      assert {:ok, "youtube-cookie-data"} = Sources.read_cookie_file()
+      assert :ok =
+               Sources.write_cookie_file("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n")
+
+      assert {:ok, "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tNAME\tvalue\n"} =
+               Sources.read_cookie_file()
     end
   end
 

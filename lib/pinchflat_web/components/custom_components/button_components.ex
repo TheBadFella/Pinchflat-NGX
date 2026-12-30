@@ -152,7 +152,7 @@ defmodule PinchflatWeb.CustomComponents.ButtonComponents do
         x-ref="menu"
         x-bind:style="menuStyle"
         class={[
-          "fixed z-40 min-w-40 w-max max-w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-m3-sm border border-theme-outline/80 bg-theme-surface-2 py-2 text-theme-on-surface shadow-m3-2",
+          "theme-dropdown-menu fixed z-40 min-w-40 w-max max-w-[min(18rem,calc(100%-2rem))] rounded-m3-sm border border-theme-outline/80 py-2 text-theme-on-surface shadow-m3-2",
           @menu_class
         ]}
       >
@@ -383,15 +383,20 @@ defmodule PinchflatWeb.CustomComponents.ButtonComponents do
           : { top: (rect.bottom + 8) + 'px', ...side, maxHeight: Math.min(480, below) + 'px' };
         dropdownOpen = !dropdownOpen;
         const opened = menuStyle;
-        requestAnimationFrame(() => {
+        const fitMenu = () => {
           if (!dropdownOpen || menuStyle !== opened) return;
           const menu = $refs.menu.getBoundingClientRect();
-          if (menu.width === 0) return;
+          // Alpine defers showing menus with a click-outside handler.
+          if (menu.width === 0) {
+            requestAnimationFrame(fitMenu);
+            return;
+          }
           const width = document.documentElement.clientWidth;
           const { left, right, ...rest } = menuStyle;
           if (menu.left < 16) menuStyle = { ...rest, left: '16px' };
           else if (menu.right > width - 16) menuStyle = { ...rest, right: '16px' };
-        });
+        };
+        if (dropdownOpen) requestAnimationFrame(fitMenu);
       "
       class={
         cond do

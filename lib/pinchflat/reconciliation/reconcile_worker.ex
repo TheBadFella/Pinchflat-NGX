@@ -33,7 +33,7 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
 
   Returns {:ok, %Oban.Job{} | %Task{}} | {:error, :duplicate_job} | {:error, %Ecto.Changeset{}}
   """
-  def kickoff_build(mode, source \\ nil) do
+  def kickoff_build(mode, source \\ nil, opts \\ []) do
     Reconciliation.mark_ready_plans_stale()
 
     {:ok, plan} =
@@ -43,7 +43,11 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
         status: :building
       })
 
-    args = %{"op" => "build", "plan_id" => plan.id}
+    args = %{
+      "op" => "build",
+      "plan_id" => plan.id,
+      "adopt_source_artifacts" => Keyword.get(opts, :adopt_source_artifacts, false)
+    }
 
     result =
       if source do
@@ -92,6 +96,25 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   end
 
   @doc """
+  Returns the latest stage of the executing apply for the given plan, or nil.
+  """
+  def running_apply(plan_id) do
+    worker = Oban.Worker.to_string(__MODULE__)
+
+    Oban.Job
+    |> where([j], j.state == "executing" and j.worker == ^worker)
+    |> select([j], {j.args, j.meta, j.attempted_at})
+    |> Repo.all()
+    |> Enum.find_value(fn
+      {%{"op" => "apply", "plan_id" => ^plan_id}, meta, started_at} ->
+        %{stage: meta["reconcile_stage"], blockers: meta["reconcile_blockers"], started_at: started_at}
+
+      _ ->
+        nil
+    end)
+  end
+
+  @doc """
   Builds a plan's items (the dry run — read-only on the filesystem) or applies
   a reviewed plan. Applying reserves a quiet window first: all job queues are
   paused and the worker waits for other executing jobs to finish, so nothing
@@ -102,10 +125,12 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
   Returns :ok | {:cancel, binary()} | {:error, any()}
   """
   @impl Oban.Worker
-  def perform(%Oban.Job{args: %{"op" => "build", "plan_id" => plan_id}}) do
+  def perform(%Oban.Job{args: %{"op" => "build", "plan_id" => plan_id} = args}) do
     plan = Reconciliation.get_plan!(plan_id)
 
-    case run_supervised_task(fn -> PlanBuilder.build_plan_items(plan) end) do
+    opts = [adopt_source_artifacts: args["adopt_source_artifacts"] == true]
+
+    case run_supervised_task(fn -> PlanBuilder.build_plan_items(plan, opts) end) do
       {:ok, {:ok, built_plan}} ->
         {:ok, _} = Reconciliation.update_plan(built_plan, %{status: :ready})
         :ok
@@ -127,7 +152,7 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
       record_plan_catch(plan_id, kind, reason)
   end
 
-  def perform(%Oban.Job{args: %{"op" => "apply", "plan_id" => plan_id}, id: job_id}) do
+  def perform(%Oban.Job{args: %{"op" => "apply", "plan_id" => plan_id}} = job) do
     if Pinchflat.LegacyMigration.legacy_migration_pending?() do
       {:cancel, "Plan ##{plan_id} cannot be applied while legacy migration review is pending"}
     else
@@ -138,10 +163,11 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
       # still `:planned` and skips anything stale, so it finishes exactly the work the
       # interrupted run didn't reach without redoing what already landed.
       if plan.status in [:ready, :applying] do
+        record_apply_stage(job, "preparing")
         {:ok, plan} = Reconciliation.update_plan(plan, %{status: :applying, error_message: nil})
 
         with_paused_queues(fn ->
-          run_apply(plan, job_id)
+          run_apply(plan, job)
         end)
       else
         {:cancel, "Plan ##{plan_id} is #{plan.status} — only a ready or resuming plan can be applied"}
@@ -155,9 +181,10 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
       record_plan_catch(plan_id, kind, reason)
   end
 
-  defp run_apply(plan, job_id) do
+  defp run_apply(plan, job) do
     case run_supervised_task(fn ->
-           with :ok <- wait_for_other_running_jobs(job_id) do
+           with :ok <- wait_for_other_running_jobs(job) do
+             record_apply_stage(job, "processing")
              PlanApplier.apply_plan(plan)
            end
          end) do
@@ -250,14 +277,14 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
     end
   end
 
-  defp wait_for_other_running_jobs(job_id) do
+  defp wait_for_other_running_jobs(job) do
     timeout_ms = Application.get_env(:pinchflat, :reconcile_wait_timeout_ms) || 1_800_000
     deadline = System.monotonic_time(:millisecond) + timeout_ms
-    do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
+    do_wait_for_other_running_jobs(job, timeout_ms, deadline, nil)
   end
 
-  defp do_wait_for_other_running_jobs(job_id, timeout_ms, deadline) do
-    case executing_other_job_workers(job_id) do
+  defp do_wait_for_other_running_jobs(job, timeout_ms, deadline, previous_worker_names) do
+    case executing_other_job_workers(job.id) do
       [] ->
         :ok
 
@@ -269,12 +296,21 @@ defmodule Pinchflat.Reconciliation.ReconcileWorker do
           {:wait_timeout,
            "Apply waited #{format_wait_duration(timeout_ms)} for #{worker_names} to finish and stopped before moving any files. Apply again when they are done."}
         else
+          if worker_names != previous_worker_names, do: record_apply_stage(job, "waiting", worker_names)
           Logger.info("Reconcile is waiting for running jobs to finish before moving files (#{worker_names})")
           poll_interval = Application.get_env(:pinchflat, :db_maintenance_poll_interval) || 15_000
           Process.sleep(min(poll_interval, remaining))
-          do_wait_for_other_running_jobs(job_id, timeout_ms, deadline)
+          do_wait_for_other_running_jobs(job, timeout_ms, deadline, worker_names)
         end
     end
+  end
+
+  defp record_apply_stage(job, stage, blockers \\ nil)
+  defp record_apply_stage(%Oban.Job{id: nil}, _stage, _blockers), do: :ok
+
+  defp record_apply_stage(job, stage, blockers) do
+    meta = Map.merge(job.meta, %{"reconcile_stage" => stage, "reconcile_blockers" => blockers})
+    Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [meta: meta])
   end
 
   defp format_wait_duration(timeout_ms) when timeout_ms >= 60_000 do

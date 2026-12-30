@@ -78,6 +78,37 @@ defmodule Pinchflat.SlowIndexing.MediaCollectionIndexingWorkerTest do
       perform_job(MediaCollectionIndexingWorker, %{id: source.id})
     end
 
+    test "completes and reschedules when the channel's Videos tab is missing" do
+      profile =
+        Pinchflat.ProfilesFixtures.media_profile_fixture(%{shorts_behaviour: :exclude, livestream_behaviour: :exclude})
+
+      source =
+        source_fixture(
+          media_profile_id: profile.id,
+          original_url: "https://www.youtube.com/@empty-channel/videos",
+          index_frequency_minutes: 60,
+          last_indexed_at: nil,
+          fast_index: false
+        )
+
+      expect(YtDlpRunnerMock, :run, fn url, :get_media_attributes_for_collection, _opts, _template, _runner_opts ->
+        assert url == source.original_url
+        {:error, "ERROR: [youtube:tab] UCfixture: This channel does not have a videos tab\n", 1}
+      end)
+
+      assert {:ok, next_task} = perform_job(MediaCollectionIndexingWorker, %{id: source.id})
+
+      source = source |> Repo.reload!() |> Repo.preload(:media_items)
+      assert source.last_indexed_at
+      assert source.enabled
+      assert source.media_items == []
+      refute_enqueued(worker: MediaDownloadWorker)
+
+      next_job = Repo.get!(Oban.Job, next_task.job_id)
+      assert next_job.args["id"] == source.id
+      assert DateTime.diff(next_job.scheduled_at, source.last_indexed_at) in 3599..3601
+    end
+
     test "indexes the source no matter what if the 'force' arg is passed" do
       expect(YtDlpRunnerMock, :run, 3, fn _url, :get_media_attributes_for_collection, _opts, _ot, _addl_opts ->
         {:ok, ""}
