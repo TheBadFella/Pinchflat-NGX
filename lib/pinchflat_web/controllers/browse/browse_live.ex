@@ -1187,8 +1187,18 @@ defmodule PinchflatWeb.Browse.BrowseLive do
   defp format_error(:rate_limited), do: "Rate limit reached"
   defp format_error(:cancelled), do: "Request cancelled"
   defp format_error({:exit_status, code}), do: "Command exited with status #{code}"
-  defp format_error(reason) when is_binary(reason), do: reason
+  defp format_error(reason) when is_binary(reason), do: provider_message(reason)
   defp format_error(reason), do: inspect(reason)
+
+  # Browse lookups never send cookies, so a bot check can only be waited out or routed around.
+  defp provider_message(message) do
+    if String.contains?(message, "not a bot") do
+      "YouTube asked this server to prove it is not a bot. This usually means its IP address is blocked, " <>
+        "which is common with VPNs. Try another network or VPN server, or wait before retrying."
+    else
+      message
+    end
+  end
 
   @doc false
   def format_duration(nil), do: "--:--"
@@ -1429,6 +1439,6 @@ defmodule PinchflatWeb.Browse.BrowseLive do
   defp friendly_download_error(:busy), do: "The YouTube provider is currently busy. Please try again shortly."
   defp friendly_download_error(:rate_limited), do: "Rate limit reached. Please wait before retrying."
   defp friendly_download_error(:unavailable), do: "Video is unavailable or private."
-  defp friendly_download_error(reason) when is_binary(reason), do: reason
+  defp friendly_download_error(reason) when is_binary(reason), do: provider_message(reason)
   defp friendly_download_error(reason), do: inspect(reason)
 end
