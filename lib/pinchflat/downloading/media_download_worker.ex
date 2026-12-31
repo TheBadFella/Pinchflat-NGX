@@ -20,6 +20,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   alias Pinchflat.Media.FileSyncing
   alias Pinchflat.Media.DownloadState
   alias Pinchflat.Media.MediaItem
+  alias Pinchflat.YtDlp.TransientMedia
   alias Pinchflat.YtDlp.UnavailableMedia
   alias Pinchflat.Downloading.DownloadError
   alias Pinchflat.Downloading.FirstArtifact
@@ -268,6 +269,12 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         persist_download_failure(recovered_media_item, :transient, should_force)
         {:error, :retry}
 
+      {:error, :upcoming, message} ->
+        defer_stream(job_id, TransientMedia.upcoming_delay(message) || @post_live_recheck_seconds)
+
+      {:error, :active_stream, timestamp} ->
+        handle_active_stream(media_item, job_id, should_force, timestamp)
+
       {:error, :unsuitable_for_download, _message} ->
         persist_download_failure(media_item, :transient, should_force)
         {:ok, :non_retry}
@@ -320,6 +327,43 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
       {:error, _error_atom, message} ->
         maybe_ignore_unavailable_media(media_item, job_id, message, should_force)
     end
+  end
+
+  # An announcement can predate the broadcast by weeks. Without a start time
+  # keep checking rather than permanently blocking a newly live recording.
+  defp live_delay(started, now) when is_integer(started) and started > 0 do
+    remaining = started + @post_live_give_up_hours * 3600 - now
+    remaining |> max(0) |> min(@post_live_recheck_seconds)
+  end
+
+  defp live_delay(_, _), do: @post_live_recheck_seconds
+
+  defp handle_active_stream(item, job_id, should_force, timestamp) do
+    remaining = live_delay(timestamp, System.system_time(:second))
+
+    if remaining > 0 do
+      defer_stream(job_id, min(remaining, @post_live_recheck_seconds))
+    else
+      current = Repo.reload!(item)
+
+      if is_nil(current.media_downloaded_at) and is_nil(current.media_filepath) do
+        attrs = DownloadState.transition(current, {:failure, :permanent, should_force})
+        reason = "No recording available after 72 hours. Retry manually when the archive is ready."
+        {:ok, _} = Media.update_media_item(current, Map.put(attrs, :last_error, reason))
+      end
+
+      {:ok, :non_retry}
+    end
+  end
+
+  defp defer_stream(job_id, seconds) do
+    next_check = DateTime.add(DateTime.utc_now(), seconds, :second, Calendar.UTCOnlyTimeZoneDatabase)
+
+    maybe_update_progress(job_id, %{
+      progress_status: "Waiting for broadcast. Next check at #{format_utc_datetime(next_check)} UTC"
+    })
+
+    {:snooze, seconds}
   end
 
   # The broadcast has ended, but yt-dlp reports the recording is still processing.

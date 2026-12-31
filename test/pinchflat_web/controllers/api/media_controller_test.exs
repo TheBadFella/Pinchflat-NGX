@@ -285,6 +285,42 @@ defmodule PinchflatWeb.Api.MediaControllerTest do
       assert completed.media_size_bytes == byte_size("authenticated media fixture")
     end
 
+    test "a live stream waits and then saves its archive with artwork disabled", %{conn: conn} do
+      profile = media_profile_fixture(%{download_thumbnail: false})
+      source = source_fixture(%{media_profile_id: profile.id})
+      item = media_item_fixture(%{source_id: source.id, media_filepath: nil, livestream: true})
+      path = Path.join([System.tmp_dir!(), "test", "Pinchflat Example Video-ABC123.mkv"])
+      metadata = render_parsed_metadata(:media_metadata) |> Map.put("filepath", path)
+      on_exit(fn -> File.rm(path) end)
+      stub(UserScriptRunnerMock, :run, fn _event, _data -> {:ok, "", 0} end)
+
+      for status <- ["is_live", "was_live"] do
+        expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _template, _extra ->
+          {:ok, Jason.encode!(%{"live_status" => status})}
+        end)
+      end
+
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :download_thumbnail, _opts, _template, _extra ->
+          {:ok, ""}
+
+        _url, :download, _opts, _template, _extra ->
+          File.mkdir_p!(Path.dirname(path))
+          File.write!(path, "archive")
+          {:ok, Jason.encode!(metadata)}
+      end)
+
+      conn |> post("/api/media/#{item.id}/actions/download") |> json_response(200)
+      [job] = all_enqueued(worker: Pinchflat.Downloading.MediaDownloadWorker, args: %{"id" => item.id})
+      assert {:snooze, 1800} = Pinchflat.Downloading.MediaDownloadWorker.perform(job)
+      refute Repo.reload!(item).prevent_download
+      assert :ok = Pinchflat.Downloading.MediaDownloadWorker.perform(job)
+      completed = Repo.reload!(item)
+      assert completed.media_downloaded_at
+      assert completed.media_filepath == path
+      assert File.read!(path) == "archive"
+    end
+
     test "completes a download larger than 2 GiB with artwork disabled", %{conn: conn} do
       profile = media_profile_fixture(%{download_thumbnail: false})
       source = source_fixture(%{media_profile_id: profile.id})

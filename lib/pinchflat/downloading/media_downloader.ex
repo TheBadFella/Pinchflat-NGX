@@ -29,6 +29,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Utils.StringUtils
 
   alias Pinchflat.YtDlp.Media, as: YtDlpMedia
+  alias Pinchflat.YtDlp.TransientMedia
 
   @doc """
   Downloads media for a media item, updating the media item based on the metadata
@@ -40,6 +41,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   This may change in the future but I'm not stressed.
 
   Returns {:ok, %MediaItem{}} | {:error, atom(), String.t()} | {:recovered, %MediaItem{}, String.t()}
+  Active streams return {:error, :active_stream, release_timestamp} with Unix seconds or nil.
   """
   def download_for_media_item(%MediaItem{} = media_item, override_opts \\ []) do
     case attempt_download_and_update_for_media_item(media_item, override_opts) do
@@ -53,6 +55,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
              :migration_hold,
              :insufficient_storage,
              :codec_plugin_unavailable,
+             :upcoming,
+             :active_stream,
              :post_live_processing
            ] ->
         {:error, guard_reason, message}
@@ -153,6 +157,12 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                     {:error, :watch_hold, watch_hold_message(reason)}
                 end
 
+              {:error, {:active_stream, timestamp}} ->
+                {:error, :active_stream, timestamp}
+
+              {:error, :upcoming} ->
+                {:error, :upcoming, "Waiting for broadcast"}
+
               {:error, :unsuitable_for_download} ->
                 message =
                   "Media item ##{media_with_preloads.id} isn't suitable for download yet. May be an active or processing live stream"
@@ -182,13 +192,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                 {:error, guard_reason, guard_message}
 
               {:error, message, _exit_code} ->
-                Logger.error("yt-dlp download error for media item ##{media_with_preloads.id}: #{inspect(message)}")
-
-                if String.contains?(to_string(message), recoverable_errors()) && is_nil(staging_directory) do
-                  attempt_recovery_from_error(media_with_preloads, output_filepath, message)
-                else
-                  {:error, :download_failed, message}
-                end
+                handle_download_error(media_with_preloads, output_filepath, staging_directory, message)
 
               err ->
                 Logger.error("Unknown error downloading media item ##{media_with_preloads.id}: #{inspect(err)}")
@@ -418,6 +422,22 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     "watched replacement stopped: #{inspect(reason)}"
   end
 
+  # yt-dlp reports most scheduled broadcasts as an error with a countdown. That
+  # is a wait, not a failure, so it must not reach last_error.
+  defp handle_download_error(media_item, output_filepath, staging_directory, message) do
+    if TransientMedia.upcoming_delay(message) do
+      {:error, :upcoming, message}
+    else
+      Logger.error("yt-dlp download error for media item ##{media_item.id}: #{inspect(message)}")
+
+      if String.contains?(to_string(message), recoverable_errors()) && is_nil(staging_directory) do
+        attempt_recovery_from_error(media_item, output_filepath, message)
+      else
+        {:error, :download_failed, message}
+      end
+    end
+  end
+
   defp attempt_recovery_from_error(media_with_preloads, output_filepath, error_message) do
     with {:ok, contents} <- File.read(output_filepath),
          {:ok, parsed_json} <- Phoenix.json_library().decode(contents) do
@@ -604,7 +624,13 @@ defmodule Pinchflat.Downloading.MediaDownloader do
 
           run_download.()
 
-        {{:ok, :ignorable}, _} ->
+        {{:ok, :upcoming}, _} ->
+          {:error, :upcoming}
+
+        {{:ok, {:live, timestamp}}, _} when item_with_preloads.livestream == true ->
+          {:error, {:active_stream, timestamp}}
+
+        {{:ok, {:live, _}}, _} ->
           {:error, :unsuitable_for_download}
 
         {{:ok, :post_live}, _} ->
@@ -712,6 +738,12 @@ defmodule Pinchflat.Downloading.MediaDownloader do
     case download_with_options(url, item_with_preloads, output_filepath, client_opts) do
       {:ok, _parsed_json} = success ->
         success
+
+      {:error, {:active_stream, _timestamp}} = err ->
+        err
+
+      {:error, :upcoming} = err ->
+        err
 
       {:error, :unsuitable_for_download} = err ->
         err
