@@ -45,6 +45,12 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
   downloaded_.
   """
   def index_and_kickoff_downloads(%Source{} = source) do
+    {items, _pending} = index_and_kickoff_downloads(source, %{})
+    items
+  end
+
+  @doc false
+  def index_and_kickoff_downloads(%Source{} = source, pending) do
     # The media_profile is needed to determine the quality options to _then_ determine a more
     # accurate predicted filepath
     source = Repo.preload(source, [:media_profile])
@@ -53,33 +59,43 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
     existing_media_items = list_media_items_by_media_id_for(source, media_ids)
     new_media_ids = media_ids -- Enum.map(existing_media_items, & &1.media_id)
 
+    # Do not fetch translated titles just for a deferred broadcast.
+    {new_media_ids, waiting} = due_ids(new_media_ids, pending, System.system_time(:second))
+
     translated_titles =
       if new_media_ids == [],
         do: %{},
         else: MediaCollection.get_source_translated_titles(source, [source.original_url], playlist_end: 30)
 
-    maybe_new_media_items =
-      Enum.map(new_media_ids, fn media_id ->
-        case create_media_item_from_media_id(source, media_id, translated_titles) do
+    {maybe_new_media_items, pending} =
+      Enum.map_reduce(new_media_ids, waiting, fn media_id, acc ->
+        result = create_media_item_from_media_id(source, media_id, translated_titles)
+
+        case index_result(result) do
+          {:defer, seconds} ->
+            deadline = System.system_time(:second) + seconds
+            Logger.info("Skipping transient live event #{media_id} for #{seconds}s")
+            {nil, Map.put(acc, media_id, deadline)}
+
           {:ok, media_item} ->
             DownloadingHelpers.kickoff_download_if_pending(media_item, priority: 0)
-            media_item
+            {media_item, acc}
 
           {:skipped, :before_index_cutoff} ->
-            nil
+            {nil, acc}
 
           {:error, message, _status} = err ->
             if TransientMedia.error?(message) do
               Logger.info("Skipping transient live event '#{media_id}': #{inspect(message)}")
-              nil
+              {nil, acc}
             else
               Logger.error("Error creating media item '#{media_id}' from URL: #{inspect(err)}")
-              nil
+              {nil, acc}
             end
 
           err ->
             Logger.error("Error creating media item '#{media_id}' from URL: #{inspect(err)}")
-            nil
+            {nil, acc}
         end
       end)
 
@@ -87,7 +103,30 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
     # kickoff above
     DownloadingHelpers.enqueue_pending_download_tasks(source, priority: 1)
 
-    Enum.filter(maybe_new_media_items, & &1)
+    {Enum.filter(maybe_new_media_items, & &1), pending}
+  end
+
+  # Keep only current, unindexed IDs. A due ID gets a fresh lookup, so a
+  # rescheduled event can supply a new countdown without blocking other items.
+  @doc false
+  def due_ids(ids, pending, now) do
+    waiting =
+      pending
+      |> Map.take(ids)
+      |> Map.filter(fn {_, deadline} -> is_integer(deadline) and deadline > now and deadline <= now + 86_400 end)
+
+    {Enum.reject(ids, &Map.has_key?(waiting, &1)), waiting}
+  end
+
+  defp index_result({:error, message, _} = result), do: countdown(message, result)
+  defp index_result({:error, message} = result), do: countdown(message, result)
+  defp index_result(result), do: result
+
+  defp countdown(message, result) do
+    case TransientMedia.upcoming_delay(message) do
+      nil -> result
+      seconds -> {:defer, seconds}
+    end
   end
 
   # If possible, use the YouTube API to fetch media IDs. If that fails, fall back to the RSS feed.

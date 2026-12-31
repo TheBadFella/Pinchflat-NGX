@@ -190,6 +190,27 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpersTest do
       assert [] = FastIndexingHelpers.index_and_kickoff_downloads(source)
     end
 
+    test "skips a countdown on the next poll and retries it when due", %{source: source} do
+      expect(HTTPClientMock, :get, 3, fn _url -> {:ok, "<yt:videoId>test_1</yt:videoId>"} end)
+
+      expect(YtDlpRunnerMock, :run, 2, fn _url, :get_media_attributes, _opts, _ot, _addl ->
+        {:error, "ERROR: [youtube] test_1: This live event will begin in 2 days.", 1}
+      end)
+
+      now = System.system_time(:second)
+      assert {[], %{"test_1" => deadline} = pending} = FastIndexingHelpers.index_and_kickoff_downloads(source, %{})
+      assert_in_delta deadline, now + 86_400, 5
+      assert {[], ^pending} = FastIndexingHelpers.index_and_kickoff_downloads(source, pending)
+      assert {[], %{"test_1" => _}} = FastIndexingHelpers.index_and_kickoff_downloads(source, %{"test_1" => now})
+    end
+
+    test "other episodes proceed and stale deadlines are dropped" do
+      pending = %{"event" => 200, "removed" => 201, "invalid" => nil}
+
+      assert {["new", "invalid"], %{"event" => 200}} =
+               FastIndexingHelpers.due_ids(["event", "new", "invalid"], pending, 100)
+    end
+
     test "skips upcoming live events without logging an error", %{source: source} do
       expect(HTTPClientMock, :get, fn _url -> {:ok, "<yt:videoId>test_1</yt:videoId>"} end)
 
