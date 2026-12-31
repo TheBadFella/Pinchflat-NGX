@@ -22,6 +22,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   alias Pinchflat.Utils.FilesystemUtils
   alias Pinchflat.Downloading.DownloadingHelpers
   alias Pinchflat.SlowIndexing.FileFollowerServer
+  alias Pinchflat.SlowIndexing.PlaylistCheckCache
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
@@ -87,8 +88,11 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   (less a small overlap). yt-dlp stops at the first of those, so a scheduled run only
   reads what was published since the previous one.
 
-  We don't create a download archive for playlists (only channels), nor do we create one if
-  the indexing was forced by the user.
+  Playlists can be in any order, so they never stop early. Instead, their archive lists
+  videos already known to be older than the source's download window, which yt-dlp then
+  skips without fetching (see `PlaylistCheckCache`).
+
+  No download archive is used if the indexing was forced by the user.
 
   NOTE: downloads are only enqueued if the source is set to download media. Downloads are
   also enqueued for ALL pending media items, not just the ones that were indexed in this
@@ -321,10 +325,19 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
             build_download_archive_options(source, was_forced, content_type) ++
             build_index_cutoff_options(source, content_type)
 
+        checked_filepath = playlist_checked_filepath(source)
+
+        command_opts =
+          if checked_filepath do
+            command_opts ++ [{:print_to_file, "pre_process:%(id)s %(upload_date)s"}, checked_filepath]
+          else
+            command_opts
+          end
+
         stage = indexing_stage(content_type)
         report_progress(opts, stage)
         progress_state = :atomics.new(2, signed: false)
-        ticker = start_progress_ticker(opts, stage, progress_state)
+        ticker = start_progress_ticker(opts, stage, progress_state, source, checked_filepath)
 
         on_entry = fn ->
           count = :atomics.add_get(progress_state, 1, 1)
@@ -338,6 +351,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
           run_indexing_command(source, url, content_type, command_opts, translated_titles, on_entry)
         after
           stop_progress_ticker(ticker)
+          if checked_filepath, do: PlaylistCheckCache.record(source, checked_filepath)
         end
       end)
 
@@ -371,6 +385,13 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   defp indexing_stage(:streams), do: "Reading streams"
   defp indexing_stage(_), do: "Reading collection"
 
+  # Matching videos are written to the output file. This second file gets every
+  # video yt-dlp looks at, including the ones it then rejects as too old.
+  defp playlist_checked_filepath(%Source{collection_type: :playlist}),
+    do: FilesystemUtils.generate_metadata_tmpfile(:txt)
+
+  defp playlist_checked_filepath(_source), do: nil
+
   defp report_progress(opts, status) do
     if progress = opts[:progress], do: progress.(status)
   end
@@ -378,35 +399,53 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   defp format_entry_progress(stage, 1), do: "#{stage} (1 entry read)"
   defp format_entry_progress(stage, count), do: "#{stage} (#{count} entries read)"
 
-  defp start_progress_ticker(opts, stage, progress_state) do
+  defp start_progress_ticker(opts, stage, progress_state, source, checked_filepath) do
     if is_function(opts[:progress], 1) do
       interval_ms = Keyword.get(opts, :progress_interval_ms, 30_000)
 
+      # Saving on each tick keeps the cache if the app restarts during a long run.
+      count_checked = fn ->
+        if checked_filepath, do: PlaylistCheckCache.record(source, checked_filepath), else: 0
+      end
+
       {:ok, pid} =
         Task.start_link(fn ->
-          progress_ticker_loop(opts, stage, progress_state, interval_ms)
+          progress_ticker_loop(opts, stage, progress_state, count_checked, interval_ms, 0)
         end)
 
       pid
     end
   end
 
-  defp progress_ticker_loop(opts, stage, progress_state, interval_ms) do
+  defp progress_ticker_loop(opts, stage, progress_state, count_checked, interval_ms, last_checked) do
     receive do
       {:stop, caller} ->
         send(caller, {:progress_ticker_stopped, self()})
     after
       interval_ms ->
+        checked = count_checked.()
         count = :atomics.get(progress_state, 1)
         last_reported = :atomics.get(progress_state, 2)
 
-        if count > last_reported and :atomics.compare_exchange(progress_state, 2, last_reported, count) == :ok do
-          report_progress(opts, format_entry_progress(stage, count))
+        cond do
+          # Videos outside the download window only move the checked count.
+          checked > count and (checked > last_checked or count > last_reported) ->
+            :atomics.put(progress_state, 2, count)
+            report_progress(opts, format_checked_progress(stage, count, checked))
+
+          count > last_reported and :atomics.compare_exchange(progress_state, 2, last_reported, count) == :ok ->
+            report_progress(opts, format_entry_progress(stage, count))
+
+          true ->
+            :ok
         end
 
-        progress_ticker_loop(opts, stage, progress_state, interval_ms)
+        progress_ticker_loop(opts, stage, progress_state, count_checked, interval_ms, checked)
     end
   end
+
+  defp format_checked_progress(stage, count, checked),
+    do: "#{stage} (#{count} in range, #{checked} videos checked)"
 
   defp stop_progress_ticker(nil), do: :ok
 
@@ -624,13 +663,9 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   #
   # From there, we format the media IDs in the way that yt-dlp expects (ie: "<extractor> <media_id>")
   # and return the filepath to the caller.
-  defp create_download_archive_file(source, content_type) do
+  defp create_download_archive_file(media_ids) do
     tmpfile = FilesystemUtils.generate_metadata_tmpfile(:txt)
-
-    archive_contents =
-      source
-      |> get_media_items_for_download_archive(content_type)
-      |> Enum.map_join("\n", fn media_item -> "youtube #{media_item.media_id}" end)
+    archive_contents = Enum.map_join(media_ids, "\n", &"youtube #{&1}")
 
     case File.write(tmpfile, archive_contents) do
       :ok -> {:ok, tmpfile}
@@ -699,26 +734,73 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
 
   defp build_index_cutoff_options(_source, _content_type), do: []
 
-  # The download archive isn't useful for playlists (since those are ordered arbitrarily)
-  # and we don't want to use it if the indexing was forced by the user. In other words,
-  # only create an archive for channels that are being indexed as part of their regular
-  # indexing schedule. The first indexing pass should also not create an archive.
-  defp build_download_archive_options(%Source{collection_type: :playlist}, _was_forced, _content_type), do: []
-  defp build_download_archive_options(%Source{collection_type: :video}, _was_forced, _content_type), do: []
-  defp build_download_archive_options(%Source{last_indexed_at: nil}, _was_forced, _content_type), do: []
+  @dateafter_buffer_days 3
+
+  # A download archive is only used to make repeat work cheaper, so never when the
+  # user forced the index. Channels also stop at the first archived video.
   defp build_download_archive_options(_source, true, _content_type), do: []
+  defp build_download_archive_options(%Source{collection_type: :video}, _was_forced, _content_type), do: []
+
+  # Not limited to sources that finished an index: an interrupted run also
+  # leaves a cache behind, and its retry should not start over.
+  defp build_download_archive_options(%Source{collection_type: :playlist} = source, _was_forced, _content_type) do
+    case playlist_ids_to_skip(source) do
+      [] -> []
+      media_ids -> archive_options(source, media_ids)
+    end
+  end
+
+  defp build_download_archive_options(%Source{last_indexed_at: nil}, _was_forced, _content_type), do: []
+
+  defp build_download_archive_options(source, _was_forced, content_type) do
+    media_ids = source |> get_media_items_for_download_archive(content_type) |> Enum.map(& &1.media_id)
+
+    case archive_options(source, media_ids) do
+      [] -> []
+      options -> [:break_on_existing] ++ options
+    end
+  end
 
   # The archive is an optimization, so if the file can't be written we index
   # without one rather than passing a bad option to yt-dlp or failing the run.
-  defp build_download_archive_options(source, _was_forced, content_type) do
-    case create_download_archive_file(source, content_type) do
+  defp archive_options(source, media_ids) do
+    case create_download_archive_file(media_ids) do
       {:ok, archive_file} ->
-        [:break_on_existing, download_archive: archive_file]
+        [download_archive: archive_file]
 
       {:error, err} ->
         Logger.warning("Unable to write download archive file for source ##{source.id}: #{inspect(err)}")
 
         []
+    end
+  end
+
+  # Videos published before everything the source would download or keep. Nil
+  # dates mean the source wants the whole playlist, so nothing is skipped.
+  # The dates are compared on every run, so widening the window reads them again.
+  defp playlist_ids_to_skip(source) do
+    download_date =
+      case Source.effective_download_cutoff_date(source) do
+        nil -> nil
+        date -> Date.add(date, -@dateafter_buffer_days)
+      end
+
+    case Enum.reject([download_date, calculate_retention_based_date(source)], &is_nil/1) do
+      [] ->
+        []
+
+      dates ->
+        boundary = Enum.max(dates, Date)
+        boundary_time = DateTime.new!(boundary, ~T[00:00:00])
+
+        saved_ids =
+          MediaQuery.new()
+          |> where(^MediaQuery.for_source(source))
+          |> where([mi], mi.livestream == false and mi.uploaded_at < ^boundary_time)
+          |> select([mi], mi.media_id)
+          |> Repo.all()
+
+        Enum.uniq(saved_ids ++ PlaylistCheckCache.ids_published_before(source, boundary))
     end
   end
 
@@ -739,7 +821,6 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpers do
   # channel tabs the crawl must also break at that same date (see
   # `build_index_cutoff_options/2`), otherwise yt-dlp still extracts the whole
   # catalogue just to reject every older video.
-  @dateafter_buffer_days 3
   defp build_dateafter_options(%Source{} = source) do
     effective_date = calculate_effective_scan_date(source)
 
