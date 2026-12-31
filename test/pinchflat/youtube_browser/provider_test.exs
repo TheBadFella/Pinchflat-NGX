@@ -21,6 +21,12 @@ defmodule Pinchflat.YoutubeBrowser.ProviderTest do
             print(json.dumps({'id': 'dQw4w9WgXcQ', 'automatic_captions': 'x' * (9 * 1024 * 1024)}))
         else:
             print(json.dumps({'id': 'dQw4w9WgXcQ', 'title': 'Exact video'}))
+    elif query.endswith(':botcheck'):
+        print('WARNING: unrelated', file=sys.stderr)
+        print("ERROR: [youtube] abc: Sign in to confirm you're not a bot", file=sys.stderr)
+        sys.exit(1)
+    elif query.endswith(':silent'):
+        sys.exit(2)
     elif query.endswith(':array'):
         print('[]')
     elif query.endswith(':bad_entries'):
@@ -49,6 +55,11 @@ defmodule Pinchflat.YoutubeBrowser.ProviderTest do
     started = System.monotonic_time(:millisecond)
     assert {:error, :timeout} = YtDlp.execute_cmd(["drip"], timeout: 100)
     assert System.monotonic_time(:millisecond) - started < 500
+  end
+
+  test "a failed command returns yt-dlp's error line, or the exit status without one" do
+    assert {:error, "ERROR: [youtube] abc: Sign in to confirm you're not a bot"} = YtDlp.search_videos("botcheck")
+    assert {:error, {:exit_status, 2}} = YtDlp.search_videos("silent")
   end
 
   test "JSON arrays are rejected without raising" do

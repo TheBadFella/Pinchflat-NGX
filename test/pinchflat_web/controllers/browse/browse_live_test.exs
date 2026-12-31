@@ -305,6 +305,26 @@ defmodule PinchflatWeb.Browse.BrowseLiveTest do
     end
   end
 
+  describe "failed URL resolution" do
+    test "explains a YouTube bot check instead of showing an exit status", %{conn: conn} do
+      profile = media_profile_fixture()
+
+      Mox.expect(YoutubeBrowserProviderMock, :get_video_details, fn "dQw4w9WgXcQ", _opts ->
+        {:error, "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot"}
+      end)
+
+      {:ok, view, _html} = live_isolated(conn, BrowseLive, session: %{})
+      view |> element("#open-paste-url-button") |> render_click()
+      render_change(view, "select_paste_profile", %{"profile_id" => to_string(profile.id)})
+
+      view
+      |> form("#paste_url_form", %{"url" => "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+      |> render_submit()
+
+      assert render_async(view) =~ "Try another network or VPN server"
+    end
+  end
+
   describe "profile switching" do
     test "re-evaluates library status when profile selection changes", %{conn: conn} do
       profile_a = media_profile_fixture(%{name: "Profile Alpha"})

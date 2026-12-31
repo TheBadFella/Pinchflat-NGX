@@ -19,7 +19,7 @@ defmodule PinchflatWeb.Helpers.DownloadFailureHelpers do
 
       String.contains?(message, ["confirm you're not a bot", "confirm you\u2019re not a bot"]) ->
         {"YouTube requested a bot check",
-         "Wait before retrying. If it persists, review the Cookies section in Settings. Repeated retries may not help.",
+         "Wait before retrying, or try another network or VPN server. If it persists, review the Cookies section in Settings. Repeated retries may not help.",
          true}
 
       String.contains?(message, [

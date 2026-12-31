@@ -9,6 +9,8 @@ defmodule Pinchflat.YoutubeBrowser.Provider.YtDlp do
 
   alias Pinchflat.YtDlp.CommandRunner
 
+  require Logger
+
   @max_buffer_bytes 8 * 1024 * 1024
   @default_limit 25
   @max_query_length 200
@@ -168,11 +170,27 @@ defmodule Pinchflat.YoutubeBrowser.Provider.YtDlp do
         {:ok, combined}
 
       {^port, {:exit_status, code}} ->
-        {:error, {:exit_status, code}}
+        output = acc |> Enum.reverse() |> IO.iodata_to_binary()
+        message = error_line(output)
+        Logger.warning("yt-dlp browse command exited with status #{code}: #{message || "no error message"}")
+        {:error, message || {:exit_status, code}}
     after
       remaining ->
         Port.close(port)
         {:error, :timeout}
+    end
+  end
+
+  # yt-dlp's last "ERROR:" line says why it failed; stdout and stderr arrive mixed.
+  defp error_line(output) do
+    output
+    |> String.replace_invalid()
+    |> String.split("\n")
+    |> Enum.filter(&String.starts_with?(&1, "ERROR:"))
+    |> List.last()
+    |> case do
+      nil -> nil
+      line -> line |> String.trim() |> String.slice(0, 500)
     end
   end
 
