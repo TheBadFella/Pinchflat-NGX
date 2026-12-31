@@ -28,6 +28,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Utils.StringUtils
 
   alias Pinchflat.YtDlp.Media, as: YtDlpMedia
+  alias Pinchflat.YtDlp.TransientMedia
 
   @doc """
   Downloads media for a media item, updating the media item based on the metadata
@@ -187,13 +188,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                 {:error, guard_reason, guard_message}
 
               {:error, message, _exit_code} ->
-                Logger.error("yt-dlp download error for media item ##{media_with_preloads.id}: #{inspect(message)}")
-
-                if String.contains?(to_string(message), recoverable_errors()) && is_nil(staging_directory) do
-                  attempt_recovery_from_error(media_with_preloads, output_filepath, message)
-                else
-                  {:error, :download_failed, message}
-                end
+                handle_download_error(media_with_preloads, output_filepath, staging_directory, message)
 
               err ->
                 Logger.error("Unknown error downloading media item ##{media_with_preloads.id}: #{inspect(err)}")
@@ -373,6 +368,22 @@ defmodule Pinchflat.Downloading.MediaDownloader do
 
   defp watch_replacement_message(reason) do
     "watched replacement stopped: #{inspect(reason)}"
+  end
+
+  # yt-dlp reports most scheduled broadcasts as an error with a countdown. That
+  # is a wait, not a failure, so it must not reach last_error.
+  defp handle_download_error(media_item, output_filepath, staging_directory, message) do
+    if TransientMedia.upcoming_delay(message) do
+      {:error, :upcoming, message}
+    else
+      Logger.error("yt-dlp download error for media item ##{media_item.id}: #{inspect(message)}")
+
+      if String.contains?(to_string(message), recoverable_errors()) && is_nil(staging_directory) do
+        attempt_recovery_from_error(media_item, output_filepath, message)
+      else
+        {:error, :download_failed, message}
+      end
+    end
   end
 
   defp attempt_recovery_from_error(media_with_preloads, output_filepath, error_message) do

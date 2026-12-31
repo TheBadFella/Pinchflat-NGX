@@ -34,4 +34,24 @@ defmodule Pinchflat.YtDlp.TransientMedia do
 
     Enum.find(@error_strings, fn substring -> String.contains?(string, substring) end)
   end
+
+  # YouTube rounds its countdowns. Leave time for the broadcast to start,
+  # but recheck distant events daily in case the schedule changes.
+  @countdown_units %{"second" => 1, "minute" => 60, "hour" => 3600, "day" => 86_400, "week" => 604_800}
+  @countdown ~r/This live event will begin in (\d{1,5}) (second|minute|hour|day|week)s?\.?\s*\z/
+
+  @doc "Seconds until the next lookup for a YouTube countdown, or nil for other errors."
+  def upcoming_delay(message) when is_binary(message) do
+    case Regex.run(@countdown, message) do
+      [_, value, unit] ->
+        interval = String.to_integer(value) * Map.fetch!(@countdown_units, unit)
+        min(interval + 1800, 86_400)
+
+      nil ->
+        if Regex.match?(~r/This live event will begin in a few moments\.?\s*\z/, message),
+          do: 1800
+    end
+  end
+
+  def upcoming_delay(_), do: nil
 end

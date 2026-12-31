@@ -791,6 +791,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       assert {:snooze, 19_800} = MediaDownloadWorker.perform(job)
       assert Repo.reload!(task).progress_status =~ "Waiting for broadcast"
       refute Repo.reload!(item).prevent_download
+      assert is_nil(Repo.reload!(item).last_error)
     end
 
     test "caps distant countdowns at one day", %{media_item: item} do
@@ -799,6 +800,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       end)
 
       assert {:snooze, 86_400} = perform_job(MediaDownloadWorker, %{id: item.id})
+      assert is_nil(Repo.reload!(item).last_error)
     end
   end
 
