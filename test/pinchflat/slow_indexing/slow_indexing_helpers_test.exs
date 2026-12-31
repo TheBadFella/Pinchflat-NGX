@@ -14,6 +14,7 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.SlowIndexing.SlowIndexingHelpers
+  alias Pinchflat.SlowIndexing.PlaylistCheckCache
   alias Pinchflat.SlowIndexing.MediaCollectionIndexingWorker
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
   alias Pinchflat.Settings.PendingMediaItemOptions
@@ -1542,6 +1543,93 @@ defmodule Pinchflat.SlowIndexing.SlowIndexingHelpersTest do
     |> Enum.map_join("\n", fn {media_id, title} ->
       Phoenix.json_library().encode!(%{id: media_id, title: title})
     end)
+  end
+
+  describe "index_and_enqueue_download_for_media_items/2 when a playlist has videos outside its window" do
+    setup do
+      source = source_fixture(collection_type: :playlist, retention_period_days: 30, last_indexed_at: nil)
+      on_exit(fn -> PlaylistCheckCache.delete(source) end)
+
+      {:ok, %{source: source}}
+    end
+
+    test "scheduled runs skip the videos found to be too old, forced runs do not", %{source: source} do
+      test_pid = self()
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_media_attributes_for_collection, opts, _template, _addl ->
+          archive = opts[:download_archive]
+          send(test_pid, {:archive, archive && File.read!(archive)})
+          refute :break_on_existing in opts
+          # yt-dlp logs every video it looks at, even ones `--dateafter` rejects
+          {{:print_to_file, "pre_process:" <> _}, checked} = print_to_file(opts)
+          File.write!(checked, "new_one #{days_ago(1)}\nold_one #{days_ago(400)}\nundated NA\n")
+          {:ok, ""}
+
+        _url, _action, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
+      assert_received {:archive, nil}
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
+      assert_received {:archive, "youtube old_one"}
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source, was_forced: true)
+      assert_received {:archive, nil}
+    end
+
+    test "skips saved videos that are older than the window", %{source: source} do
+      old = DateTime.add(DateTime.utc_now(), -400, :day)
+      old_item = media_item_fixture(source_id: source.id, uploaded_at: old)
+      media_item_fixture(source_id: source.id, uploaded_at: DateTime.utc_now())
+      test_pid = self()
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_media_attributes_for_collection, opts, _template, _addl ->
+          send(test_pid, {:archive, File.read!(opts[:download_archive])})
+          {:ok, ""}
+
+        _url, _action, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source)
+
+      expected = "youtube #{old_item.media_id}"
+      assert_received {:archive, ^expected}
+    end
+
+    test "reports videos checked outside the window", %{source: source} do
+      test_pid = self()
+
+      stub(YtDlpRunnerMock, :run, fn
+        _url, :get_media_attributes_for_collection, opts, _template, _addl ->
+          {_, checked} = print_to_file(opts)
+          File.write!(checked, "one #{days_ago(400)}\ntwo #{days_ago(400)}\n")
+          Process.sleep(100)
+          {:ok, ""}
+
+        _url, _action, _opts, _template, _addl ->
+          {:ok, ""}
+      end)
+
+      SlowIndexingHelpers.index_and_enqueue_download_for_media_items(source,
+        progress_interval_ms: 20,
+        progress: fn status -> send(test_pid, {:progress, status}) end
+      )
+
+      assert_received {:progress, "Reading collection (0 in range, 2 videos checked)"}
+    end
+
+    defp print_to_file(opts) do
+      index = Enum.find_index(opts, &match?({:print_to_file, _}, &1))
+
+      {Enum.at(opts, index), Enum.at(opts, index + 1)}
+    end
+
+    defp days_ago(days), do: Date.utc_today() |> Date.add(-days) |> Calendar.strftime("%Y%m%d")
   end
 
   describe "time-based indexing progress updates" do

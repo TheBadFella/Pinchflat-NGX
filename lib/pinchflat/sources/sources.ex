@@ -30,6 +30,7 @@ defmodule Pinchflat.Sources do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.MediaDownloadWorker
   alias Pinchflat.SlowIndexing.SlowIndexingHelpers
+  alias Pinchflat.SlowIndexing.PlaylistCheckCache
   alias Pinchflat.FastIndexing.FastIndexingHelpers
   alias Pinchflat.Metadata.SourceMetadataStorageWorker
   alias Pinchflat.Settings
@@ -1529,6 +1530,8 @@ defmodule Pinchflat.Sources do
   end
 
   defp delete_internal_metadata_files(source) do
+    PlaylistCheckCache.delete(source)
+
     metadata = Repo.preload(source, :metadata).metadata || %SourceMetadata{}
     mapped_struct = Map.from_struct(metadata)
 
