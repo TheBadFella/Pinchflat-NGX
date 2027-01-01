@@ -56,7 +56,7 @@ defmodule Pinchflat.Downloading.DownloadingHelpers do
           if MapSet.member?(active_ids, media_item.id) do
             :already_queued
           else
-            case MediaDownloadWorker.kickoff_with_task(media_item, %{}, job_opts) do
+            case MediaDownloadWorker.kickoff_automatic(media_item, job_opts) do
               {:ok, _task} -> :enqueued
               {:error, :duplicate_job} -> :already_queued
               {:error, _reason} -> :failed
@@ -254,7 +254,7 @@ defmodule Pinchflat.Downloading.DownloadingHelpers do
         if media_item.source.download_media && Media.pending_download?(media_item) do
           Logger.info("Kicking off download for media item ##{media_item.id} (#{media_item.media_id})")
 
-          MediaDownloadWorker.kickoff_with_task(media_item, %{}, job_opts)
+          MediaDownloadWorker.kickoff_automatic(media_item, job_opts)
         else
           reason = if media_item.source.download_media, do: "media_not_pending", else: "source_downloads_disabled"
           Logger.info("download_enqueue_skipped media_item_id=#{media_item.id} reason=#{reason}")

@@ -37,6 +37,43 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   @post_live_give_up_hours 72
   @post_live_terminal_error "This stream ended but YouTube was still processing the recording after 72 hours. Retry the download later."
 
+  @recent_priority 1
+  @backfill_priority 5
+
+  # RSS can contain months-old uploads during a new subscription. Use the
+  # publication time for both discovery paths, leaving explicit options intact.
+  def kickoff_automatic(item, opts) do
+    opts = Keyword.put_new_lazy(opts, :priority, fn -> automatic_priority(item.uploaded_at, DateTime.utc_now()) end)
+    kickoff_with_task(item, %{}, opts)
+  end
+
+  @doc false
+  def automatic_priority(%DateTime{} = uploaded_at, now) do
+    if DateTime.diff(now, uploaded_at, :second) in 0..86_399, do: @recent_priority, else: @backfill_priority
+  end
+
+  def automatic_priority(nil, _now), do: @backfill_priority
+
+  # When new arrivals are continuous, let one overdue first attempt go
+  # next. Priority zero cannot trigger another promotion. Recheck eligibility
+  # in the update so another worker claiming the job wins the race.
+  @doc false
+  def advance_backfill(%Oban.Job{priority: @recent_priority, attempt: 1}) do
+    cutoff = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+    waiting =
+      from j in Oban.Job,
+        where: j.queue == "media_fetching" and j.worker == ^inspect(__MODULE__),
+        where: j.state == "available" and j.attempt == 0 and j.priority == @backfill_priority,
+        where: j.scheduled_at <= ^cutoff,
+        where: is_nil(j.args["force"]) and is_nil(j.args["reset_last_error"]) and is_nil(j.args["quality_upgrade?"])
+
+    oldest = from j in waiting, order_by: [asc: j.scheduled_at, asc: j.id], limit: 1, select: j.id
+    Repo.update_all(from(j in waiting, where: j.id in subquery(oldest)), set: [priority: 0])
+  end
+
+  def advance_backfill(_job), do: :ok
+
   @doc """
   Starts the media_item media download worker and creates a task for the media_item.
 
@@ -81,6 +118,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   def perform(%Oban.Job{id: job_id, args: %{"id" => media_item_id} = args} = job) do
     case SpaceProtection.preflight(job_id) do
       :ok ->
+        advance_backfill(job)
         should_force = Map.get(args, "force", false)
         is_quality_upgrade = Map.get(args, "quality_upgrade?", false)
         should_reset_last_error = Map.get(args, "reset_last_error", false)

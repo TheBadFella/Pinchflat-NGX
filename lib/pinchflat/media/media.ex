@@ -172,7 +172,7 @@ defmodule Pinchflat.Media do
   end
 
   @doc """
-  Returns pending media items for a given source with only `:id` loaded from the
+  Returns pending media items for a given source with only `:id` and `:uploaded_at` loaded from the
   database, for callers that only need to enqueue work.
 
   Every other field is its schema default rather than the stored value, so these
@@ -184,7 +184,7 @@ defmodule Pinchflat.Media do
   def list_pending_media_items_for_enqueue(%Source{} = source) do
     source
     |> pending_media_items_query()
-    |> select([mi], struct(mi, [:id]))
+    |> select([mi], struct(mi, [:id, :uploaded_at]))
     |> Repo.all()
   end
 

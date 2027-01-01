@@ -12,6 +12,79 @@ defmodule Pinchflat.Downloading.DownloadingHelpersTest do
   alias Pinchflat.Downloading.DownloadingHelpers
   alias Pinchflat.Downloading.MediaDownloadWorker
 
+  describe "automatic download priority" do
+    test "uses the last 24 hours and leaves future or unknown dates at normal priority" do
+      now = ~U[2027-01-01 00:00:00Z]
+
+      for {offset, expected} <- [{-86_400, 5}, {-86_399, 1}, {0, 1}, {1, 5}] do
+        assert MediaDownloadWorker.automatic_priority(DateTime.add(now, offset), now) == expected
+      end
+
+      assert MediaDownloadWorker.automatic_priority(nil, now) == 5
+    end
+
+    test "one fresh start advances just the oldest eligible job without changing its schedule" do
+      now = DateTime.utc_now()
+      source = source_fixture()
+
+      queue = fn age, args, attrs ->
+        item = media_item_fixture(source_id: source.id, media_filepath: nil, uploaded_at: DateTime.add(now, -172_800))
+        {:ok, task} = MediaDownloadWorker.kickoff_with_task(item, args)
+        job = Repo.get!(Oban.Job, task.job_id)
+        Repo.update!(Ecto.Changeset.change(job, [scheduled_at: DateTime.add(now, -age)] ++ attrs))
+      end
+
+      waiting = queue.(4000, %{}, [])
+      oldest = queue.(5400, %{}, [])
+
+      recent_item = media_item_fixture(media_filepath: nil)
+      {:ok, recent_task} = MediaDownloadWorker.kickoff_with_task(recent_item)
+
+      excluded = [
+        Repo.get!(Oban.Job, recent_task.job_id),
+        queue.(60, %{}, []),
+        queue.(7200, %{force: true}, []),
+        queue.(7200, %{reset_last_error: true}, []),
+        queue.(7200, %{quality_upgrade?: true}, []),
+        queue.(7200, %{}, state: "scheduled"),
+        queue.(7200, %{}, state: "retryable"),
+        queue.(7200, %{}, attempt: 1),
+        queue.(7200, %{}, priority: 3)
+      ]
+
+      fresh = %Oban.Job{priority: 1, attempt: 1}
+      assert {1, _} = MediaDownloadWorker.advance_backfill(fresh)
+      promoted = Repo.reload!(oldest)
+      assert promoted.priority == 0
+      assert promoted.scheduled_at == oldest.scheduled_at
+      assert promoted.attempt == 0
+      MediaDownloadWorker.advance_backfill(%{promoted | attempt: 1})
+      MediaDownloadWorker.advance_backfill(%{fresh | attempt: 2})
+      assert Repo.reload!(waiting).priority == 5
+      assert {1, _} = MediaDownloadWorker.advance_backfill(fresh)
+      assert Repo.reload!(waiting).priority == 0
+      assert {0, _} = MediaDownloadWorker.advance_backfill(fresh)
+      for job <- excluded, do: assert(Repo.reload!(job).priority == job.priority)
+    end
+
+    test "direct discovery and pending sweeps use the same priorities across sources" do
+      for age <- [0, 172_800] do
+        source = source_fixture()
+        attrs = [source_id: source.id, media_filepath: nil, uploaded_at: DateTime.add(DateTime.utc_now(), -age)]
+        first = media_item_fixture(attrs)
+        second = media_item_fixture(attrs)
+        assert {:ok, _} = DownloadingHelpers.kickoff_download_if_pending(first)
+        assert 1 == DownloadingHelpers.enqueue_pending_download_tasks(source)
+        assert 0 == DownloadingHelpers.enqueue_pending_download_tasks(source)
+        priority = if age == 0, do: 1, else: 5
+
+        for item <- [first, second] do
+          assert_enqueued(worker: MediaDownloadWorker, args: %{"id" => item.id}, priority: priority)
+        end
+      end
+    end
+  end
+
   describe "enqueue_pending_download_tasks/1" do
     test "enqueues a job for each pending media item" do
       source = source_fixture()
@@ -232,7 +305,7 @@ defmodule Pinchflat.Downloading.DownloadingHelpersTest do
       assert [] = Tasks.list_tasks_for(media_item)
     end
 
-    test "enqueues from id-only projections and counts only newly scheduled jobs" do
+    test "enqueues from lightweight projections and counts only newly scheduled jobs" do
       source = source_fixture()
       description = String.duplicate("wide description ", 1_000)
       first = media_item_fixture(source_id: source.id, media_filepath: nil, description: description)
@@ -255,13 +328,14 @@ defmodule Pinchflat.Downloading.DownloadingHelpersTest do
       assert persisted.id == existing_task.id
     end
 
-    test "the enqueue projection loads only the id while full-row callers keep every field" do
+    test "the enqueue projection loads only the id and publication time while full-row callers keep every field" do
       source = source_fixture()
       media_item = media_item_fixture(source_id: source.id, media_filepath: nil, description: "a long description")
 
       assert [projected] = Media.list_pending_media_items_for_enqueue(source)
       assert %Pinchflat.Media.MediaItem{} = projected
       assert projected.id == media_item.id
+      assert projected.uploaded_at == media_item.uploaded_at
       assert is_nil(projected.title)
       assert is_nil(projected.description)
 
