@@ -1419,9 +1419,42 @@ defmodule PinchflatWeb.Schemas do
           type: :integer,
           description: "Total size of downloaded media in bytes",
           example: 104_857_600
-        }
+        },
+        pending_media_count: %Schema{
+          type: :integer,
+          description: "Media items not downloaded yet that the source rules allow",
+          example: 42
+        },
+        failed_media_count: %Schema{
+          type: :integer,
+          description: "Media items not downloaded that have a download error",
+          example: 3
+        },
+        downloaded_last_24_hours_count: %Schema{
+          type: :integer,
+          description: "Media items downloaded in the last 24 hours",
+          example: 7
+        },
+        downloaded_last_7_days_count: %Schema{
+          type: :integer,
+          description: "Media items downloaded in the last 7 days",
+          example: 61
+        },
+        enabled_source_count: %Schema{type: :integer, description: "Number of enabled sources", example: 10},
+        running_download_count: %Schema{type: :integer, description: "Download jobs running now", example: 2}
       },
-      required: [:media_profile_count, :source_count, :media_item_count, :total_download_size_bytes]
+      required: [
+        :media_profile_count,
+        :source_count,
+        :media_item_count,
+        :total_download_size_bytes,
+        :pending_media_count,
+        :failed_media_count,
+        :downloaded_last_24_hours_count,
+        :downloaded_last_7_days_count,
+        :enabled_source_count,
+        :running_download_count
+      ]
     })
   end
 

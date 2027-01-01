@@ -29,7 +29,12 @@ defmodule PinchflatWeb.ApiSpec do
             scheme: "basic",
             description: "Required for general API access when Basic Auth or OIDC is enabled"
           },
-          "shareToken" => %SecurityScheme{type: "http", scheme: "bearer", description: "Profile-bound share token"}
+          "shareToken" => %SecurityScheme{type: "http", scheme: "bearer", description: "Profile-bound share token"},
+          "statsToken" => %SecurityScheme{
+            type: "http",
+            scheme: "bearer",
+            description: "Read-only STATS_API_TOKEN, accepted by GET /api/stats only"
+          }
         }
       },
       # Paths will be populated by OpenApiSpex.Plug.PutApiSpec from router + controller operations
@@ -50,10 +55,7 @@ defmodule PinchflatWeb.ApiSpec do
 
       case {method, get_operation(route.plug, route.plug_opts)} do
         {method, %Operation{} = operation} when not is_nil(method) ->
-          operation =
-            if String.starts_with?(path, "/api/") and path not in ["/api/spec", "/api/share/intake"],
-              do: %{operation | security: [%{"basicAuth" => []}]},
-              else: operation
+          operation = secure_operation(operation, path)
 
           Map.update(acc, path, %{method => operation}, &Map.put(&1, method, operation))
 
@@ -66,6 +68,14 @@ defmodule PinchflatWeb.ApiSpec do
       {path, path_item}
     end)
   end
+
+  defp secure_operation(operation, "/api/stats"),
+    do: %{operation | security: [%{"basicAuth" => []}, %{"statsToken" => []}]}
+
+  defp secure_operation(operation, "/api/" <> _ = path) when path not in ["/api/spec", "/api/share/intake"],
+    do: %{operation | security: [%{"basicAuth" => []}]}
+
+  defp secure_operation(operation, _path), do: operation
 
   defp route_to_path(path) do
     path

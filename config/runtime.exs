@@ -147,6 +147,8 @@ config :pinchflat,
   build_sha: build_sha,
   basic_auth_username: System.get_env("BASIC_AUTH_USERNAME"),
   basic_auth_password: System.get_env("BASIC_AUTH_PASSWORD"),
+  # Optional read-only Bearer token that opens GET /api/stats and nothing else.
+  stats_api_token: System.get_env("STATS_API_TOKEN"),
   # Optional bgutil PO-token provider. An absent or blank URL keeps the
   # provider disabled and preserves the existing yt-dlp command line.
   po_token_provider_url: pot_provider_url,
