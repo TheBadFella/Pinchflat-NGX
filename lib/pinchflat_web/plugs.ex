@@ -69,6 +69,23 @@ defmodule PinchflatWeb.Plugs do
     end
   end
 
+  @doc """
+  Accepts the read-only `STATS_API_TOKEN` as a Bearer token, and otherwise falls
+  back to `management_api_auth/2`. Only the statistics route uses this plug.
+  Returns the connection, or a halted 401 response.
+  """
+  def stats_api_auth(conn, opts) do
+    token = Application.get_env(:pinchflat, :stats_api_token)
+
+    with true <- is_binary(token) and token != "",
+         ["Bearer " <> given] <- get_req_header(conn, "authorization"),
+         true <- Plug.Crypto.secure_compare(given, token) do
+      conn
+    else
+      _ -> management_api_auth(conn, opts)
+    end
+  end
+
   defp api_unauthorized(conn) do
     conn
     |> put_resp_header("www-authenticate", ~s(Basic realm="Pinchflat"))

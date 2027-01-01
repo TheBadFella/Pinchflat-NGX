@@ -41,6 +41,10 @@ defmodule PinchflatWeb.Router do
     plug :management_api_auth
   end
 
+  pipeline :stats_api do
+    plug :stats_api_auth
+  end
+
   scope "/", PinchflatWeb do
     pipe_through [:maybe_basic_auth, :token_protected_route]
 
@@ -231,8 +235,12 @@ defmodule PinchflatWeb.Router do
     get "/tasks", Api.TaskController, :index
     get "/tasks/:id", Api.TaskController, :show
     delete "/tasks/:id", Api.TaskController, :delete
+  end
 
-    # Statistics endpoint
+  # Statistics also accept the read-only stats token, so a dashboard needs no management credentials.
+  scope "/api", PinchflatWeb do
+    pipe_through [:stats_api, :api]
+
     get "/stats", Api.StatsController, :index
   end
 

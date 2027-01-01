@@ -19,6 +19,8 @@ defmodule PinchflatWeb.ApiSpecControllerTest do
         assert operation["security"] == [%{"basicAuth" => []}]
       end
 
+      assert response["paths"]["/api/stats"]["get"]["security"] == [%{"basicAuth" => []}, %{"statsToken" => []}]
+
       refute response["paths"]["/sources"]
       assert response["paths"]["/sources/{id}"]["get"]["summary"] == "Get source"
       assert response["paths"]["/sources/{id}"]["put"]["summary"] == "Update source"
