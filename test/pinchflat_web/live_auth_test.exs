@@ -21,6 +21,28 @@ defmodule PinchflatWeb.LiveAuthTest do
     assert {:ok, _view, _html} = live_isolated(conn, BrowseLive)
   end
 
+  test "rejects an expired remembered session at LiveView mount", %{conn: conn} do
+    conn =
+      init_test_session(conn, %{
+        sso_user: %{"sub" => "user"},
+        sso_remember_until: System.system_time(:second) - 1
+      })
+
+    assert {:error, {:redirect, %{to: "/auth/login"}}} = live_isolated(conn, BrowseLive)
+  end
+
+  test "redirects a connected LiveView when its remembered session expires", %{conn: conn} do
+    conn =
+      init_test_session(conn, %{
+        sso_user: %{"sub" => "user"},
+        sso_remember_until: System.system_time(:second) + 60
+      })
+
+    assert {:ok, view, _html} = live_isolated(conn, BrowseLive)
+    send(view.pid, :sso_session_expired)
+    assert_redirect(view, "/auth/login")
+  end
+
   test "protects the settings-changing upgrade component", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/auth/login"}}} = live_isolated(conn, Pinchflat.UpgradeButtonLive)
     refute Pinchflat.Settings.get!(:pro_enabled)

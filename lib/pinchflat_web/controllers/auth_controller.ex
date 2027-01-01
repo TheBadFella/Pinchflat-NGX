@@ -15,6 +15,7 @@ defmodule PinchflatWeb.AuthController do
   alias PinchflatWeb.OIDC
 
   @login_error_path "/auth/login?error=1"
+  @remember_seconds 14 * 24 * 60 * 60
 
   @doc """
   Renders the SSO login page, or redirects home when SSO is disabled.
@@ -25,6 +26,7 @@ defmodule PinchflatWeb.AuthController do
       conn
       |> assign(:error, present?(conn.params["error"]))
       |> assign(:provider_name, OIDC.provider_name())
+      |> assign(:remember_available, https_request?(conn))
       |> assign(:redirect_to, conn.params["redirect_to"] || "/")
       |> render(:login, layout: {Layouts, :login})
     else
@@ -46,6 +48,7 @@ defmodule PinchflatWeb.AuthController do
           conn
           |> put_session(:oidc_session_params, session_params)
           |> put_session(:oidc_return_to, return_to)
+          |> put_session(:oidc_remember_me, https_request?(conn) and conn.params["remember_me"] == "true")
           |> redirect(external: url)
 
         {:error, error} ->
@@ -68,13 +71,20 @@ defmodule PinchflatWeb.AuthController do
     session_params = get_session(conn, :oidc_session_params)
     return_to = get_session(conn, :oidc_return_to) || "/"
 
-    conn = conn |> delete_session(:oidc_session_params) |> delete_session(:oidc_return_to)
+    remember_me = get_session(conn, :oidc_remember_me)
+
+    conn =
+      conn
+      |> delete_session(:oidc_session_params)
+      |> delete_session(:oidc_return_to)
+      |> delete_session(:oidc_remember_me)
 
     case do_callback(conn, session_params) do
       {:ok, user} ->
         conn
         |> configure_session(renew: true)
         |> put_session(OIDC.session_key(), user)
+        |> remember_session(remember_me)
         |> put_session(:live_socket_id, new_live_socket_id())
         |> redirect(to: return_to)
 
@@ -101,6 +111,12 @@ defmodule PinchflatWeb.AuthController do
     |> configure_session(renew: true)
     |> redirect(to: ~p"/auth/login")
   end
+
+  defp remember_session(conn, true) do
+    put_session(conn, :sso_remember_until, System.system_time(:second) + @remember_seconds)
+  end
+
+  defp remember_session(conn, _remember_me), do: delete_session(conn, :sso_remember_until)
 
   defp do_callback(conn, session_params) do
     with {:ok, session_params} <- valid_session_params(session_params),
@@ -182,6 +198,10 @@ defmodule PinchflatWeb.AuthController do
   defp log_oidc_error(prefix, error) do
     Logger.warning("OIDC #{prefix}: #{inspect(error)}")
   end
+
+  # Use the same scheme as generated login URLs. The remembered cookie is
+  # always Secure, so an HTTP client cannot persist one via a forwarded header.
+  defp https_request?(conn), do: (conn.private[:router_scheme] || to_string(conn.scheme)) == "https"
 
   defp present?(value), do: value not in [nil, ""]
 end

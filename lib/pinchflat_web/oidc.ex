@@ -15,6 +15,14 @@ defmodule PinchflatWeb.OIDC do
   @spec session_key() :: atom()
   def session_key, do: @session_key
 
+  @doc "Returns the user if the session is still valid, including older browser sessions."
+  @spec session_user(map() | nil, integer() | nil) :: map() | nil
+  def session_user(user, nil), do: user
+
+  def session_user(user, deadline) when is_integer(deadline) do
+    if deadline > System.system_time(:second), do: user
+  end
+
   @doc """
   Returns true when SSO is configured and enabled.
 
