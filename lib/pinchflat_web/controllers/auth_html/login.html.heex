@@ -8,11 +8,16 @@
     <p class="font-medium">Authentication failed. Please try again.</p>
   </div>
 
-  <.button
-    href={~p"/auth/oidc/request?redirect_to=#{@redirect_to}"}
-    variant="primary"
-    class="w-full"
-  >
-    Sign in with {@provider_name}
-  </.button>
+  <form method="get" action={~p"/auth/oidc/request"} class="flex flex-col items-center">
+    <input type="hidden" name="redirect_to" value={@redirect_to} />
+    <.input
+      :if={@remember_available}
+      type="checkbox"
+      name="remember_me"
+      label="Remember me for 14 days"
+      checked={false}
+      inputclass="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-primary"
+    />
+    <.button type="submit" variant="primary">Sign in with {@provider_name}</.button>
+  </form>
 </div>

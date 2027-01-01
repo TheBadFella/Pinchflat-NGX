@@ -116,7 +116,24 @@ defmodule PinchflatWeb.Endpoint do
         do: Keyword.put(@session_options, :secure, true),
         else: @session_options
 
-    Plug.Session.call(conn, Plug.Session.init(options))
+    conn
+    |> Plug.Conn.register_before_send(&persist_remembered_session/1)
+    |> Plug.Session.call(Plug.Session.init(options))
+  end
+
+  # Plug.Session writes the cookie first. Keep its options and value, and
+  # use the original deadline whenever a response needs to write it again.
+  defp persist_remembered_session(conn) do
+    key = @session_options[:key]
+
+    with %{value: value} = cookie when is_binary(value) <- conn.resp_cookies[key],
+         deadline when is_integer(deadline) <- Plug.Conn.get_session(conn, :sso_remember_until) do
+      remaining = max(0, deadline - System.system_time(:second))
+      cookie = Map.merge(cookie, %{max_age: remaining, secure: true})
+      %{conn | resp_cookies: Map.put(conn.resp_cookies, key, cookie)}
+    else
+      _ -> conn
+    end
   end
 
   # Disables logging in Plug.Telemetry for healthcheck requests

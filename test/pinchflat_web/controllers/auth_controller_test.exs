@@ -62,6 +62,10 @@ defmodule PinchflatWeb.AuthControllerTest do
       conn = get(conn, ~p"/auth/login")
 
       assert html_response(conn, 200) =~ "Sign in with TestProvider"
+      refute html_response(conn, 200) =~ "Remember me for 14 days"
+
+      https_login = get(build_conn(), "https://www.example.com/auth/login")
+      assert html_response(https_login, 200) =~ "Remember me for 14 days"
       assert html_response(conn, 200) =~ ~r{<a href="/"[^>]*>\s*<img src="/images/logo-[^"]*" alt="Pinchflat-ngx home"}
     end
   end
@@ -160,10 +164,53 @@ defmodule PinchflatWeb.AuthControllerTest do
       assert user.name == "Test User"
       assert user.preferred_username == "testuser"
       assert user.picture == "https://sso.test/avatar.png"
+      refute Map.has_key?(conn.resp_cookies["_pinchflat_key"], :max_age)
 
       live_socket_id = get_session(conn, :live_socket_id)
       assert is_binary(live_socket_id)
       assert String.starts_with?(live_socket_id, "sso_sessions:")
+    end
+
+    test "remember me persists a secure session after the OIDC callback", %{conn: conn} do
+      Application.put_env(:pinchflat, :oidc, @oidc_config)
+      Settings.set(onboarding: false)
+
+      request_conn = get(conn, "https://www.example.com/auth/oidc/request?remember_me=true")
+      session_params = get_session(request_conn, :oidc_session_params)
+      state = session_params["state"] || session_params[:state]
+      nonce = session_params["nonce"] || session_params[:nonce]
+      Process.put(:oidc_test_id_token, signed_id_token(%{"nonce" => nonce}))
+
+      callback =
+        request_conn
+        |> recycle()
+        |> get(~p"/auth/oidc/callback?code=auth-code&state=#{state}")
+
+      assert redirected_to(callback) == "/"
+
+      assert %{max_age: max_age, secure: true, same_site: "Lax"} =
+               callback.resp_cookies["_pinchflat_key"]
+
+      assert Enum.any?(get_resp_header(callback, "set-cookie"), &String.contains?(&1, "HttpOnly"))
+
+      assert max_age in (14 * 24 * 60 * 60 - 5)..(14 * 24 * 60 * 60)
+      assert html_response(get(recycle(callback), "https://www.example.com/"), 200) =~ "Sign out"
+
+      logout = delete(recycle(callback), "https://www.example.com/auth/logout")
+      refute Map.has_key?(logout.resp_cookies["_pinchflat_key"], :max_age)
+      assert redirected_to(get(recycle(logout), "https://www.example.com/")) == "/auth/login?redirect_to=%2F"
+    end
+
+    test "rejects an expired remembered session on protected pages", %{session_conn: conn} do
+      Application.put_env(:pinchflat, :oidc, @oidc_config)
+
+      conn =
+        conn
+        |> put_session(:sso_user, %{sub: "user-123"})
+        |> put_session(:sso_remember_until, System.system_time(:second) - 1)
+        |> get(~p"/settings")
+
+      assert redirected_to(conn) == "/auth/login?redirect_to=%2Fsettings"
     end
 
     test "rejects a validly-signed ID token with a mismatched nonce", %{session_conn: conn} do

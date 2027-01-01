@@ -103,7 +103,10 @@ defmodule PinchflatWeb.Plugs do
   """
   def require_sso_auth(conn, _opts) do
     if PinchflatWeb.OIDC.enabled?() do
-      case get_session(conn, PinchflatWeb.OIDC.session_key()) do
+      user = get_session(conn, PinchflatWeb.OIDC.session_key())
+      deadline = get_session(conn, :sso_remember_until)
+
+      case PinchflatWeb.OIDC.session_user(user, deadline) do
         nil ->
           redirect_to = conn.request_path <> query_string(conn)
 
