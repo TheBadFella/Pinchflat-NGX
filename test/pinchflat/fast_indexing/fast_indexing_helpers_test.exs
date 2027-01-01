@@ -204,6 +204,20 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpersTest do
       assert {[], %{"test_1" => _}} = FastIndexingHelpers.index_and_kickoff_downloads(source, %{"test_1" => now})
     end
 
+    test "skips a Premiere countdown on the next poll and retries it when due", %{source: source} do
+      expect(HTTPClientMock, :get, 3, fn _url -> {:ok, "<yt:videoId>test_1</yt:videoId>"} end)
+
+      expect(YtDlpRunnerMock, :run, 2, fn _url, :get_media_attributes, _opts, _ot, _addl ->
+        {:error, "ERROR: [youtube] test_1: Premiere will begin shortly", 1}
+      end)
+
+      now = System.system_time(:second)
+      assert {[], %{"test_1" => deadline} = pending} = FastIndexingHelpers.index_and_kickoff_downloads(source, %{})
+      assert_in_delta deadline, now + 1800, 5
+      assert {[], ^pending} = FastIndexingHelpers.index_and_kickoff_downloads(source, pending)
+      assert {[], %{"test_1" => _}} = FastIndexingHelpers.index_and_kickoff_downloads(source, %{"test_1" => now})
+    end
+
     test "other episodes proceed and stale deadlines are dropped" do
       pending = %{"event" => 200, "removed" => 201, "invalid" => nil}
 
