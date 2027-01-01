@@ -8,6 +8,7 @@ defmodule Pinchflat.YtDlp.TransientMediaTest do
       assert TransientMedia.upcoming_delay("ERROR: [youtube] abc: Premieres in 10 minutes\n") == 2400
       assert TransientMedia.upcoming_delay("Premieres in 1 hour.") == 5400
       assert TransientMedia.upcoming_delay("Premieres in a few moments.") == 1800
+      assert TransientMedia.upcoming_delay("ERROR: [youtube] abc: Premiere will begin shortly\n") == 1800
       assert TransientMedia.upcoming_delay("Premieres in 2 days") == 86_400
     end
 

@@ -39,6 +39,7 @@ defmodule Pinchflat.YtDlp.TransientMedia do
   # but recheck distant events daily in case the schedule changes.
   @countdown_units %{"second" => 1, "minute" => 60, "hour" => 3600, "day" => 86_400, "week" => 604_800}
   @countdown ~r/(?:This live event will begin|Premieres) in (\d{1,5}) (second|minute|hour|day|week)s?\.?\s*\z/
+  @imminent ~r/(?:(?:This live event will begin|Premieres) in a few moments|Premiere will begin shortly)\.?\s*\z/
 
   @doc "Seconds until the next lookup for a YouTube countdown, or nil for other errors."
   def upcoming_delay(message) when is_binary(message) do
@@ -48,8 +49,7 @@ defmodule Pinchflat.YtDlp.TransientMedia do
         min(interval + 1800, 86_400)
 
       nil ->
-        if Regex.match?(~r/(?:This live event will begin|Premieres) in a few moments\.?\s*\z/, message),
-          do: 1800
+        if Regex.match?(@imminent, message), do: 1800
     end
   end
 

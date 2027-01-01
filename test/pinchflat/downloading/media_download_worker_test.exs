@@ -798,10 +798,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       item = media_item_fixture(%{media_filepath: nil, livestream: true})
 
       expect(YtDlpRunnerMock, :run, fn _url, :get_downloadable_status, _opts, _ot, _addl ->
-        {:error, "ERROR: [youtube] example: Premieres in 10 minutes\n", 1}
+        {:error, "ERROR: [youtube] example: Premiere will begin shortly\n", 1}
       end)
 
-      assert {:snooze, 2400} = perform_job(MediaDownloadWorker, %{id: item.id})
+      assert {:snooze, 1800} = perform_job(MediaDownloadWorker, %{id: item.id})
       current = Repo.reload!(item)
       refute current.prevent_download
       assert is_nil(current.last_error)
