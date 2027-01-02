@@ -37,6 +37,13 @@ defmodule Pinchflat.MediaWatch do
   @observation_jitter_seconds 10 * 60
 
   @doc """
+  Whether the watch keeps a saved version, as opposed to nothing or a temporary
+  rollback copy that is waiting to be removed.
+  """
+  def saved_version?(%Watch{archive_state: "published", archive_kind: kind}), do: kind != "temporary"
+  def saved_version?(_watch), do: false
+
+  @doc """
   Returns the effective watch window (days) for a source, or 0 when disabled.
   """
   @spec effective_watch_window_days(Source.t()) :: non_neg_integer()
@@ -906,9 +913,14 @@ defmodule Pinchflat.MediaWatch do
   end
 
   defp ensure_item_matches_approved(watch, item) do
-    with {:ok, %{entries: entries}} <- OriginalArchive.archive_entries(Repo.preload(item, :metadata)),
-         {:ok, active} <- fingerprint_entries(entries, watch.operation_id || Ecto.UUID.generate()) do
+    with {:ok, active} <- active_fingerprints(watch, item) do
       ensure_active_matches_approved(active, watch)
+    end
+  end
+
+  defp active_fingerprints(watch, item) do
+    with {:ok, %{entries: entries}} <- OriginalArchive.archive_entries(Repo.preload(item, :metadata)) do
+      fingerprint_entries(entries, watch.operation_id || Ecto.UUID.generate())
     end
   end
 
@@ -1430,8 +1442,9 @@ defmodule Pinchflat.MediaWatch do
   Signs a confirmation token allowing the active file to replace the saved original
   while keeping the Media Watch protection window active.
   """
-  def promote_current_version_confirmation(%Watch{released_at: nil, archive_state: "published"} = watch) do
-    with {:ok, digest} <- OriginalArchive.manifest_digest(watch) do
+  def promote_current_version_confirmation(%Watch{released_at: nil, archive_state: state} = watch)
+      when state in ["none", "published"] do
+    with {:ok, digest} <- release_archive_digest(watch) do
       data = {watch.id, watch.media_item_uuid, watch.lease_generation, digest}
       {:ok, Phoenix.Token.sign(PinchflatWeb.Endpoint, "promote-media-watch-current", data)}
     end
@@ -1440,8 +1453,8 @@ defmodule Pinchflat.MediaWatch do
   def promote_current_version_confirmation(_watch), do: {:error, :promote_unavailable}
 
   @doc """
-  Promotes the current active media item files to become the verified saved original.
-  The watch window (`started_at` and `ends_at`) is preserved, and the old archived copy
+  Promotes the current active media item files to become the verified protected
+  version, creating the archive when the watch has none. The watch window (`started_at` and `ends_at`) is preserved, and the old archived copy
   is removed only after the new copy is verified and swapped into place.
   """
   def promote_current_version(item, token, opts \\ [])
@@ -1454,41 +1467,20 @@ defmodule Pinchflat.MediaWatch do
            media_item_uuid: ^uuid,
            lease_generation: ^generation,
            released_at: nil,
-           archive_state: "published"
+           archive_state: state
          } =
            watch <- get_watch_for_media_item(item.id),
-         {:ok, ^digest} <- OriginalArchive.manifest_digest(watch),
+         true <- state in ["none", "published"],
+         {:ok, ^digest} <- release_archive_digest(watch),
+         :ok <- recover_pending_intent_for(watch.id),
+         false <- ReplacementIntent.restore_pending?(watch.id),
          {:ok, lease} <- claim_lease(item.id, "promote_current_version") do
       result =
         try do
           leased_watch = Repo.get!(Watch, watch.id)
 
-          with {:ok, %{manifest_path: manifest_path, entries: copied}} <-
-                 OriginalArchive.replace_published(leased_watch, item, opts),
-               approved_entries =
-                 Enum.map(copied, fn entry ->
-                   %{
-                     "role" => entry.role,
-                     "path" => Path.expand(entry.source),
-                     "sha256" => entry.sha256,
-                     "size" => entry.size
-                   }
-                 end),
-               first_approved =
-                 approved_entries
-                 |> Enum.with_index()
-                 |> Map.new(fn {file, index} -> {Integer.to_string(index), file} end),
-               updated_approved =
-                 approved_entries
-                 |> index_approvals()
-                 |> Map.put("first", first_approved),
-               {:ok, updated_watch} <-
-                 leased_watch
-                 |> Watch.changeset(%{
-                   original_manifest_path: manifest_path,
-                   approved_active_files: updated_approved
-                 })
-                 |> Repo.update() do
+          with true <- lease.generation == generation + 1,
+               {:ok, updated_watch} <- protect_current_version(leased_watch, item, opts) do
             now = DateTime.utc_now() |> DateTime.truncate(:second)
             {:ok, new_digest} = OriginalArchive.manifest_digest(updated_watch)
 
@@ -1498,13 +1490,16 @@ defmodule Pinchflat.MediaWatch do
               kind: "original_promoted",
               fingerprint: new_digest || Ecto.UUID.generate(),
               observed_at: now,
-              old_value: digest,
+              old_value: if(digest != "none", do: digest),
               new_value: new_digest,
               delivery_state: "skipped"
             })
             |> Repo.insert(on_conflict: :nothing)
 
             {:ok, updated_watch}
+          else
+            false -> {:error, :promote_unavailable}
+            error -> error
           end
         after
           release_lease(lease)
@@ -1521,6 +1516,285 @@ defmodule Pinchflat.MediaWatch do
   end
 
   def promote_current_version(_item, _token, _opts), do: {:error, :promote_unavailable}
+
+  # With no archive yet this is the ordinary crash-safe publication.
+  defp protect_current_version(%Watch{archive_state: "none"} = watch, item, opts) do
+    archive_original(watch, item, Keyword.put(opts, :archive_kind, "protected"))
+  end
+
+  defp protect_current_version(watch, item, opts) do
+    with {:ok, %{manifest_path: manifest_path, entries: copied}} <-
+           OriginalArchive.replace_published(watch, item, opts) do
+      approved_entries =
+        Enum.map(copied, fn entry ->
+          %{
+            "role" => entry.role,
+            "path" => Path.expand(entry.source),
+            "sha256" => entry.sha256,
+            "size" => entry.size
+          }
+        end)
+
+      watch
+      |> Watch.changeset(%{
+        original_manifest_path: manifest_path,
+        archive_kind: "protected",
+        approved_active_files:
+          approved_entries |> index_approvals() |> Map.put("first", index_by_position(approved_entries))
+      })
+      |> Repo.update()
+    end
+  end
+
+  defp index_by_position(entries) do
+    entries |> Enum.with_index() |> Map.new(fn {file, index} -> {Integer.to_string(index), file} end)
+  end
+
+  @doc """
+  Why the saved version cannot be removed right now.
+
+  Returns :ok | {:error, atom()}. It reads no file contents, so pages may call it.
+  """
+  def saved_version_removal_status(%Watch{} = watch, %MediaItem{} = item) do
+    with :ok <- saved_version_removable(watch) do
+      cond do
+        lease_live?(watch) -> {:error, :operation_in_progress}
+        not readable_file?(item.media_filepath) -> {:error, :current_file_unavailable}
+        true -> :ok
+      end
+    end
+  end
+
+  # The checks that must hold both before and under the removal lease.
+  defp saved_version_removable(watch) do
+    cond do
+      not saved_version?(watch) or not is_nil(watch.released_at) -> {:error, :no_saved_version}
+      not destructive_enabled?() -> {:error, :watch_guard_unapproved}
+      Pinchflat.LegacyMigration.legacy_migration_pending?() -> {:error, :legacy_migration_pending}
+      not is_nil(watch.hold_reason) or watch.confirmed_state != "unchanged" -> {:error, :watch_hold}
+      ReplacementIntent.pending?(watch.id) -> {:error, :replacement_in_progress}
+      ReplacementIntent.restore_pending?(watch.id) or restore_queued?(watch) -> {:error, :restore_in_progress}
+      true -> :ok
+    end
+  end
+
+  defp restore_queued?(watch) do
+    Repo.exists?(
+      from task in Pinchflat.Tasks.Task,
+        join: job in Oban.Job,
+        on: job.id == task.job_id,
+        where:
+          task.media_item_id == ^watch.media_item_id and
+            job.worker == "Pinchflat.MediaWatch.RestoreOriginalWorker" and
+            job.state in ["available", "scheduled", "executing", "retryable"]
+    )
+  end
+
+  defp readable_file?(path) when is_binary(path) do
+    with true <- File.regular?(path),
+         {:ok, file} <- File.open(path, [:read]) do
+      File.close(file) == :ok
+    else
+      _ -> false
+    end
+  end
+
+  defp readable_file?(_path), do: false
+
+  @doc """
+  Signs consent to remove exactly the saved version that exists now.
+
+  Returns {:ok, token, manifest} | {:error, term()}.
+  """
+  def saved_version_removal_confirmation(%Watch{} = watch, %MediaItem{} = item) do
+    with :ok <- saved_version_removal_status(watch, item),
+         {:ok, manifest} <- OriginalArchive.manifest(watch),
+         {:ok, digest} <- OriginalArchive.manifest_digest(watch) do
+      data = {watch.id, watch.media_item_uuid, watch.lease_generation, digest}
+      {:ok, Phoenix.Token.sign(PinchflatWeb.Endpoint, "remove-media-watch-saved-version", data), manifest}
+    end
+  end
+
+  @doc """
+  Deletes the saved version a user confirmed. The watch, its window, its history
+  and the current files stay.
+
+  Returns :ok | {:error, term()}.
+  """
+  def remove_saved_version(%MediaItem{} = item, token) do
+    with {:ok, {id, uuid, generation, digest}} <-
+           Phoenix.Token.verify(PinchflatWeb.Endpoint, "remove-media-watch-saved-version", token, max_age: 600),
+         %Watch{id: ^id, media_item_uuid: ^uuid, lease_generation: ^generation} = watch <-
+           get_watch_for_media_item(item.id),
+         :ok <- saved_version_removal_status(watch, item),
+         {:ok, lease} <- claim_lease(item.id, "remove_saved_version") do
+      try do
+        retire_archive(lease, fn current ->
+          with true <- lease.generation == generation + 1,
+               :ok <- saved_version_removable(current),
+               {:ok, ^digest} <- OriginalArchive.manifest_digest(current) do
+            record_removal(current, digest)
+          else
+            {:error, reason} -> {:error, reason}
+            _ -> {:error, :stale_confirmation}
+          end
+        end)
+      after
+        release_lease(lease)
+        purge_retired_archives()
+      end
+    else
+      {:error, :expired} -> {:error, :stale_confirmation}
+      {:error, :invalid} -> {:error, :stale_confirmation}
+      {:error, :missing} -> {:error, :stale_confirmation}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :stale_confirmation}
+    end
+  end
+
+  defp record_removal(watch, digest) do
+    %Event{}
+    |> Event.changeset(%{
+      media_watch_id: watch.id,
+      kind: "saved_version_removed",
+      fingerprint: Ecto.UUID.generate(),
+      observed_at: DateTime.truncate(utc_now(), :second),
+      old_value: digest,
+      delivery_state: "skipped"
+    })
+    |> Repo.insert()
+    |> case do
+      {:ok, _} -> :ok
+      error -> error
+    end
+  end
+
+  # Takes a published archive out of use while keeping the watch. The database
+  # row stays locked from the final checks until the rename is recorded. A crash
+  # in between leaves the retired directory, and recovery records it.
+  defp retire_archive(%Lease{} = lease, check) do
+    result =
+      Repo.transaction(fn ->
+        with :ok <- reserve_for_commit(lease),
+             {:ok, watch} <- locked_watch(lease.watch_id),
+             true <- watch.archive_state == "published" and is_nil(watch.released_at),
+             false <- ReplacementIntent.pending?(watch.id) or ReplacementIntent.restore_pending?(watch.id),
+             :ok <- ensure_unshared_archive(watch),
+             :ok <- check.(watch),
+             :ok <- OriginalArchive.retire(watch.id) do
+          mark_unarchived(watch)
+        else
+          {:error, reason} -> Repo.rollback(reason)
+          _ -> Repo.rollback(:archive_not_removable)
+        end
+      end)
+
+    with {:ok, _watch} <- result, do: :ok
+  end
+
+  defp mark_unarchived(watch) do
+    watch
+    |> Ecto.Changeset.change(
+      archive_state: "none",
+      archive_kind: "original",
+      original_manifest_path: nil,
+      operation_id: nil
+    )
+    |> Repo.update!()
+  end
+
+  defp ensure_unshared_archive(watch) do
+    directory = OriginalArchive.archive_directory(watch.id)
+
+    case File.ls(directory) do
+      {:ok, names} -> FileReferences.ensure_unshared_paths(Enum.map(names, &Path.join(directory, &1)), nil)
+      error -> error
+    end
+  end
+
+  # Removes the rollback copy made for one replacement, but only while the
+  # current media file is the approved one: the new file after a commit, or the
+  # old one if the replacement never happened.
+  defp remove_temporary_archive(watch_id) do
+    with %Watch{archive_state: "published", archive_kind: "temporary", released_at: nil} = watch <-
+           Repo.get(Watch, watch_id),
+         false <- lease_live?(watch),
+         false <- ReplacementIntent.pending?(watch.id),
+         %MediaItem{} = item <- watch.media_item_id && Repo.get(MediaItem, watch.media_item_id),
+         true <- approved_media_file?(watch, item),
+         {:ok, lease} <- claim_lease(item.id, "remove_temporary_archive") do
+      try do
+        retire_archive(lease, fn current ->
+          if current.archive_kind == "temporary" and lease.generation == watch.lease_generation + 1,
+            do: :ok,
+            else: {:error, :archive_not_removable}
+        end)
+      after
+        release_lease(lease)
+      end
+    else
+      _ -> {:error, :temporary_archive_kept}
+    end
+  end
+
+  defp approved_media_file?(%{approved_active_files: approved}, %{media_filepath: path})
+       when is_map(approved) and is_binary(path) do
+    case ReplacementIntent.fingerprint(path) do
+      {:ok, %{sha256: sha256}} ->
+        Enum.any?(Map.delete(approved, "first"), fn {_index, file} ->
+          file["role"] == "media" and file["sha256"] == sha256 and canonical_path(file["path"]) == canonical_path(path)
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp approved_media_file?(_watch, _item), do: false
+
+  defp purge_retired_archives(opts \\ []) do
+    _ = OriginalArchive.purge_retired(opts)
+    :ok
+  end
+
+  # Cleanup never fails the replacement it follows; recovery retries it.
+  defp cleanup_after_replacement(watch_id) do
+    _ = remove_temporary_archive(watch_id)
+    purge_retired_archives()
+  rescue
+    error -> Logger.error("temporary archive cleanup failed: #{Exception.message(error)}")
+  end
+
+  # Finishes retirements interrupted before the database recorded them, removes
+  # committed rollback copies and retries failed deletions.
+  defp recover_temporary_archives(opts) do
+    interrupted =
+      for watch_id <- OriginalArchive.retired_watch_ids(),
+          %Watch{archive_state: "published", released_at: nil, media_item_id: item_id} = watch <-
+            [Repo.get(Watch, watch_id)],
+          not is_nil(item_id) and File.lstat(OriginalArchive.archive_directory(watch_id)) == {:error, :enoent},
+          {:ok, lease} <- [claim_lease(item_id, "remove_temporary_archive")] do
+        mark_unarchived(Repo.get!(Watch, watch.id))
+        release_lease(lease)
+        %{watch_id: watch_id, action: :unarchived}
+      end
+
+    temporary =
+      Repo.all(
+        from w in Watch,
+          where: w.archive_state == "published" and w.archive_kind == "temporary" and is_nil(w.released_at),
+          order_by: w.id,
+          select: w.id
+      )
+
+    removed =
+      for watch_id <- temporary, remove_temporary_archive(watch_id) == :ok do
+        %{watch_id: watch_id, action: :removed_temporary_archive}
+      end
+
+    purge_retired_archives(opts)
+    interrupted ++ removed
+  end
 
   @doc """
   Replaces the current files with the verified saved original using the watched replacement journal.
@@ -1569,7 +1843,7 @@ defmodule Pinchflat.MediaWatch do
   def check_original_restore_confirmation(_item, _token), do: {:error, :original_restore_unavailable}
 
   defp original_restore_allowed?(watch) do
-    is_nil(watch.released_at) and watch.archive_state == "published" and destructive_enabled?() and
+    is_nil(watch.released_at) and saved_version?(watch) and destructive_enabled?() and
       not Pinchflat.LegacyMigration.legacy_migration_pending?()
   end
 
@@ -2549,10 +2823,14 @@ defmodule Pinchflat.MediaWatch do
 
       true ->
         with true <- watch.archive_state in ["none", "needs_recovery"],
-             :ok <- ensure_item_matches_approved(watch, media_item),
+             {:ok, active} <- active_fingerprints(watch, media_item),
+             :ok <- ensure_active_matches_approved(active, watch),
              {:ok, preparing} <-
-               update_archive_state(watch, fn _current ->
-                 %{archive_state: "preparing", operation_id: Ecto.UUID.generate()}
+               update_archive_state(watch, fn current ->
+                 Map.merge(
+                   %{archive_state: "preparing", operation_id: Ecto.UUID.generate()},
+                   new_archive_attributes(current, active, media_item, opts)
+                 )
                end) do
           publish_original(preparing, media_item, opts)
         else
@@ -2561,6 +2839,29 @@ defmodule Pinchflat.MediaWatch do
         end
     end
   end
+
+  # The kind is recorded before anything is copied, and therefore before any
+  # active file can move. The policy is read now, not when the job was queued.
+  # A new archive describes the current files, which an earlier removed archive
+  # may no longer match, so "first" follows them. An existing directory that
+  # needs recovery keeps its record.
+  defp new_archive_attributes(%{archive_state: "none"} = watch, active, %MediaItem{id: id}, opts) do
+    item = MediaItem |> Repo.get!(id) |> Repo.preload(source: :media_profile)
+
+    kind =
+      cond do
+        opts[:archive_kind] -> opts[:archive_kind]
+        Source.effective_version_retention(item.source) != :preserve_original -> "temporary"
+        is_nil(item.media_redownloaded_at) -> "original"
+        true -> "previous"
+      end
+
+    first = active |> Enum.map(&Map.take(&1, ["role", "path", "sha256", "size"])) |> index_by_position()
+
+    %{archive_kind: kind, approved_active_files: Map.put(watch.approved_active_files, "first", first)}
+  end
+
+  defp new_archive_attributes(_watch, _active, _item, _opts), do: %{}
 
   defp verify_published_original(watch, media_item) do
     with :ok <- ensure_item_matches_approved(watch, media_item),
@@ -2648,6 +2949,20 @@ defmodule Pinchflat.MediaWatch do
               end
             end
         end
+    end
+  end
+
+  # A rollback copy left by an earlier replacement is removed first, so this
+  # replacement gets a fresh one of the current files. If that is not possible it
+  # is verified and reused like any published archive.
+  defp prepare_original(%Watch{archive_state: "published", archive_kind: "temporary"} = watch, item, opts) do
+    case remove_temporary_archive(watch.id) do
+      :ok ->
+        purge_retired_archives()
+        prepare_original(Repo.get!(Watch, watch.id), item, opts)
+
+      {:error, _} ->
+        verify_published_original(watch, item)
     end
   end
 
@@ -2747,6 +3062,8 @@ defmodule Pinchflat.MediaWatch do
       {:ok, {updated, intent}} ->
         _ = ReplacementIntent.clear(intent["watch_id"], operation_id)
         _ = ReplacementIntent.clear_backups(intent)
+        run_before_temporary_cleanup(opts)
+        cleanup_after_replacement(intent["watch_id"])
         {:ok, updated}
 
       {:error, reason} ->
@@ -2756,6 +3073,9 @@ defmodule Pinchflat.MediaWatch do
         end
     end
   end
+
+  # Test-only seam for a crash between the commit and the cleanup.
+  defp run_before_temporary_cleanup(opts), do: Keyword.get(opts, :before_temporary_cleanup, fn -> :ok end).()
 
   # Keep full-file reads outside the write reservation.
   defp swap_pending_files(intent, approved) do
@@ -2905,7 +3225,7 @@ defmodule Pinchflat.MediaWatch do
              {:ok, approved} <- swap_pending_files(intent, approved),
              {:ok, updated} <- invoke_update(update_fun, prepared),
              :ok <- verify_approved_unchanged(approved),
-             :ok <- mark_committed(lease, intent["operation_id"], approved, watch) do
+             :ok <- mark_committed(lease, intent["operation_id"], follow_item(approved, updated, intent), watch) do
           updated
         else
           {:error, reason} -> Repo.rollback(reason)
@@ -2916,6 +3236,33 @@ defmodule Pinchflat.MediaWatch do
     case result do
       {:ok, updated} -> {:ok, updated}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  # Approvals were built from the item before the update, but the next
+  # replacement compares them with the files the item lists now. A replacement
+  # can add a sidecar (take its staged digest) or stop listing one.
+  defp follow_item(approved, updated, intent) do
+    case OriginalArchive.archive_entries(updated) do
+      {:ok, %{entries: entries}} ->
+        known = Map.new(approved, fn {_index, file} -> {file["path"], file} end)
+        staged = Map.new(intent["staged"], &{&1["destination"], &1})
+
+        entries
+        |> Enum.flat_map(fn entry ->
+          path = Path.expand(entry.source)
+
+          case {known[path], staged[path]} do
+            {nil, nil} -> []
+            {nil, new} -> [%{"role" => entry.role, "path" => path, "sha256" => new["sha256"], "size" => new["size"]}]
+            {file, _} -> [%{file | "role" => entry.role}]
+          end
+        end)
+        |> Enum.with_index()
+        |> Map.new(fn {file, index} -> {Integer.to_string(index), file} end)
+
+      {:error, _reason} ->
+        approved
     end
   end
 
@@ -2991,7 +3338,7 @@ defmodule Pinchflat.MediaWatch do
           ReplacementIntent.pending?(watch.id) ->
             {:error, :replacement_in_progress}
 
-          watch.archive_state != "published" ->
+          not saved_version?(watch) ->
             {:error, :watch_archive_required}
 
           true ->
@@ -3025,7 +3372,7 @@ defmodule Pinchflat.MediaWatch do
       archive_state: watch.archive_state,
       released_at: iso8601(watch.released_at),
       saved_original_available:
-        watch.archive_state == "published" and is_nil(watch.released_at) and
+        saved_version?(watch) and is_nil(watch.released_at) and
           match?({:ok, _summary}, OriginalArchive.summary(watch))
     }
   end
@@ -3183,7 +3530,7 @@ defmodule Pinchflat.MediaWatch do
       %{watch_id: watch.id, action: finish_original_deletion(watch.id)}
     end) ++
       Enum.map(watches, &recover_watch/1) ++
-      recover_pending_intents(limit) ++ recover_pending_restores(limit, opts)
+      recover_pending_intents(limit) ++ recover_pending_restores(limit, opts) ++ recover_temporary_archives(opts)
   end
 
   # A restoration interrupted mid-copy left a durable journal and, at most, a

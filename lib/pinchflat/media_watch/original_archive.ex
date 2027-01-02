@@ -15,6 +15,8 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   authenticated, version-bound release intent; interrupted cleanup is resumable.
   """
 
+  require Logger
+
   alias Pinchflat.Media.MediaItem
 
   @root_name ".pinchflat-originals"
@@ -22,6 +24,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   @manifest_version 1
   @chunk_size 64 * 1024
   @temporary_prefix ".preparing-"
+  @retired_prefix ".retired-"
 
   @doc "Returns the managed archive root under the media directory."
   def root(opts \\ []) do
@@ -160,7 +163,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
        %{
          bytes: bytes,
          files: length(files),
-         entries: Enum.map(files, &Map.take(&1, ["role", "size"])),
+         entries: Enum.map(files, &Map.take(&1, ["role", "size", "sha256"])),
          manifest_path: watch.original_manifest_path || relative_manifest_path(watch_id)
        }}
     end
@@ -282,6 +285,64 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
     else
       false -> {:error, :archive_identity_mismatch}
       error -> error
+    end
+  end
+
+  @doc "Returns the manifest of a watch's archive without hashing its files."
+  def manifest(watch) do
+    with {:ok, manifest, _path} <- read_watch_manifest(watch), do: {:ok, manifest}
+  end
+
+  @doc """
+  Moves a watch's archive out of use with one atomic rename. The retired
+  directory is the durable record that it may be deleted by `purge_retired/1`.
+
+  Returns :ok | {:error, term()}.
+  """
+  def retire(watch_id) when is_integer(watch_id) do
+    directory = archive_directory(watch_id)
+    retired = Path.join(root(), "#{@retired_prefix}#{watch_id}-#{Ecto.UUID.generate()}")
+
+    with :ok <- validate_no_symlink_path(directory),
+         :ok <- File.rename(directory, retired) do
+      fsync_directory(root())
+    end
+  end
+
+  @doc "Returns the watch IDs that still have a retired archive on disk."
+  def retired_watch_ids do
+    retired_directories()
+    |> Enum.map(fn path ->
+      @retired_prefix <> rest = Path.basename(path)
+      rest |> Integer.parse() |> elem(0)
+    end)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Deletes retired archives. A failed deletion leaves its directory for the next run.
+
+  Returns :ok | {:error, term()}.
+  """
+  def purge_retired(opts \\ []) do
+    remove = Keyword.get(opts, :remove_retired, &File.rm_rf/1)
+
+    Enum.reduce(retired_directories(), :ok, fn directory, result ->
+      case remove.(directory) do
+        {:ok, _} ->
+          result
+
+        {:error, reason, path} ->
+          Logger.warning("could not delete retired archive file #{path}: #{inspect(reason)}")
+          {:error, reason}
+      end
+    end)
+  end
+
+  defp retired_directories do
+    case File.ls(root()) do
+      {:ok, entries} -> for @retired_prefix <> _ = entry <- entries, do: Path.join(root(), entry)
+      {:error, _} -> []
     end
   end
 
