@@ -1,0 +1,32 @@
+<div class="theme-surface-raised mx-auto max-w-2xl space-y-6 p-6">
+  <h2 class="text-title-md2 font-bold text-theme-on-surface">Remove saved version?</h2>
+  <p class="break-words text-theme-on-surface">{@media_item.title}</p>
+  <dl class="space-y-3 text-sm text-theme-on-surface">
+    <div>
+      <dt class="text-xs text-theme-on-surface-muted">
+        {PinchflatWeb.MediaItems.MediaItemHTML.saved_version_label(@watch)} files
+      </dt>
+      <dd :for={file <- @files} class="mt-1 wrap-anywhere">{file["path"]}</dd>
+    </div>
+    <div>
+      <dt class="text-xs text-theme-on-surface-muted">Total size</dt>
+      <dd class="mt-1"><.readable_filesize byte_size={Enum.sum(Enum.map(@files, & &1["size"]))} /></dd>
+    </div>
+  </dl>
+  <div class="theme-status-card theme-status-card-warning space-y-3 text-sm">
+    <p>These saved files are permanently deleted. This version can no longer be restored.</p>
+    <p>
+      Your current files and watch protection stay. Pinchflat keeps refusing to delete the current file until you end watch protection.
+    </p>
+  </div>
+  <.form
+    for={%{}}
+    action={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/remove"}
+    method="post"
+    class="flex flex-wrap gap-3"
+  >
+    <input type="hidden" name="confirmation" value={@token} />
+    <.button type="submit" variant="danger">Remove saved version</.button>
+    <.button href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}"} variant="outline">Cancel</.button>
+  </.form>
+</div>

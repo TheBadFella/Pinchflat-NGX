@@ -36,6 +36,8 @@ defmodule PinchflatWeb.MediaItems.MediaItemController do
       watch: watch,
       watch_events: watch_events,
       archive_summary: archive_summary,
+      saved_version?: MediaWatch.saved_version?(watch),
+      removal_status: watch && MediaWatch.saved_version_removal_status(watch, media_item),
       archive_files: archive_files(watch, archive_summary),
       version_comparison: version_comparison(conn.params, media_item, watch),
       watch_policy_enabled: MediaWatch.effective_watch_window_days(media_item.source) > 0,

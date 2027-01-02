@@ -327,6 +327,16 @@ defmodule PinchflatWeb.OriginalControllerTest do
     assert {:skip, :released} = MediaWatch.observation_eligible?(Repo.reload!(watch))
   end
 
+  test "ending protection names the saved version it will delete", %{conn: conn, item: item, watch: watch} do
+    watch |> Ecto.Changeset.change(archive_kind: "protected") |> Repo.update!()
+
+    html = conn |> get(~p"/sources/#{item.source_id}/media/#{item}/original/release") |> html_response(200)
+
+    assert html =~ "The protected version and its associated files will be permanently deleted."
+    assert html =~ "End protection and delete protected version"
+    refute html =~ "saved original"
+  end
+
   test "changed observations, active leases and tampered confirmation cannot delete an original", %{
     item: item,
     watch: watch
@@ -501,5 +511,75 @@ defmodule PinchflatWeb.OriginalControllerTest do
     conn = post(conn, ~p"/sources/#{item.source_id}/media/#{item}/original/promote", %{})
     assert redirected_to(conn) == ~p"/sources/#{item.source_id}/media/#{item}"
     assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "confirmation has expired"
+  end
+
+  test "a missing current file is not described as an identical copy", %{conn: conn, item: item} do
+    File.rm!(item.media_filepath)
+
+    html = conn |> get(~p"/sources/#{item.source_id}/media/#{item}") |> html_response(200)
+
+    assert html =~ "The current file is missing or unreadable. Only the saved copy can be verified."
+    refute html =~ "Identical copies"
+  end
+
+  test "removing the saved version is a confirmed POST and GET never deletes", %{conn: conn, item: item, watch: watch} do
+    page = ~p"/sources/#{item.source_id}/media/#{item}"
+    route = ~p"/sources/#{item.source_id}/media/#{item}/original/remove"
+    directory = OriginalArchive.archive_directory(watch.id)
+
+    html = conn |> get(page) |> html_response(200)
+    assert html =~ "Identical copies"
+    assert html =~ "Remove saved version"
+
+    html = conn |> get(route) |> html_response(200)
+    assert html =~ "can no longer be restored"
+    assert html =~ "Total size"
+    assert html =~ "media.mp4"
+    assert File.exists?(directory)
+
+    [_, token] = Regex.run(~r/name="confirmation" value="([^"]+)"/, html)
+    refused = post(conn, route, confirmation: token <> "x")
+    assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "confirmation has expired"
+    assert File.exists?(directory)
+
+    removed = post(conn, route, confirmation: token)
+    assert redirected_to(removed) == page
+    assert Phoenix.Flash.get(removed.assigns.flash, :info) =~ "Saved version removed"
+    refute File.exists?(directory)
+    assert File.read!(item.media_filepath) == "first artifact"
+
+    html = conn |> get(page) |> html_response(200)
+    assert html =~ "Single version"
+    assert html =~ "Protect current version"
+    assert html =~ "Saved version removed"
+    refute html =~ ~s(id="watch-saved-original")
+  end
+
+  test "a held watch shows why removal is refused", %{conn: conn, item: item, watch: watch} do
+    watch |> Ecto.Changeset.change(hold_reason: "watch change: duration") |> Repo.update!()
+
+    html = conn |> get(~p"/sources/#{item.source_id}/media/#{item}") |> html_response(200)
+    assert html =~ ~s(id="saved-version-removal-refusal")
+    assert html =~ "suspected or confirmed"
+
+    refused = get(conn, ~p"/sources/#{item.source_id}/media/#{item}/original/remove")
+    assert redirected_to(refused) == ~p"/sources/#{item.source_id}/media/#{item}"
+    assert Phoenix.Flash.get(refused.assigns.flash, :error) =~ "suspected or confirmed"
+  end
+
+  test "protecting a version with no archive creates one", %{conn: conn, item: item, watch: watch} do
+    File.rm_rf!(OriginalArchive.archive_directory(watch.id))
+    watch |> Ecto.Changeset.change(archive_state: "none", original_manifest_path: nil) |> Repo.update!()
+    route = ~p"/sources/#{item.source_id}/media/#{item}/original/promote"
+
+    html = conn |> get(route) |> html_response(200)
+    assert html =~ "Protect current version?"
+    [_, token] = Regex.run(~r/name="confirmation" value="([^"]+)"/, html)
+    post(conn, route, confirmation: token)
+
+    assert %{archive_state: "published", archive_kind: "protected"} = Repo.reload!(watch)
+    html = conn |> get(~p"/sources/#{item.source_id}/media/#{item}") |> html_response(200)
+    assert html =~ "Protected version"
+    assert html =~ "Restore protected version"
   end
 end

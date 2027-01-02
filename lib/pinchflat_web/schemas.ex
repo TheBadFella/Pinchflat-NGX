@@ -37,6 +37,12 @@ defmodule PinchflatWeb.Schemas do
       properties: %{
         id: %Schema{type: :integer, description: "Internal database ID", example: 1},
         name: %Schema{type: :string, description: "Profile name", example: "HD Videos"},
+        version_retention: %Schema{
+          type: :string,
+          enum: ["preserve_original", "keep_best", "keep_protected"],
+          description:
+            "Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+        },
         watch_window_days: %Schema{
           type: :integer,
           minimum: 0,
@@ -379,6 +385,13 @@ defmodule PinchflatWeb.Schemas do
           description:
             "Channel sources: write an .m3u file for each channel playlist. Playlist sources: write one .m3u file for this playlist. Lists downloaded videos in playlist order"
         },
+        version_retention: %Schema{
+          type: :string,
+          nullable: true,
+          enum: ["preserve_original", "keep_best", "keep_protected", nil],
+          description:
+            "Override of the media profile setting; null inherits it. Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+        },
         watch_window_days: %Schema{
           type: :integer,
           nullable: true,
@@ -619,6 +632,13 @@ defmodule PinchflatWeb.Schemas do
               description: "Custom display name (optional, defaults to collection name)"
             },
             description: %Schema{type: :string, description: "Source description"},
+            version_retention: %Schema{
+              type: :string,
+              nullable: true,
+              enum: ["preserve_original", "keep_best", "keep_protected", nil],
+              description:
+                "Override of the media profile setting; null inherits it. Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+            },
             watch_window_days: %Schema{
               type: :integer,
               nullable: true,
@@ -821,6 +841,13 @@ defmodule PinchflatWeb.Schemas do
               description: "Prevent automated metadata refreshes from changing the display name"
             },
             description: %Schema{type: :string, description: "Source description"},
+            version_retention: %Schema{
+              type: :string,
+              nullable: true,
+              enum: ["preserve_original", "keep_best", "keep_protected", nil],
+              description:
+                "Override of the media profile setting; null inherits it. Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+            },
             watch_window_days: %Schema{
               type: :integer,
               nullable: true,
@@ -1029,6 +1056,13 @@ defmodule PinchflatWeb.Schemas do
           type: :object,
           properties: %{
             name: %Schema{type: :string, description: "Profile name (required)", example: "HD Videos"},
+            version_retention: %Schema{
+              type: :string,
+              enum: ["preserve_original", "keep_best", "keep_protected"],
+              default: "preserve_original",
+              description:
+                "Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+            },
             watch_window_days: %Schema{
               type: :integer,
               minimum: 0,
@@ -1159,6 +1193,12 @@ defmodule PinchflatWeb.Schemas do
           type: :object,
           properties: %{
             name: %Schema{type: :string, description: "Profile name"},
+            version_retention: %Schema{
+              type: :string,
+              enum: ["preserve_original", "keep_best", "keep_protected"],
+              description:
+                "Saved versions when a watched file is replaced. preserve_original keeps the first download. keep_best keeps a rollback copy only until the replacement commits. keep_protected behaves like keep_best until a version is protected on the media page, then keeps that one. Changing this never alters an existing saved copy."
+            },
             watch_window_days: %Schema{
               type: :integer,
               minimum: 0,

@@ -175,6 +175,8 @@ defmodule PinchflatWeb.Router do
         post "/original/restore", MediaItems.OriginalController, :restore
         get "/original/promote", MediaItems.OriginalController, :confirm_promote
         post "/original/promote", MediaItems.OriginalController, :promote
+        get "/original/remove", MediaItems.OriginalController, :confirm_remove
+        post "/original/remove", MediaItems.OriginalController, :remove
       end
     end
   end

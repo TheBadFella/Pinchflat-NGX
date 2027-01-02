@@ -93,6 +93,7 @@ defmodule Pinchflat.Sources.Source do
     min_duration_seconds
     max_duration_seconds
     watch_window_days
+    version_retention
     keep_newest_count
     sponsorblock_mark_categories
     sponsorblock_remove_categories
@@ -272,6 +273,7 @@ defmodule Pinchflat.Sources.Source do
     field :retention_period_days, :integer
     # nil inherits the profile value; zero explicitly disables watch window.
     field :watch_window_days, :integer
+    field :version_retention, Ecto.Enum, values: ~w(preserve_original keep_best keep_protected)a
     # nil is off; otherwise keep only the newest N downloaded/eligible items for this source.
     field :keep_newest_count, :integer
     # nil inherits the profile list; an empty list disables that SponsorBlock action
@@ -337,6 +339,18 @@ defmodule Pinchflat.Sources.Source do
       do: profile.watch_window_days
 
   def effective_watch_window_days(%__MODULE__{watch_window_days: days}), do: days
+
+  @doc """
+  Returns the effective version retention policy for a source with a loaded media profile.
+  A nil source value inherits.
+  """
+  def effective_version_retention(%__MODULE__{
+        version_retention: nil,
+        media_profile: %MediaProfile{} = profile
+      }),
+      do: profile.version_retention
+
+  def effective_version_retention(%__MODULE__{version_retention: policy}), do: policy
 
   @doc """
   Returns the effective download cutoff date for a source, changeset, or map.
@@ -525,6 +539,7 @@ defmodule Pinchflat.Sources.Source do
     |> validate_number(:retention_period_days, greater_than_or_equal_to: 0)
     |> validate_number(:watch_window_days, greater_than_or_equal_to: 0, less_than_or_equal_to: 365)
     |> check_constraint(:watch_window_days, name: :sources_watch_window_days_check)
+    |> check_constraint(:version_retention, name: :sources_version_retention_check)
     |> validate_number(:keep_newest_count, greater_than: 0)
     |> check_constraint(:keep_newest_count, name: :sources_keep_newest_count_check)
     |> validate_subset(:sponsorblock_mark_categories, MediaProfile.sponsorblock_categories())

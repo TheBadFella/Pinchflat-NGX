@@ -5,8 +5,8 @@
     <p>
       Pinchflat will stop checking this video for changes and remove the protection provided by the watch window.
     </p>
-    <p :if={@watch.archive_state == "published"}>
-      The saved original and its associated files will be permanently deleted. Download any files you want to keep before continuing.
+    <p :if={Pinchflat.MediaWatch.saved_version?(@watch)}>
+      The {String.downcase(PinchflatWeb.MediaItems.MediaItemHTML.saved_version_label(@watch))} and its associated files will be permanently deleted. Download any files you want to keep before continuing.
     </p>
     <p>
       Your current media files and manual protection settings will remain unchanged. Your download and retention settings will apply.
@@ -20,8 +20,9 @@
   >
     <input type="hidden" name="confirmation" value={@token} />
     <.button type="submit" variant="danger" class="max-w-full whitespace-normal text-center">
-      {if @watch.archive_state == "published",
-        do: "End protection and delete saved original",
+      {if Pinchflat.MediaWatch.saved_version?(@watch),
+        do:
+          "End protection and delete #{String.downcase(PinchflatWeb.MediaItems.MediaItemHTML.saved_version_label(@watch))}",
         else: "End watch protection"}
     </.button>
     <.button href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}"} variant="outline">Cancel</.button>

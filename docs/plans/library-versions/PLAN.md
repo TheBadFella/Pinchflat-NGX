@@ -31,7 +31,8 @@ A profile setting with a per-source override that can inherit:
 
 - Changing the policy never deletes an archive. Removing an existing saved version needs its own confirmation and keeps the watch active.
 - Only an archive created for one replacement, and marked as temporary in the database, may be removed automatically. Recovery after a crash uses the same marker.
-- The media page distinguishes a single version, identical copies, equivalent copies and different versions.
+- A removed archive is renamed aside and deleted only once the database no longer references it. If the row still says the archive exists, recovery renames it back, even after a confirmed removal: a failed commit leaves nothing to tell the two apart, and the user can remove it again.
+- The media page distinguishes a single version, identical copies, equivalent copies and different versions. Identical copies come from the recorded digests. Equivalent and different are stated only after **Compare versions**, because telling them apart means probing both files, which the page does not do on every load.
 
 ## 3. Reuse of an existing copy (#481)
 

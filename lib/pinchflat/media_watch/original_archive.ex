@@ -15,6 +15,8 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   authenticated, version-bound release intent; interrupted cleanup is resumable.
   """
 
+  require Logger
+
   alias Pinchflat.Media.MediaItem
 
   @root_name ".pinchflat-originals"
@@ -22,6 +24,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
   @manifest_version 1
   @chunk_size 64 * 1024
   @temporary_prefix ".preparing-"
+  @retired_prefix ".retired-"
 
   @doc "Returns the managed archive root under the media directory."
   def root(opts \\ []) do
@@ -160,7 +163,7 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
        %{
          bytes: bytes,
          files: length(files),
-         entries: Enum.map(files, &Map.take(&1, ["role", "size"])),
+         entries: Enum.map(files, &Map.take(&1, ["role", "size", "sha256"])),
          manifest_path: watch.original_manifest_path || relative_manifest_path(watch_id)
        }}
     end
@@ -282,6 +285,94 @@ defmodule Pinchflat.MediaWatch.OriginalArchive do
     else
       false -> {:error, :archive_identity_mismatch}
       error -> error
+    end
+  end
+
+  @doc "Returns the manifest of a watch's archive without hashing its files."
+  def manifest(watch) do
+    with {:ok, manifest, _path} <- read_watch_manifest(watch), do: {:ok, manifest}
+  end
+
+  @doc """
+  Moves a watch's archive out of use with one atomic rename. The retired name
+  carries the retiring lease generation, so `restore_retired/1` can tell the
+  newest one from older ones that still await deletion.
+
+  Returns :ok | {:error, term()}.
+  """
+  def retire(watch_id, generation \\ 0) when is_integer(watch_id) do
+    directory = archive_directory(watch_id)
+    retired = Path.join(root(), "#{@retired_prefix}#{watch_id}-#{generation}-#{Ecto.UUID.generate()}")
+
+    with :ok <- validate_no_symlink_path(directory),
+         :ok <- File.rename(directory, retired) do
+      fsync_directory(root())
+    end
+  end
+
+  @doc """
+  Puts a watch's newest retired archive back when it has no active one. The
+  caller must hold the watch row and have checked that it is still published.
+
+  Returns :ok | {:error, term()}.
+  """
+  def restore_retired(watch_id) when is_integer(watch_id) do
+    directory = archive_directory(watch_id)
+    retired = Enum.filter(retired_directories(), &(elem(retired_identity(&1), 0) == watch_id))
+
+    with {:error, :enoent} <- File.lstat(directory),
+         [_ | _] <- retired,
+         newest = Enum.max_by(retired, &elem(retired_identity(&1), 1)),
+         :ok <- validate_no_symlink_path(newest),
+         :ok <- File.rename(newest, directory) do
+      fsync_directory(root())
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :nothing_to_restore}
+    end
+  end
+
+  @doc "Returns the watch IDs that still have a retired archive on disk."
+  def retired_watch_ids do
+    retired_directories()
+    |> Enum.map(&elem(retired_identity(&1), 0))
+    |> Enum.uniq()
+  end
+
+  @doc """
+  Deletes the retired archives whose watch ID passes the required `:purgeable?`
+  function, which must prove that the database no longer references them. A
+  failed deletion leaves its directory for the next run.
+
+  Returns :ok | {:error, term()}.
+  """
+  def purge_retired(opts) do
+    purgeable? = Keyword.fetch!(opts, :purgeable?)
+    remove = Keyword.get(opts, :remove_retired, &File.rm_rf/1)
+
+    # List before asking about each watch: an uncommitted retirement then still
+    # reads as published and is kept.
+    Enum.reduce(retired_directories(), :ok, fn directory, result ->
+      with true <- purgeable?.(elem(retired_identity(directory), 0)),
+           {:error, reason, path} <- remove.(directory) do
+        Logger.warning("could not delete retired archive file #{path}: #{inspect(reason)}")
+        {:error, reason}
+      else
+        _ -> result
+      end
+    end)
+  end
+
+  defp retired_identity(path) do
+    @retired_prefix <> rest = Path.basename(path)
+    [watch_id, generation, _uuid] = String.split(rest, "-", parts: 3)
+    {String.to_integer(watch_id), String.to_integer(generation)}
+  end
+
+  defp retired_directories do
+    case File.ls(root()) do
+      {:ok, entries} -> for @retired_prefix <> _ = entry <- entries, do: Path.join(root(), entry)
+      {:error, _} -> []
     end
   end
 

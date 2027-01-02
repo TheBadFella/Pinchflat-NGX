@@ -42,6 +42,7 @@ defmodule Pinchflat.Profiles.MediaProfile do
     quality_check_delay_minutes
     retention_period_days
     watch_window_days
+    version_retention
     marked_for_deletion_at
   )a
 
@@ -96,6 +97,10 @@ defmodule Pinchflat.Profiles.MediaProfile do
     field :video_codec_preference, :string
     field :audio_codec_preference, :string
 
+    field :version_retention, Ecto.Enum,
+      values: ~w(preserve_original keep_best keep_protected)a,
+      default: :preserve_original
+
     field :marked_for_deletion_at, :utc_datetime
 
     has_many :sources, Source
@@ -132,6 +137,8 @@ defmodule Pinchflat.Profiles.MediaProfile do
     |> validate_number(:retention_period_days, greater_than: 0)
     |> validate_number(:watch_window_days, greater_than_or_equal_to: 0, less_than_or_equal_to: 365)
     |> check_constraint(:watch_window_days, name: :media_profiles_watch_window_days_check)
+    |> validate_required([:version_retention])
+    |> check_constraint(:version_retention, name: :media_profiles_version_retention_check)
     |> validate_subset(:sponsorblock_mark_categories, @sponsorblock_categories)
     |> validate_subset(:sponsorblock_remove_categories, @sponsorblock_categories)
     |> validate_sponsorblock_categories_do_not_overlap()

@@ -141,10 +141,10 @@
             <% end %>
           </p>
           <p
-            :if={@watch.archive_state == "published" && !@watch.released_at && watch_archive_summary(@archive_summary)}
+            :if={@saved_version? && !@watch.released_at && watch_archive_summary(@archive_summary)}
             class="mt-1 theme-status-success"
           >
-            Saved original protected.
+            {saved_version_label(@watch)} protected.
           </p>
         </div>
       </div>
@@ -237,18 +237,38 @@
             </dl>
             <p class="mt-3 text-xs text-theme-on-surface-muted">Remote duration is measured before local processing.</p>
           </section>
-          <section :if={@watch.archive_state == "published"} id="watch-saved-original" class="min-w-0">
+          <section :if={!@saved_version? && !@watch.released_at} id="watch-versions" class="min-w-0">
             <h4 class="mb-3 text-xs font-semibold uppercase tracking-wide text-theme-on-surface-muted">
-              Saved original
+              Versions
+            </h4>
+            <%= if @watch.archive_state in ["none", "published"] do %>
+              <p>Single version: only the current file is kept.</p>
+              <p :if={@watch.archive_state == "published"} class="mt-2 text-xs text-theme-on-surface-muted">
+                A temporary rollback copy from the last replacement is waiting to be removed.
+              </p>
+              <div class="mt-3">
+                <.button
+                  href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/promote"}
+                  variant="outline"
+                  size="compact"
+                >Protect current version</.button>
+              </div>
+            <% else %>
+              <p>A saved copy is unresolved, so the number of versions is unknown.</p>
+            <% end %>
+          </section>
+          <section :if={@saved_version?} id="watch-saved-original" class="min-w-0">
+            <h4 class="mb-3 text-xs font-semibold uppercase tracking-wide text-theme-on-surface-muted">
+              {saved_version_label(@watch)}
             </h4>
             <dl class="space-y-3">
               <div>
                 <dt class="text-xs text-theme-on-surface-muted">Status</dt>
                 <dd :if={watch_archive_summary(@archive_summary)} class="mt-1">
-                  Saved original retained separately from the current file
+                  {saved_version_label(@watch)} retained separately from the current file
                 </dd>
                 <dd :if={!watch_archive_summary(@archive_summary)} class="mt-1">
-                  Saved original could not be verified. Playback and download are unavailable.
+                  {saved_version_label(@watch)} could not be verified. Playback and download are unavailable.
                 </dd>
               </div>
               <div :if={watch_archive_summary(@archive_summary)}>
@@ -257,9 +277,15 @@
                   <.readable_filesize byte_size={watch_archive_summary(@archive_summary).bytes} />
                 </dd>
               </div>
+              <div :if={watch_archive_summary(@archive_summary)} id="watch-versions-case">
+                <dt class="text-xs text-theme-on-surface-muted">Versions</dt>
+                <dd class="mt-1">
+                  {version_case(@media_item, @watch, @archive_summary, @version_comparison)}
+                </dd>
+              </div>
             </dl>
             <p :if={watch_archive_summary(@archive_summary)} class="mt-3 text-xs text-theme-on-surface-muted">
-              The saved original is retained until you choose to delete it.
+              The {String.downcase(saved_version_label(@watch))} is retained until you choose to delete it.
               <%= if DateTime.compare(@watch.ends_at, DateTime.utc_now()) != :gt && is_nil(@watch.hold_reason) do %>
                 The watch has ended; automatic retention may remove the current file.
               <% end %>
@@ -270,12 +296,12 @@
                 variant="outline"
                 size="compact"
                 target="_blank"
-              >Play saved original</.button>
+              >Play {String.downcase(saved_version_label(@watch))}</.button>
               <.button
                 href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/files/media?download=true"}
                 variant="outline"
                 size="compact"
-              >Download original</.button>
+              >Download {saved_version_short_label(@watch)}</.button>
               <.button
                 :if={@version_comparison == nil}
                 href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}?compare=1#watch-comparison"}
@@ -286,12 +312,28 @@
                 href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/restore"}
                 variant="outline"
                 size="compact"
-              >Restore original</.button>
+              >Restore {saved_version_short_label(@watch)}</.button>
               <.button
                 href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/promote"}
                 variant="outline"
                 size="compact"
               >Promote current version</.button>
+            </div>
+            <div :if={!@watch.released_at} class="mt-3">
+              <.button
+                href={~p"/sources/#{@media_item.source_id}/media/#{@media_item}/original/remove"}
+                variant="danger"
+                size="compact"
+                disabled={@removal_status != :ok}
+                aria-describedby={@removal_status != :ok && "saved-version-removal-refusal"}
+              >Remove saved version</.button>
+              <p
+                :if={match?({:error, _}, @removal_status)}
+                id="saved-version-removal-refusal"
+                class="mt-2 text-xs text-theme-on-surface-muted"
+              >
+                {removal_refusal(elem(@removal_status, 1))}
+              </p>
             </div>
             <details :if={!@watch.released_at && Enum.any?(@archive_files, &(&1["role"] != "media"))} class="mt-2">
               <summary class="theme-touch-target cursor-pointer py-3 text-xs text-theme-primary underline">
@@ -326,6 +368,13 @@
                   These two copies are byte-for-byte identical.
                 </p>
                 <p
+                  :if={status == :different}
+                  id="watch-comparison-status"
+                  class="theme-status-card theme-status-card-info mb-3 text-sm"
+                >
+                  These are different versions.
+                </p>
+                <p
                   :if={status == :equivalent_streams}
                   id="watch-comparison-status"
                   class="theme-status-card theme-status-card-info mb-3 text-sm"
@@ -337,7 +386,7 @@
                     <tr class="grid grid-cols-2 gap-x-2 sm:table-row">
                       <th scope="col" class="hidden px-1 py-2 sm:table-cell">Property</th>
                       <th scope="col" class="px-1 py-2">Current file</th>
-                      <th scope="col" class="px-1 py-2">Saved original</th>
+                      <th scope="col" class="px-1 py-2">{saved_version_label(@watch)}</th>
                     </tr>
                   </thead>
                   <tbody class="block sm:table-row-group">
@@ -357,13 +406,17 @@
                           "%Y-%m-%d %H:%M"
                         )}
                       </td>
-                      <td class="px-1 py-2">{format_watch_timestamp(@watch.started_at, "%Y-%m-%d %H:%M")}</td>
+                      <td class="px-1 py-2">
+                        {if @watch.archive_kind == "original",
+                          do: format_watch_timestamp(@watch.started_at, "%Y-%m-%d %H:%M"),
+                          else: "Not recorded"}
+                      </td>
                     </tr>
                   </tbody>
                 </table>
               <% {:error, _} -> %>
                 <p class="theme-status-card theme-status-card-warning">
-                  Could not read the current file or verify and read the saved original.
+                  Could not read the current file or verify and read the {String.downcase(saved_version_label(@watch))}.
                 </p>
             <% end %>
           </section>

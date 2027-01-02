@@ -132,7 +132,8 @@ defmodule PinchflatWeb.MediaItems.MediaItemHTML do
   def watch_event_label("restored"), do: "Visibility restored to public"
   def watch_event_label("visibility"), do: "Visibility changed"
   def watch_event_label("unavailable"), do: "Video unavailable or private"
-  def watch_event_label("original_promoted"), do: "Current version promoted to saved original"
+  def watch_event_label("original_promoted"), do: "Current version protected"
+  def watch_event_label("saved_version_removed"), do: "Saved version removed"
   def watch_event_label(kind), do: "Event: #{kind}"
 
   @doc """
@@ -140,7 +141,10 @@ defmodule PinchflatWeb.MediaItems.MediaItemHTML do
   """
   def watch_event_summary(%{kind: "duration"} = event), do: "#{event.old_value}s → #{event.new_value}s"
   def watch_event_summary(%{kind: "restored"} = event), do: "#{event.old_value} → #{event.new_value}"
-  def watch_event_summary(%{kind: "original_promoted"}), do: "Saved original replaced with verified current copy"
+  def watch_event_summary(%{kind: "original_promoted"}), do: "A verified copy of the current file was saved"
+
+  def watch_event_summary(%{kind: "saved_version_removed"}),
+    do: "The saved copy was deleted. The current file and watch protection were kept."
 
   def watch_event_summary(%{old_value: old_val, new_value: new_val}) when not is_nil(old_val) and not is_nil(new_val),
     do: "#{old_val} → #{new_val}"
@@ -156,6 +160,78 @@ defmodule PinchflatWeb.MediaItems.MediaItemHTML do
   def watch_delivery_badge_class("failed"), do: "bg-theme-danger/20 text-theme-danger border border-theme-danger/30"
   def watch_delivery_badge_class("skipped"), do: "bg-theme-surface-accent text-theme-on-surface-muted"
   def watch_delivery_badge_class(_state), do: "bg-theme-surface-accent text-theme-on-surface"
+
+  defdelegate saved_version?(watch), to: Pinchflat.MediaWatch
+
+  @doc "Names the saved copy: the first download, a protected choice or an earlier version."
+  def saved_version_label(%{archive_kind: "protected"}), do: "Protected version"
+  def saved_version_label(%{archive_kind: "previous"}), do: "Saved previous version"
+  def saved_version_label(_watch), do: "Saved original"
+
+  def saved_version_short_label(%{archive_kind: "protected"}), do: "protected version"
+  def saved_version_short_label(%{archive_kind: "previous"}), do: "previous version"
+  def saved_version_short_label(_watch), do: "original"
+
+  @doc """
+  Whether the saved media file is byte-identical to the current one Pinchflat
+  recorded. Reads only recorded digests, never file contents.
+  """
+  def identical_copies?(%{approved_active_files: approved}, {:ok, %{entries: entries}}) do
+    saved = Enum.find(entries, &(&1["role"] == "media"))
+
+    saved != nil and
+      approved
+      |> Map.delete("first")
+      |> Enum.any?(fn {_index, file} -> file["role"] == "media" and file["sha256"] == saved["sha256"] end)
+  end
+
+  def identical_copies?(_watch, _summary), do: false
+
+  @doc """
+  States how the saved copy relates to the current file. A comparison the user
+  ran wins; otherwise only recorded digests are used.
+  """
+  def version_case(media_item, watch, summary, comparison) do
+    cond do
+      !(media_item.media_filepath && File.regular?(media_item.media_filepath)) ->
+        "The current file is missing or unreadable. Only the saved copy can be verified."
+
+      match?({:ok, %{status: :equivalent_streams}}, comparison) ->
+        "Technically equivalent copies: the file contents differ, but the compared streams match."
+
+      match?({:ok, %{status: :different}}, comparison) ->
+        "Different versions: the saved copy differs from the current file."
+
+      match?({:ok, %{status: :identical_bytes}}, comparison) or identical_copies?(watch, summary) ->
+        "Identical copies: the saved copy matches the current file Pinchflat recorded."
+
+      true ->
+        "Two copies are kept with different file contents. Compare versions to see whether they are " <>
+          "technically equivalent or different."
+    end
+  end
+
+  @doc "Explains why the saved version cannot be removed right now."
+  def removal_refusal(:no_saved_version), do: "There is no saved version to remove."
+  def removal_refusal(:watch_guard_unapproved), do: "Changes to watched files are disabled in this installation."
+  def removal_refusal(:legacy_migration_pending), do: "Finish the migration review before removing saved files."
+
+  def removal_refusal(:watch_hold),
+    do: "The saved version cannot be removed while a change to the video is suspected or confirmed."
+
+  def removal_refusal(:replacement_in_progress), do: "A replacement of this video is in progress or needs recovery."
+  def removal_refusal(:restore_in_progress), do: "A restore of this video is queued, in progress or needs recovery."
+
+  def removal_refusal(reason) when reason in [:operation_in_progress, :lease_busy],
+    do: "Another watch operation is running for this video. Try again shortly."
+
+  def removal_refusal(:current_file_unavailable),
+    do: "The current file is missing or unreadable, so the saved version may be the only copy."
+
+  def removal_refusal(:stale_confirmation),
+    do: "The confirmation has expired or the saved version has changed. Review the details and try again."
+
+  def removal_refusal(_reason), do: "The saved version could not be removed. Check the application logs."
 
   def watch_archive_summary({:ok, %{bytes: bytes, manifest_path: path}}) do
     %{bytes: bytes, manifest_path: path}

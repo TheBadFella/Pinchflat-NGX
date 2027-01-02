@@ -952,7 +952,7 @@
             title="Retention and watch window"
             open={
               Enum.any?(
-                [:retention_period_days, :watch_window_days, :keep_newest_count],
+                [:retention_period_days, :watch_window_days, :version_retention, :keep_newest_count],
                 &Keyword.has_key?(@changeset.errors, &1)
               )
             }
@@ -1001,6 +1001,19 @@
               max="365"
               help="Leave blank to use the media profile setting. Set 0 to disable monitoring, or 1–365 days from the first completed download. Publication date and later downloads do not change the start or end date. Pinchflat checks duration and visibility, saves the original before replacement, and blocks replacement when a change is suspected. Checks stop at the end date; saved originals and protection for detected changes remain."
               html_help={true}
+            />
+
+            <.input
+              field={f[:version_retention]}
+              type="select"
+              label="Saved versions of watched videos"
+              prompt="Inherit media profile"
+              options={[
+                {"Preserve original", :preserve_original},
+                {"Keep best version only", :keep_best},
+                {"Keep best and protected", :keep_protected}
+              ]}
+              help="Applies when a watched file is replaced. Preserve original keeps the first download. Keep best removes the rollback copy once the new file is in place. Keep best and protected does the same until you protect a version on its media page. Changing this never alters copies already saved."
             />
 
             <.input
