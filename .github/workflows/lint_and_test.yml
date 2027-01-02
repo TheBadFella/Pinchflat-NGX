@@ -147,6 +147,7 @@ jobs:
           test/pinchflat/database/library_text_migration_postgres_test.exs
           test/pinchflat/database/source_description_migration_postgres_test.exs
           test/pinchflat/database/media_size_migration_postgres_test.exs
+          test/pinchflat/database/version_retention_migration_postgres_test.exs
           test/pinchflat/sources/directory_move_test.exs
           test/pinchflat/downloading/media_watch_claim_concurrency_test.exs
 

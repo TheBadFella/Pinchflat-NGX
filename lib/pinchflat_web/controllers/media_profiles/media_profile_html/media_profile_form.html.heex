@@ -408,6 +408,18 @@
             html_help={true}
           />
 
+          <.input
+            field={f[:version_retention]}
+            type="select"
+            label="Saved versions of watched videos"
+            options={[
+              {"Preserve original", :preserve_original},
+              {"Keep best version only", :keep_best},
+              {"Keep best and protected", :keep_protected}
+            ]}
+            help="Applies when a watched file is replaced. Preserve original keeps the first download. Keep best removes the rollback copy once the new file is in place. Keep best and protected does the same until you protect a version on its media page. Changing this never alters copies already saved. Sources use this value unless overridden."
+          />
+
           <section x-data="{ presets: { default: null, media_center: 1, audio: null, archiving: 1 } }">
             <.input
               field={f[:redownload_delay_days]}
