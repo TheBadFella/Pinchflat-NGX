@@ -327,6 +327,16 @@ defmodule PinchflatWeb.OriginalControllerTest do
     assert {:skip, :released} = MediaWatch.observation_eligible?(Repo.reload!(watch))
   end
 
+  test "ending protection names the saved version it will delete", %{conn: conn, item: item, watch: watch} do
+    watch |> Ecto.Changeset.change(archive_kind: "protected") |> Repo.update!()
+
+    html = conn |> get(~p"/sources/#{item.source_id}/media/#{item}/original/release") |> html_response(200)
+
+    assert html =~ "The protected version and its associated files will be permanently deleted."
+    assert html =~ "End protection and delete protected version"
+    refute html =~ "saved original"
+  end
+
   test "changed observations, active leases and tampered confirmation cannot delete an original", %{
     item: item,
     watch: watch
