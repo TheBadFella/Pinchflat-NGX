@@ -12,6 +12,7 @@ defmodule Pinchflat.Downloading.MediaDownloader do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.DownloadStaging
+  alias Pinchflat.Downloading.ReplacementGuard
   alias Pinchflat.Downloading.WaybackRecovery
   alias Pinchflat.Library.Youtube
   alias Pinchflat.Media
@@ -57,7 +58,8 @@ defmodule Pinchflat.Downloading.MediaDownloader do
              :codec_plugin_unavailable,
              :upcoming,
              :active_stream,
-             :post_live_processing
+             :post_live_processing,
+             :replacement_discarded
            ] ->
         {:error, guard_reason, message}
 
@@ -138,23 +140,25 @@ defmodule Pinchflat.Downloading.MediaDownloader do
                     do: Keyword.put(staging_opts, :require_new_destination, true),
                     else: staging_opts
 
-                case MediaWatch.prepare_replacement(media_with_preloads) do
-                  {:ok, replacement_lease} ->
-                    result =
-                      transfer_and_update(
-                        parsed_json,
-                        staging_directory,
-                        staging_opts,
-                        media_with_preloads,
-                        replacement_lease,
-                        override_opts
-                      )
+                with :ok <- ReplacementGuard.check(media_with_preloads, parsed_json, override_opts) do
+                  case MediaWatch.prepare_replacement(media_with_preloads) do
+                    {:ok, replacement_lease} ->
+                      result =
+                        transfer_and_update(
+                          parsed_json,
+                          staging_directory,
+                          staging_opts,
+                          media_with_preloads,
+                          replacement_lease,
+                          override_opts
+                        )
 
-                    finish_replacement_lease(replacement_lease)
-                    result
+                      finish_replacement_lease(replacement_lease)
+                      result
 
-                  {:error, reason} ->
-                    {:error, :watch_hold, watch_hold_message(reason)}
+                    {:error, reason} ->
+                      {:error, :watch_hold, watch_hold_message(reason)}
+                  end
                 end
 
               {:error, {:active_stream, timestamp}} ->

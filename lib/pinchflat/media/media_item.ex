@@ -67,6 +67,7 @@ defmodule Pinchflat.Media.MediaItem do
     :unavailable_at,
     :unavailable_reason,
     :media_redownloaded_at,
+    :media_replacement_skipped_at,
     :quality_checked_at,
     :sponsorblock_checked_at
   ]
@@ -108,6 +109,7 @@ defmodule Pinchflat.Media.MediaItem do
     field :watch_enrollment_pending_at, :utc_datetime
     field :watch_postprocessing_pending, :boolean, default: false
     field :media_redownloaded_at, :utc_datetime
+    field :media_replacement_skipped_at, :utc_datetime
     field :quality_checked_at, :utc_datetime
     field :sponsorblock_checked_at, :utc_datetime
     field :uploaded_at, :utc_datetime

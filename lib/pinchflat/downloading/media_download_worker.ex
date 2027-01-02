@@ -25,6 +25,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   alias Pinchflat.Downloading.DownloadError
   alias Pinchflat.Downloading.FirstArtifact
   alias Pinchflat.Downloading.MediaDownloader
+  alias Pinchflat.Downloading.ReplacementGuard
   alias Pinchflat.Downloading.SpaceProtection
 
   alias Pinchflat.Lifecycle.UserScripts.CommandRunner, as: UserScriptRunner
@@ -240,6 +241,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     override_opts = [
       job_id: job_id,
       overwrite_behaviour: overwrite_behaviour,
+      replacement: if(is_quality_upgrade and not should_force, do: :automatic),
       progress_handler: build_progress_handler(job_id, reset_last_error?: should_reset_last_error),
       skip_download_precheck: should_skip_download_precheck?(media_item)
     ]
@@ -292,6 +294,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
         maybe_update_progress(job_id, %{progress_status: message})
         Logger.warning("watched replacement held for media item ##{media_item.id}: #{message}")
         {:ok, :non_retry}
+
+      {:error, :replacement_discarded, message} ->
+        maybe_update_progress(job_id, %{progress_percent: 100.0, progress_status: message})
+        ReplacementGuard.record_discard(media_item, message)
 
       {:error, :codec_plugin_unavailable, message} ->
         maybe_update_progress(job_id, %{progress_status: message})
