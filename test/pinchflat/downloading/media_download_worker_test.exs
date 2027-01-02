@@ -1322,7 +1322,7 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
           assert String.ends_with?(Path.dirname(opts[:output]), "/shorts")
           filepath = opts |> Keyword.fetch!(:output) |> Path.dirname() |> Path.join("new-video.mp4")
           File.mkdir_p!(Path.dirname(filepath))
-          File.write!(filepath, "completed replacement")
+          File.cp!(media_filepath_fixture(), filepath)
 
           metadata =
             render_parsed_metadata(:media_metadata)

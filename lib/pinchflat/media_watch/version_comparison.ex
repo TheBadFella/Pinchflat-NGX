@@ -78,7 +78,20 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
     _ -> {:error, :read_failed}
   end
 
+  defp equivalent_streams?(%{video: active_video} = active, %{video: original_video} = original)
+       when map_size(active_video) == 0 and map_size(original_video) == 0 do
+    {active_rate, original_rate} = bitrates(:audio, active, original)
+
+    not is_nil(active.audio["codec_name"]) and
+      active.audio["codec_name"] == original.audio["codec_name"] and
+      active.audio["channels"] == original.audio["channels"] and
+      within_duration_tolerance?(active.format["duration"], original.format["duration"]) and
+      within_bitrate_tolerance?(active_rate, original_rate)
+  end
+
   defp equivalent_streams?(active, original) do
+    {active_rate, original_rate} = bitrates(:video, active, original)
+
     exact_fields = [
       resolution(active) == resolution(original) and not is_nil(resolution(active)),
       frame_rate(active.video["avg_frame_rate"]) == frame_rate(original.video["avg_frame_rate"]),
@@ -90,8 +103,28 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
 
     Enum.all?(exact_fields) and
       within_duration_tolerance?(active.format["duration"], original.format["duration"]) and
-      within_bitrate_tolerance?(active.video["bit_rate"], original.video["bit_rate"])
+      within_bitrate_tolerance?(active_rate, original_rate)
   end
+
+  # Ogg, Matroska and WebM often have no stream bit rate. The whole-file average
+  # stands in only when neither file has one.
+  defp bitrates(kind, active, original) do
+    case {Map.fetch!(active, kind)["bit_rate"], Map.fetch!(original, kind)["bit_rate"]} do
+      {nil, nil} -> {average_bitrate(active.format), average_bitrate(original.format)}
+      rates -> rates
+    end
+  end
+
+  defp average_bitrate(%{"size" => size, "duration" => duration}) when is_binary(size) and is_binary(duration) do
+    with {size, ""} <- Float.parse(size),
+         {duration, ""} when duration > 0 <- Float.parse(duration) do
+      Float.to_string(size * 8 / duration)
+    else
+      _ -> nil
+    end
+  end
+
+  defp average_bitrate(_), do: nil
 
   defp within_duration_tolerance?(nil, nil), do: true
 
@@ -105,8 +138,6 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
   end
 
   defp within_duration_tolerance?(_, _), do: false
-
-  defp within_bitrate_tolerance?(nil, nil), do: true
 
   defp within_bitrate_tolerance?(a, b) when is_binary(a) and is_binary(b) do
     with {ba, ""} <- Float.parse(a),

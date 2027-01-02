@@ -414,7 +414,7 @@
               type="number"
               label="Redownload Delay (days)"
               min="0"
-              help="Downloads each new video once more after this many days and replaces the file, even when no better version exists. Use it to refresh SponsorBlock segments. Only videos downloaded within this many days of their publication date are included, compared by calendar date. Turning it on also includes matching existing downloads at the next nightly run (02:00 UTC). Leave blank to turn it off."
+              help="Downloads each new video once more after this many days and replaces the file, even when no better version exists. A lower quality or identical file is discarded and the current one kept. Use it to refresh SponsorBlock segments. Only videos downloaded within this many days of their publication date are included, compared by calendar date. Turning it on also includes matching existing downloads at the next nightly run (02:00 UTC). Leave blank to turn it off."
               x-init="$watch('selectedPreset', p => p && ($el.value = presets[p], $el.dispatchEvent(new Event('change', { bubbles: true }))))"
             />
           </section>

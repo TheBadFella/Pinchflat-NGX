@@ -11,6 +11,7 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
   alias Pinchflat.Downloading.DownloadOptionBuilder
   alias Pinchflat.Downloading.FormatDetails
   alias Pinchflat.Downloading.MediaDownloadWorker
+  alias Pinchflat.Downloading.QualityComparison
   alias Pinchflat.Downloading.QualityOptionBuilder
   alias Pinchflat.Media
   alias Pinchflat.MediaWatch.VersionComparison
@@ -110,27 +111,11 @@ defmodule Pinchflat.Downloading.QualityUpgradeCheck do
 
   defp codec_upgrade?(current, selected, preferences) do
     comparisons = [
-      compare_codec(:video, current.video_codec, selected.video_codec, preferences.video),
-      compare_codec(:audio, current.audio_codec, selected.audio_codec, preferences.audio)
+      QualityComparison.compare_codec(:video, current.video_codec, selected.video_codec, preferences.video),
+      QualityComparison.compare_codec(:audio, current.audio_codec, selected.audio_codec, preferences.audio)
     ]
 
     :better in comparisons and :worse not in comparisons
-  end
-
-  defp compare_codec(_kind, _current, _selected, []), do: :unchanged
-  defp compare_codec(_kind, nil, _selected, _preferences), do: :unchanged
-  defp compare_codec(_kind, _current, nil, _preferences), do: :worse
-
-  defp compare_codec(kind, current, selected, preferences) do
-    families = Enum.map(preferences, &CodecPreferences.family(kind, &1))
-    current_rank = Enum.find_index(families, &(&1 == CodecPreferences.family(kind, current))) || length(families)
-    selected_rank = Enum.find_index(families, &(&1 == CodecPreferences.family(kind, selected))) || length(families)
-
-    cond do
-      selected_rank < current_rank -> :better
-      selected_rank > current_rank -> :worse
-      true -> :unchanged
-    end
   end
 
   defp stored_format(%{metadata: %{metadata_filepath: path}}) when is_binary(path) do

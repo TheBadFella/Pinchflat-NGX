@@ -94,6 +94,11 @@ defmodule Pinchflat.Media.MediaQuery do
 
   def redownloaded, do: dynamic([mi], not is_nil(mi.media_redownloaded_at))
 
+  # A discarded replacement counts: asking again would fetch the same file.
+  def redownload_attempted do
+    dynamic([mi], not is_nil(mi.media_redownloaded_at) or not is_nil(mi.media_replacement_skipped_at))
+  end
+
   # Media-catalog filters for watched items. The labels stay distinct so a
   # inconclusive remote check is never shown as a download failure, and an
   # unlisted or private video is never called deleted.
@@ -674,7 +679,7 @@ defmodule Pinchflat.Media.MediaQuery do
       [mi, source],
       ^downloaded() and
         not (^download_prevented()) and
-        not (^redownloaded()) and
+        not (^redownload_attempted()) and
         not (^cullable()) and
         not (^watch_replacement_blocked()) and
         ^past_redownload_delay()
@@ -715,7 +720,7 @@ defmodule Pinchflat.Media.MediaQuery do
       [mi, source],
       ^downloaded() and
         not (^download_prevented()) and
-        not (^redownloaded()) and
+        not (^redownload_attempted()) and
         not (^cullable()) and
         not (^watch_replacement_blocked()) and
         is_nil(mi.quality_checked_at) and
