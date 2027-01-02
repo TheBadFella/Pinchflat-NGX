@@ -169,21 +169,7 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
         |> Ecto.Changeset.change(watch_window_days: 14)
         |> Repo.update!()
 
-      MediaWatch.enroll_on_first_completion(%{item | media_downloaded_at: nil}, %{source | media_profile: profile})
-      now = DateTime.truncate(DateTime.utc_now(), :second)
-
-      watch =
-        item.id
-        |> MediaWatch.get_watch_for_media_item()
-        |> Ecto.Changeset.change(
-          last_success_at: now,
-          next_check_at: now,
-          current_visibility: "public",
-          baseline_upstream_duration_seconds: 90
-        )
-        |> Repo.update!()
-
-      %{watch: watch}
+      %{watch: enroll!(item, %{source | media_profile: profile}), source: %{source | media_profile: profile}}
     end
 
     test "an equivalent file is discarded before any archive is made", %{item: item, path: path, watch: watch} do
@@ -207,6 +193,42 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
       assert :ok = upgrade(item)
 
       assert File.read!(path) == before
+      assert Repo.reload!(item).media_replacement_skipped_at
+      assert Repo.reload!(watch).archive_state == "none"
+    end
+
+    test "an MKV with a clearly higher average bit rate is accepted and the original archived", context do
+      %{item: item, path: path, watch: watch, source: source} = context
+      {item, path} = as_mkv!(item, path)
+      video!(path, @sd ++ [seconds: 3, bitrate: "100k"])
+      # A real completion records the bytes a replacement may overwrite.
+      Repo.delete!(watch)
+      watch = enroll!(item, source)
+      before = File.read!(path)
+      mock_download(item, &video!(&1, @sd ++ [seconds: 3, bitrate: "600k"]), %{}, "mkv")
+      {:ok, probe} = VersionComparison.probe(path)
+      refute probe.video["bit_rate"]
+
+      assert :ok = upgrade(item)
+
+      assert File.read!(path) == staged_bytes()
+      refute Repo.reload!(item).media_replacement_skipped_at
+      {:ok, original} = OriginalArchive.file(Repo.reload!(watch), "media")
+      assert File.read!(original) == before
+    end
+
+    test "an MKV remux of the same content is discarded", context do
+      %{item: item, path: path, watch: watch} = context
+      {item, path} = as_mkv!(item, path)
+      video!(path, @sd)
+      before = File.read!(path)
+
+      mock_download(item, &ffmpeg!(["-i", path, "-map", "0", "-c", "copy", "-metadata", "comment=new"], &1), %{}, "mkv")
+
+      assert :ok = upgrade(item)
+
+      assert File.read!(path) == before
+      assert staged_bytes() != before
       assert Repo.reload!(item).media_replacement_skipped_at
       assert Repo.reload!(watch).archive_state == "none"
     end
@@ -252,6 +274,27 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
     end
   end
 
+  defp enroll!(item, source) do
+    {:ok, watch} = Pinchflat.MediaWatchFixtures.enroll_approved_watch(%{item | media_downloaded_at: nil}, source)
+    now = DateTime.truncate(DateTime.utc_now(), :second)
+
+    watch
+    |> Ecto.Changeset.change(
+      last_success_at: now,
+      next_check_at: now,
+      current_visibility: "public",
+      baseline_upstream_duration_seconds: 90
+    )
+    |> Repo.update!()
+  end
+
+  defp as_mkv!(item, path) do
+    path = Path.rootname(path) <> ".mkv"
+    {:ok, item} = Media.update_media_item(item, %{media_filepath: path})
+
+    {item, path}
+  end
+
   defp without_visibility!(watch) do
     watch
     |> Ecto.Changeset.change(current_visibility: nil, baseline_visibility: nil)
@@ -275,10 +318,10 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
   defp upgrade(item), do: perform_job(MediaDownloadWorker, %{id: item.id, quality_upgrade?: true})
   defp force(item), do: perform_job(MediaDownloadWorker, %{id: item.id, force: true})
 
-  defp mock_download(item, write, extra \\ %{}) do
+  defp mock_download(item, write, extra \\ %{}, ext \\ "mp4") do
     stub(YtDlpRunnerMock, :run, fn
       _url, :download, opts, _template, _addl ->
-        staged = Path.join(Path.dirname(Keyword.fetch!(opts, :output)), "#{item.media_id}.mp4")
+        staged = Path.join(Path.dirname(Keyword.fetch!(opts, :output)), "#{item.media_id}.#{ext}")
         File.mkdir_p!(Path.dirname(staged))
         write.(staged)
         Process.put(:staged_bytes, File.read!(staged))

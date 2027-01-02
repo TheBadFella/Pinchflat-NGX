@@ -28,6 +28,14 @@ defmodule Pinchflat.MediaWatch.VersionRetentionTest do
       assert classify(base, audio_probe(%{"bit_rate" => nil}, %{"size" => "960000"})) == :different
     end
 
+    test "does not treat unknown bit rates as equal" do
+      audio = audio_probe(%{"bit_rate" => nil}, %{"size" => nil})
+      video = %{audio | video: %{"width" => 320, "height" => 180, "codec_name" => "h264"}}
+
+      assert classify(audio, audio) == :different
+      assert classify(video, video) == :different
+    end
+
     test "never treats audio-only and video as equivalent" do
       video = %{audio_probe() | video: %{"width" => 320, "height" => 180, "codec_name" => "h264"}}
 
