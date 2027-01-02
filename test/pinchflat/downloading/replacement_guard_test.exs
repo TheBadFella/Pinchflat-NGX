@@ -8,6 +8,7 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
   alias Pinchflat.Media
   alias Pinchflat.MediaWatch
   alias Pinchflat.MediaWatch.OriginalArchive
+  alias Pinchflat.MediaWatch.VersionComparison
   alias Pinchflat.Repo
 
   @sd [size: "320x180"]
@@ -89,6 +90,18 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
       assert :ok = upgrade(item)
 
       assert File.read!(path) == staged_bytes()
+    end
+
+    test "takes a shorter file with a lower bit rate, as after a SponsorBlock cut", %{item: item, path: path} do
+      video!(path, @sd ++ [seconds: 6, bitrate: "400k"])
+      mock_download(item, &video!(&1, @sd ++ [seconds: 3, bitrate: "300k"]))
+      {:ok, before} = VersionComparison.probe(path)
+
+      assert :ok = upgrade(item)
+
+      assert File.read!(path) == staged_bytes()
+      {:ok, replaced} = VersionComparison.probe(path)
+      assert String.to_integer(replaced.video["bit_rate"]) < 0.95 * String.to_integer(before.video["bit_rate"])
     end
 
     test "blocks a lower audio-only candidate", %{item: item, path: path} do
@@ -185,6 +198,46 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
       refute File.exists?(OriginalArchive.archive_directory(watch.id))
     end
 
+    test "an equivalent audio-only file is discarded before any archive is made", context do
+      %{item: item, path: path, watch: watch} = context
+      audio!(path, "128k")
+      before = File.read!(path)
+      mock_download(item, &audio!(&1, "128k", "new"))
+
+      assert :ok = upgrade(item)
+
+      assert File.read!(path) == before
+      assert Repo.reload!(item).media_replacement_skipped_at
+      assert Repo.reload!(watch).archive_state == "none"
+    end
+
+    test "a trimmed video on a watch without visibility is discarded and the watch untouched", context do
+      %{item: item, path: path, watch: watch} = context
+      watch = without_visibility!(watch)
+      before = File.read!(path)
+      mock_download(item, &video!(&1, @hd), %{"duration" => 60})
+
+      assert :ok = upgrade(item)
+
+      assert File.read!(path) == before
+      assert Repo.reload!(item).media_replacement_skipped_at
+      assert Repo.reload!(watch) == watch
+    end
+
+    test "a forced redownload of a trimmed video is refused without touching a watch without visibility", context do
+      %{item: item, path: path, watch: watch} = context
+      watch = without_visibility!(watch)
+      before = File.read!(path)
+      mock_download(item, &video!(&1, @hd), %{"duration" => 60})
+
+      assert {:ok, :non_retry} = force(item)
+
+      assert File.read!(path) == before
+      assert Repo.reload!(item).last_error =~ "length changed"
+      refute Repo.reload!(item).media_replacement_skipped_at
+      assert Repo.reload!(watch) == watch
+    end
+
     test "a trimmed upstream video goes on hold, even when forced", %{item: item, path: path, watch: watch} do
       before = File.read!(path)
       mock_download(item, &video!(&1, @hd), %{"duration" => 60})
@@ -197,6 +250,14 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
       assert watch.archive_state == "none"
       assert Repo.reload!(item).last_error =~ "length changed"
     end
+  end
+
+  defp without_visibility!(watch) do
+    watch
+    |> Ecto.Changeset.change(current_visibility: nil, baseline_visibility: nil)
+    |> Repo.update!()
+
+    Repo.reload!(watch)
   end
 
   defp due_for_redownload!(item) do
@@ -247,16 +308,25 @@ defmodule Pinchflat.Downloading.ReplacementGuardTest do
   defp staged_bytes, do: Process.get(:staged_bytes)
 
   defp video!(path, opts) do
+    seconds = opts[:seconds] || 2
+    bitrate = if opts[:bitrate], do: ["-b:v", opts[:bitrate]], else: []
+
     ffmpeg!(
-      ["-f", "lavfi", "-i", "testsrc2=duration=2:size=#{opts[:size]}:rate=10"] ++
-        ["-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"] ++
+      ["-f", "lavfi", "-i", "testsrc2=duration=#{seconds}:size=#{opts[:size]}:rate=10"] ++
+        ["-f", "lavfi", "-i", "sine=duration=#{seconds}", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"] ++
+        bitrate ++
         ["-metadata", "comment=#{opts[:comment] || "old"}"],
       path
     )
   end
 
-  defp audio!(path, bitrate),
-    do: ffmpeg!(["-f", "lavfi", "-i", "anoisesrc=duration=2", "-c:a", "aac", "-b:a", bitrate], path)
+  defp audio!(path, bitrate, comment \\ "old") do
+    ffmpeg!(
+      ["-f", "lavfi", "-i", "anoisesrc=duration=2:seed=1", "-c:a", "aac", "-b:a", bitrate] ++
+        ["-metadata", "comment=#{comment}"],
+      path
+    )
+  end
 
   defp ffmpeg!(args, path) do
     {_, 0} = System.cmd("ffmpeg", ["-y", "-v", "error"] ++ args ++ [path], stderr_to_stdout: true)

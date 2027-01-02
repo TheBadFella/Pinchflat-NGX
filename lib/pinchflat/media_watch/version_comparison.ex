@@ -78,6 +78,17 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
     _ -> {:error, :read_failed}
   end
 
+  defp equivalent_streams?(%{video: active_video} = active, %{video: original_video} = original)
+       when map_size(active_video) == 0 and map_size(original_video) == 0 do
+    {active_rate, original_rate} = audio_bitrates(active, original)
+
+    not is_nil(active.audio["codec_name"]) and
+      active.audio["codec_name"] == original.audio["codec_name"] and
+      active.audio["channels"] == original.audio["channels"] and
+      within_duration_tolerance?(active.format["duration"], original.format["duration"]) and
+      within_bitrate_tolerance?(active_rate, original_rate)
+  end
+
   defp equivalent_streams?(active, original) do
     exact_fields = [
       resolution(active) == resolution(original) and not is_nil(resolution(active)),
@@ -92,6 +103,26 @@ defmodule Pinchflat.MediaWatch.VersionComparison do
       within_duration_tolerance?(active.format["duration"], original.format["duration"]) and
       within_bitrate_tolerance?(active.video["bit_rate"], original.video["bit_rate"])
   end
+
+  # Ogg and Matroska audio often has no stream bit rate. The whole-file average
+  # stands in only when neither file has one.
+  defp audio_bitrates(active, original) do
+    case {active.audio["bit_rate"], original.audio["bit_rate"]} do
+      {nil, nil} -> {average_bitrate(active.format), average_bitrate(original.format)}
+      rates -> rates
+    end
+  end
+
+  defp average_bitrate(%{"size" => size, "duration" => duration}) when is_binary(size) and is_binary(duration) do
+    with {size, ""} <- Float.parse(size),
+         {duration, ""} when duration > 0 <- Float.parse(duration) do
+      Float.to_string(size * 8 / duration)
+    else
+      _ -> nil
+    end
+  end
+
+  defp average_bitrate(_), do: nil
 
   defp within_duration_tolerance?(nil, nil), do: true
 

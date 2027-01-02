@@ -62,7 +62,7 @@ defmodule Pinchflat.Downloading.ReplacementGuard do
 
         cond do
           upstream_changed?(watch, parsed_json) ->
-            hold(watch, parsed_json)
+            hold(watch, parsed_json, replacement)
 
           replacement == :automatic ->
             check_quality(media_item, watch, {media_item.media_filepath, current}, {staged_path, candidate})
@@ -108,9 +108,27 @@ defmodule Pinchflat.Downloading.ReplacementGuard do
   defp upstream_duration(%{"duration" => duration}) when is_number(duration), do: round(duration)
   defp upstream_duration(_), do: nil
 
-  defp hold(watch, parsed_json) do
-    visibility = watch.current_visibility || watch.baseline_visibility
+  defp hold(watch, parsed_json, replacement) do
+    message =
+      "Media Watch kept the current file because the video's length changed on YouTube " <>
+        "(now #{upstream_duration(parsed_json)} seconds)."
 
+    case watch.current_visibility || watch.baseline_visibility do
+      # Without a visibility the observation counts as unchanged, which would
+      # record a healthy check. Leave the watch alone.
+      nil when replacement == :automatic ->
+        {:error, :replacement_discarded, message}
+
+      nil ->
+        {:error, :watch_hold, message}
+
+      visibility ->
+        record_length_change(watch, visibility, parsed_json)
+        {:error, :watch_hold, message}
+    end
+  end
+
+  defp record_length_change(watch, visibility, parsed_json) do
     observation = %Observation{
       backend: :yt_dlp,
       observed_at: DateTime.truncate(DateTime.utc_now(), :second),
@@ -122,10 +140,6 @@ defmodule Pinchflat.Downloading.ReplacementGuard do
     with {:error, reason} <- MediaWatch.record_observation(watch, observation) do
       Logger.warning("could not record the length change for watch ##{watch.id}: #{inspect(reason)}")
     end
-
-    {:error, :watch_hold,
-     "Media Watch kept the current file because the video's length changed on YouTube " <>
-       "(now #{upstream_duration(parsed_json)} seconds)."}
   end
 
   defp check_quality(media_item, watch, {current_path, current}, {staged_path, candidate}) do

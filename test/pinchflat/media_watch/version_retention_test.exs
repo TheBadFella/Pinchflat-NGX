@@ -11,6 +11,30 @@ defmodule Pinchflat.MediaWatch.VersionRetentionTest do
   alias Pinchflat.Repo
 
   describe "VersionComparison.classify/4" do
+    test "classifies audio-only files by codec, channels, duration and bit rate" do
+      base = audio_probe()
+
+      assert classify(base, audio_probe(%{"bit_rate" => "130000"})) == :equivalent_streams
+      assert classify(base, audio_probe(%{"bit_rate" => "96000"})) == :different
+      assert classify(base, audio_probe(%{"codec_name" => "aac"})) == :different
+      assert classify(base, audio_probe(%{"channels" => 1})) == :different
+      assert classify(base, audio_probe(%{}, %{"duration" => "130.0"})) == :different
+    end
+
+    test "uses the file average when neither audio stream has a bit rate" do
+      base = audio_probe(%{"bit_rate" => nil})
+
+      assert classify(base, audio_probe(%{"bit_rate" => nil}, %{"size" => "1920500"})) == :equivalent_streams
+      assert classify(base, audio_probe(%{"bit_rate" => nil}, %{"size" => "960000"})) == :different
+    end
+
+    test "never treats audio-only and video as equivalent" do
+      video = %{audio_probe() | video: %{"width" => 320, "height" => 180, "codec_name" => "h264"}}
+
+      assert classify(audio_probe(), video) == :different
+      assert classify(video, audio_probe()) == :different
+    end
+
     test "classifies byte-for-byte identical files as :identical_bytes" do
       dir = Path.join(System.tmp_dir!(), "mw_cmp_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
@@ -160,5 +184,15 @@ defmodule Pinchflat.MediaWatch.VersionRetentionTest do
 
       assert length(events) == 1
     end
+  end
+
+  defp classify(active, original), do: VersionComparison.classify(nil, nil, active, original)
+
+  defp audio_probe(audio \\ %{}, format \\ %{}) do
+    %{
+      format: Map.merge(%{"duration" => "120.0", "size" => "1920000"}, format),
+      video: %{},
+      audio: Map.merge(%{"codec_name" => "opus", "channels" => 2, "bit_rate" => "128000"}, audio)
+    }
   end
 end

@@ -14,7 +14,7 @@ defmodule Pinchflat.Downloading.QualityComparison do
   @doc """
   Compares `candidate` to `current`. The first criterion that differs decides:
   media kind, lost audio track, height, frame rate, HDR, configured codec
-  preference, then bitrate for the same codec.
+  preference, then bitrate for the same codec and length.
 
   Options are `:video_preferences` and `:audio_preferences` (parsed codec
   lists) and `:prefer_hdr`.
@@ -150,7 +150,8 @@ defmodule Pinchflat.Downloading.QualityComparison do
   defp codec(probe, kind), do: Map.fetch!(probe, kind)["codec_name"]
 
   defp bitrate_order(kind, candidate, current) do
-    with codec when is_binary(codec) <- codec(candidate, kind),
+    with true <- same_length?(candidate, current),
+         codec when is_binary(codec) <- codec(candidate, kind),
          ^codec <- codec(current, kind),
          {new, old} when is_number(new) and is_number(old) <- bitrates(kind, candidate, current),
          true <- abs(new - old) / max(new, old) > @bitrate_tolerance do
@@ -158,6 +159,15 @@ defmodule Pinchflat.Downloading.QualityComparison do
     else
       _ -> :same
     end
+  end
+
+  # Cutting segments (SponsorBlock) changes the average bit rate, so it only
+  # says something about quality when both files run for the same time.
+  defp same_length?(candidate, current) do
+    new = number(candidate.format["duration"])
+    old = number(current.format["duration"])
+
+    is_number(new) and is_number(old) and abs(new - old) <= 1.0
   end
 
   # Matroska often has no stream bit rate. The whole-file average stands in only

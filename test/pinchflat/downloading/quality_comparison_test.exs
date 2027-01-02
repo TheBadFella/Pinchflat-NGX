@@ -23,7 +23,10 @@ defmodule Pinchflat.Downloading.QualityComparisonTest do
     {"a bit rate within 5 percent", [bit_rate: "960000"], [bit_rate: "1000000"], [], :same},
     {"a lower file average when neither has a stream rate", [bit_rate: nil, size: "500"], [bit_rate: nil], [],
      :downgrade},
-    {"a file average is not set against a stream rate", [bit_rate: nil, size: "500"], [], [], :same}
+    {"a file average is not set against a stream rate", [bit_rate: nil, size: "500"], [], [], :same},
+    {"a lower bit rate on a shorter file", [bit_rate: "900000", duration: "10.0"],
+     [bit_rate: "1000000", duration: "20.0"], [], :same},
+    {"a lower bit rate with an unknown length", [bit_rate: "900000", duration: nil], [bit_rate: "1000000"], [], :same}
   ]
 
   for {name, candidate, current, opts, expected} <- @cases do
@@ -62,13 +65,14 @@ defmodule Pinchflat.Downloading.QualityComparisonTest do
           bit_rate: "1000000",
           transfer: "bt709",
           audio: "opus",
-          size: "1000"
+          size: "1000",
+          duration: "1.0"
         ],
         overrides
       )
 
     %{
-      format: %{"size" => fields[:size], "duration" => "1.0"},
+      format: %{"size" => fields[:size], "duration" => fields[:duration]},
       video: %{
         "width" => fields[:width],
         "height" => fields[:height],
@@ -81,5 +85,6 @@ defmodule Pinchflat.Downloading.QualityComparisonTest do
     }
   end
 
-  defp audio(bit_rate), do: %{format: %{}, video: %{}, audio: %{"codec_name" => "opus", "bit_rate" => bit_rate}}
+  defp audio(bit_rate),
+    do: %{format: %{"duration" => "1.0"}, video: %{}, audio: %{"codec_name" => "opus", "bit_rate" => bit_rate}}
 end
