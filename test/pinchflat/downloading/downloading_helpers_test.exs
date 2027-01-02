@@ -52,7 +52,7 @@ defmodule Pinchflat.Downloading.DownloadingHelpersTest do
         queue.(7200, %{}, priority: 3)
       ]
 
-      fresh = %Oban.Job{priority: 1, attempt: 1}
+      fresh = %Oban.Job{id: 0, priority: 1, attempt: 1, meta: %{}}
       assert {1, _} = MediaDownloadWorker.advance_backfill(fresh)
       promoted = Repo.reload!(oldest)
       assert promoted.priority == 0
@@ -65,6 +65,30 @@ defmodule Pinchflat.Downloading.DownloadingHelpersTest do
       assert Repo.reload!(waiting).priority == 0
       assert {0, _} = MediaDownloadWorker.advance_backfill(fresh)
       for job <- excluded, do: assert(Repo.reload!(job).priority == job.priority)
+    end
+
+    test "a snoozed recent job advances backfill only once" do
+      source = source_fixture()
+      scheduled_at = DateTime.add(DateTime.utc_now(), -7200)
+
+      [first, second] =
+        for _ <- 1..2 do
+          item = media_item_fixture(source_id: source.id, media_filepath: nil, uploaded_at: ~U[2020-01-01 00:00:00Z])
+          {:ok, task} = MediaDownloadWorker.kickoff_with_task(item)
+          Repo.update!(Ecto.Changeset.change(Repo.get!(Oban.Job, task.job_id), scheduled_at: scheduled_at))
+        end
+
+      {:ok, recent_task} =
+        MediaDownloadWorker.kickoff_with_task(media_item_fixture(media_filepath: nil), %{}, priority: 1)
+
+      recent = Repo.get!(Oban.Job, recent_task.job_id)
+
+      MediaDownloadWorker.advance_backfill(%{recent | attempt: 1})
+      # Reload as Oban would after a snooze, with the attempt number restored
+      MediaDownloadWorker.advance_backfill(%{Repo.reload!(recent) | attempt: 1})
+
+      assert Repo.reload!(first).priority == 0
+      assert Repo.reload!(second).priority == 5
     end
 
     test "direct discovery and pending sweeps use the same priorities across sources" do

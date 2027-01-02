@@ -58,7 +58,10 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
   # next. Priority zero cannot trigger another promotion. Recheck eligibility
   # in the update so another worker claiming the job wins the race.
   @doc false
-  def advance_backfill(%Oban.Job{priority: @recent_priority, attempt: 1}) do
+  def advance_backfill(%Oban.Job{priority: @recent_priority, attempt: 1, meta: meta} = job)
+      when not is_map_key(meta, "advanced_backfill") do
+    # Oban gives a snoozed job its attempt back, so remember that this one had its turn.
+    Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id), set: [meta: Map.put(meta, "advanced_backfill", true)])
     cutoff = DateTime.add(DateTime.utc_now(), -3600, :second)
 
     waiting =
