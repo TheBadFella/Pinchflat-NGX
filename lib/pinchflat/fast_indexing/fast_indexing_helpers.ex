@@ -78,7 +78,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
             {nil, Map.put(acc, media_id, deadline)}
 
           {:ok, media_item} ->
-            DownloadingHelpers.kickoff_download_if_pending(media_item, priority: 0)
+            DownloadingHelpers.kickoff_download_if_pending(media_item)
             {media_item, acc}
 
           {:skipped, :before_index_cutoff} ->
@@ -99,9 +99,8 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpers do
         end
       end)
 
-    # Pick up any stragglers. Intentionally has a lower priority than the per-media item
-    # kickoff above
-    DownloadingHelpers.enqueue_pending_download_tasks(source, priority: 1)
+    # Apply the same publication-time policy to stragglers and newly discovered items.
+    DownloadingHelpers.enqueue_pending_download_tasks(source)
 
     {Enum.filter(maybe_new_media_items, & &1), pending}
   end
