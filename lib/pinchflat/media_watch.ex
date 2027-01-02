@@ -1621,7 +1621,7 @@ defmodule Pinchflat.MediaWatch do
 
   Returns :ok | {:error, term()}.
   """
-  def remove_saved_version(%MediaItem{} = item, token) do
+  def remove_saved_version(%MediaItem{} = item, token, opts \\ []) do
     with {:ok, {id, uuid, generation, digest}} <-
            Phoenix.Token.verify(PinchflatWeb.Endpoint, "remove-media-watch-saved-version", token, max_age: 600),
          %Watch{id: ^id, media_item_uuid: ^uuid, lease_generation: ^generation} = watch <-
@@ -1629,19 +1629,23 @@ defmodule Pinchflat.MediaWatch do
          :ok <- saved_version_removal_status(watch, item),
          {:ok, lease} <- claim_lease(item.id, "remove_saved_version") do
       try do
-        retire_archive(lease, fn current ->
-          with true <- lease.generation == generation + 1,
-               :ok <- saved_version_removable(current),
-               {:ok, ^digest} <- OriginalArchive.manifest_digest(current) do
-            record_removal(current, digest)
-          else
-            {:error, reason} -> {:error, reason}
-            _ -> {:error, :stale_confirmation}
-          end
-        end)
+        retire_archive(
+          lease,
+          fn current ->
+            with true <- lease.generation == generation + 1,
+                 :ok <- saved_version_removable(current),
+                 {:ok, ^digest} <- OriginalArchive.manifest_digest(current) do
+              record_removal(current, digest)
+            else
+              {:error, reason} -> {:error, reason}
+              _ -> {:error, :stale_confirmation}
+            end
+          end,
+          opts
+        )
       after
         release_lease(lease)
-        purge_retired_archives()
+        settle_retired_archives()
       end
     else
       {:error, :expired} -> {:error, :stale_confirmation}
@@ -1671,8 +1675,9 @@ defmodule Pinchflat.MediaWatch do
 
   # Takes a published archive out of use while keeping the watch. The database
   # row stays locked from the final checks until the rename is recorded. A crash
-  # in between leaves the retired directory, and recovery records it.
-  defp retire_archive(%Lease{} = lease, check) do
+  # or failed commit in between leaves a published row and a retired directory,
+  # which `restore_retired_archive/1` puts back.
+  defp retire_archive(%Lease{} = lease, check, opts \\ []) do
     result =
       Repo.transaction(fn ->
         with :ok <- reserve_for_commit(lease),
@@ -1681,8 +1686,11 @@ defmodule Pinchflat.MediaWatch do
              false <- ReplacementIntent.pending?(watch.id) or ReplacementIntent.restore_pending?(watch.id),
              :ok <- ensure_unshared_archive(watch),
              :ok <- check.(watch),
-             :ok <- OriginalArchive.retire(watch.id) do
-          mark_unarchived(watch)
+             :ok <- OriginalArchive.retire(watch.id, lease.generation) do
+          watch = mark_unarchived(watch)
+          # Test-only seam for a commit that fails after the rename.
+          Keyword.get(opts, :before_retire_commit, fn -> :ok end).()
+          watch
         else
           {:error, reason} -> Repo.rollback(reason)
           _ -> Repo.rollback(:archive_not_removable)
@@ -1752,32 +1760,59 @@ defmodule Pinchflat.MediaWatch do
 
   defp approved_media_file?(_watch, _item), do: false
 
-  defp purge_retired_archives(opts \\ []) do
-    _ = OriginalArchive.purge_retired(opts)
-    :ok
+  # A published row with only a retired directory means the retirement never
+  # committed. Recovery cannot tell a confirmed removal from any other failed
+  # one, so it always restores: nothing is lost, a user can confirm again and
+  # temporary copies are cleaned up again with all their checks. Only a
+  # committed removal logs `saved_version_removed`.
+  defp restore_retired_archive(watch_id) do
+    Repo.transaction(fn ->
+      # Write first, so SQLite also waits for an uncommitted retirement.
+      Repo.update_all(from(w in Watch, where: w.id == ^watch_id), inc: [lease_generation: 0])
+
+      with {:ok, %Watch{archive_state: "published"} = watch} <- locked_watch(watch_id),
+           false <- lease_live?(watch) do
+        OriginalArchive.restore_retired(watch_id)
+      else
+        _ -> {:error, :nothing_to_restore}
+      end
+    end) == {:ok, :ok}
+  end
+
+  defp unreferenced_archive?(watch_id) do
+    case Repo.get(Watch, watch_id) do
+      %Watch{archive_state: "published"} ->
+        match?({:ok, _}, File.lstat(OriginalArchive.archive_directory(watch_id)))
+
+      _ ->
+        true
+    end
+  end
+
+  # Restores retirements that did not commit, then deletes the committed ones.
+  # Returns the restored watch IDs and never fails the work it follows.
+  defp settle_retired_archives(opts \\ []) do
+    restored = Enum.filter(OriginalArchive.retired_watch_ids(), &restore_retired_archive/1)
+    _ = OriginalArchive.purge_retired(Keyword.put(opts, :purgeable?, &unreferenced_archive?/1))
+    restored
+  rescue
+    error ->
+      Logger.error("retired archive cleanup failed: #{Exception.message(error)}")
+      []
   end
 
   # Cleanup never fails the replacement it follows; recovery retries it.
   defp cleanup_after_replacement(watch_id) do
     _ = remove_temporary_archive(watch_id)
-    purge_retired_archives()
+    settle_retired_archives()
   rescue
     error -> Logger.error("temporary archive cleanup failed: #{Exception.message(error)}")
   end
 
-  # Finishes retirements interrupted before the database recorded them, removes
-  # committed rollback copies and retries failed deletions.
+  # Restores retirements that did not commit, removes committed rollback copies
+  # and retries failed deletions.
   defp recover_temporary_archives(opts) do
-    interrupted =
-      for watch_id <- OriginalArchive.retired_watch_ids(),
-          %Watch{archive_state: "published", released_at: nil, media_item_id: item_id} = watch <-
-            [Repo.get(Watch, watch_id)],
-          not is_nil(item_id) and File.lstat(OriginalArchive.archive_directory(watch_id)) == {:error, :enoent},
-          {:ok, lease} <- [claim_lease(item_id, "remove_temporary_archive")] do
-        mark_unarchived(Repo.get!(Watch, watch.id))
-        release_lease(lease)
-        %{watch_id: watch_id, action: :unarchived}
-      end
+    restored = for watch_id <- settle_retired_archives(opts), do: %{watch_id: watch_id, action: :restored_archive}
 
     temporary =
       Repo.all(
@@ -1792,8 +1827,8 @@ defmodule Pinchflat.MediaWatch do
         %{watch_id: watch_id, action: :removed_temporary_archive}
       end
 
-    purge_retired_archives(opts)
-    interrupted ++ removed
+    settle_retired_archives(opts)
+    restored ++ removed
   end
 
   @doc """
@@ -2958,7 +2993,7 @@ defmodule Pinchflat.MediaWatch do
   defp prepare_original(%Watch{archive_state: "published", archive_kind: "temporary"} = watch, item, opts) do
     case remove_temporary_archive(watch.id) do
       :ok ->
-        purge_retired_archives()
+        settle_retired_archives()
         prepare_original(Repo.get!(Watch, watch.id), item, opts)
 
       {:error, _} ->

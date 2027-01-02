@@ -269,6 +269,68 @@ defmodule Pinchflat.MediaWatch.VersionRetentionPolicyTest do
     end
   end
 
+  describe "a retirement that did not commit" do
+    setup %{item: item, watch: watch} do
+      upgrade!(item, @hd)
+      %{watch: Repo.reload!(watch)}
+    end
+
+    test "a failed commit keeps the saved version usable", %{item: item, watch: watch, original: original} do
+      {:ok, token, _manifest} = confirm_removal(item)
+
+      assert_raise RuntimeError, fn ->
+        MediaWatch.remove_saved_version(Repo.reload!(item), token,
+          before_retire_commit: fn -> raise "commit failed" end
+        )
+      end
+
+      assert Repo.reload!(watch).archive_state == "published"
+      assert saved_bytes(Repo.reload!(watch)) == original
+      assert OriginalArchive.retired_watch_ids() == []
+      refute Repo.get_by(Event, media_watch_id: watch.id, kind: "saved_version_removed")
+
+      {:ok, token, _manifest} = confirm_removal(item)
+      assert :ok = MediaWatch.remove_saved_version(Repo.reload!(item), token)
+      assert_single_version(watch)
+      assert Repo.get_by(Event, media_watch_id: watch.id, kind: "saved_version_removed")
+    end
+
+    test "another watch's cleanup leaves it alone", context do
+      %{item: item, watch: watch, original: original, source: source, profile: profile, path: path} = context
+      {:ok, _lease} = MediaWatch.claim_lease(item.id, "remove_saved_version")
+      # What another process sees until the removal commits.
+      :ok = OriginalArchive.retire(watch.id)
+
+      other = second_item!(source, profile, path)
+      set!(profile, :keep_best)
+      upgrade!(other, @hd)
+
+      assert OriginalArchive.retired_watch_ids() == [watch.id]
+      recover!(watch)
+      assert saved_bytes(Repo.reload!(watch)) == original
+    end
+
+    test "recovery waits for the lease, then restores it", %{item: item, watch: watch, original: original} do
+      {:ok, lease} = MediaWatch.claim_lease(item.id, "remove_saved_version")
+      # An older copy whose deletion failed must not be the one restored.
+      stale = Path.join(OriginalArchive.root(), ".retired-#{watch.id}-0-stale")
+      File.mkdir_p!(stale)
+      :ok = OriginalArchive.retire(watch.id, lease.generation)
+
+      MediaWatch.recover_pending()
+
+      assert File.dir?(stale)
+      refute File.exists?(OriginalArchive.archive_directory(watch.id))
+
+      recover!(watch)
+
+      assert Repo.reload!(watch).archive_state == "published"
+      assert saved_bytes(Repo.reload!(watch)) == original
+      assert OriginalArchive.retired_watch_ids() == []
+      refute Repo.get_by(Event, media_watch_id: watch.id, kind: "saved_version_removed")
+    end
+  end
+
   describe "removing the saved version" do
     setup %{item: item, watch: watch} do
       upgrade!(item, @hd)
@@ -346,6 +408,18 @@ defmodule Pinchflat.MediaWatch.VersionRetentionPolicyTest do
 
       assert_refused(item, watch, token, :current_file_unavailable)
     end
+  end
+
+  defp second_item!(source, profile, path) do
+    media_id = "retention_#{System.unique_integer([:positive])}"
+    other_path = Path.join(Path.dirname(path), "#{media_id}.mp4")
+    video!(other_path, @sd)
+    item = media_item_fixture(%{source_id: source.id, media_id: media_id, media_filepath: other_path})
+    File.rm_rf!(Pinchflat.Metadata.MetadataFileHelpers.metadata_directory_for(item))
+    on_exit(fn -> File.rm_rf(Pinchflat.Metadata.MetadataFileHelpers.metadata_directory_for(item)) end)
+    {:ok, item} = Media.update_media_item(item, %{media_downloaded_at: now_minus(1, :day)})
+    enroll!(item, %{source | media_profile: Repo.reload!(profile)})
+    item
   end
 
   defp assert_refused(item, watch, token, reason) do
@@ -466,6 +540,7 @@ defmodule Pinchflat.MediaWatch.VersionRetentionPolicyTest do
           :media_metadata
           |> render_parsed_metadata()
           |> Map.merge(%{
+            "id" => item.media_id,
             "filepath" => staged,
             "duration" => 90,
             "infojson_filename" => nil,
