@@ -40,14 +40,14 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpersTest do
   end
 
   describe "index_and_kickoff_downloads/1" do
-    test "enqueues a worker for each new media_id in the source's RSS feed", %{source: source} do
+    test "an old upload newly discovered in RSS stays at backfill priority", %{source: source} do
       expect(HTTPClientMock, :get, fn _url -> {:ok, "<yt:videoId>test_1</yt:videoId>"} end)
 
       assert [media_item] = FastIndexingHelpers.index_and_kickoff_downloads(source)
 
       assert [worker] = all_enqueued(worker: MediaDownloadWorker)
       assert worker.args["id"] == media_item.id
-      assert worker.priority == 0
+      assert worker.priority == 5
     end
 
     test "does not enqueue a new worker for the source's media IDs we already know about", %{source: source} do
@@ -59,7 +59,7 @@ defmodule Pinchflat.FastIndexing.FastIndexingHelpersTest do
       refute_enqueued(worker: MediaDownloadWorker)
     end
 
-    test "kicks off a download task for all pending media but at a lower priority", %{source: source} do
+    test "a recent pending item outranks an older RSS discovery", %{source: source} do
       pending_item = media_item_fixture(source_id: source.id, media_filepath: nil)
       expect(HTTPClientMock, :get, fn _url -> {:ok, "<yt:videoId>test_1</yt:videoId>"} end)
 
